@@ -1,0 +1,901 @@
+//! Tests for the SQLite store: transactions and the category map.
+
+use bms_adapters::SqliteStore;
+use bms_app::{
+    CategoryRuleRepository, CategoryVocabularyRepository, SummaryDimension, SummaryQuery,
+    TransactionQuery, TransactionRepository,
+};
+use bms_domain::{
+    Category, CategoryAlias, CategoryRule, Currency, Matching, Mcc, Money, Source, Transaction,
+    TransactionKind,
+};
+use time::PrimitiveDateTime;
+use time::macros::datetime;
+
+/// Currency helper for fixtures.
+fn currency(code: &str) -> Currency {
+    Currency::new(code).expect("fixture currency is valid")
+}
+
+/// A minimal transaction with the given timestamp, amount and category.
+fn transaction(
+    occurred_at: PrimitiveDateTime,
+    minor_units: i64,
+    code: &str,
+    category: &str,
+) -> Transaction {
+    Transaction::builder(
+        Source::BankT,
+        occurred_at,
+        Money::from_minor_units(minor_units, currency(code)),
+        format!("row {minor_units} {category}"),
+    )
+    .category(Some(category.to_owned()))
+    .build()
+}
+
+/// An approved category for fixtures.
+fn category(name: &str) -> Category {
+    Category::new(name).expect("fixture category is valid")
+}
+
+/// A category alias for fixtures.
+fn alias(label: &str, name: &str) -> CategoryAlias {
+    CategoryAlias::new(label, name).expect("fixture alias is valid")
+}
+
+/// A category rule for fixtures.
+fn rule(description: &str, category: &str) -> CategoryRule {
+    CategoryRule::new(description, category).expect("fixture rule is valid")
+}
+
+/// A transaction with the given description and category.
+fn described(
+    occurred_at: PrimitiveDateTime,
+    description: &str,
+    category: Option<&str>,
+) -> Transaction {
+    Transaction::builder(
+        Source::CardBank,
+        occurred_at,
+        Money::from_minor_units(-2000, currency("EUR")),
+        description,
+    )
+    .category(category.map(str::to_owned))
+    .build()
+}
+
+/// A repository pre-loaded with a small mixed-currency history.
+fn populated() -> SqliteStore {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let transactions = [
+        transaction(
+            datetime!(2026-07-05 10:00:00),
+            -62_492,
+            "RUB",
+            "Супермаркеты",
+        ),
+        transaction(datetime!(2026-07-20 10:00:00), 3_500_000, "RUB", "Зарплата"),
+        transaction(
+            datetime!(2026-08-02 10:00:00),
+            -90_000,
+            "RUB",
+            "Супермаркеты",
+        ),
+        Transaction::builder(
+            Source::CardBank,
+            datetime!(2026-08-15 10:00:00),
+            Money::from_minor_units(-2000, currency("EUR")),
+            "MARKETPAY*FRESH",
+        )
+        .original_amount(Some(Money::from_minor_units(-60_000_000, currency("VND"))))
+        .category(Some("Безналичная оплата".to_owned()))
+        .include_in_analytics(false)
+        .build(),
+    ];
+    let outcome = repository
+        .save_all(&transactions)
+        .expect("batch is storable");
+    assert_eq!(outcome.inserted, 4);
+    repository
+}
+
+#[test]
+fn stores_and_restores_every_field() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let original = Transaction::builder(
+        Source::CardBank,
+        datetime!(2026-07-19 10:15:00),
+        Money::from_minor_units(-2000, currency("EUR")),
+        "MARKETPAY*FRESH",
+    )
+    .account(Some("Копилка".to_owned()))
+    .card(Some("*1234".to_owned()))
+    .booked_at(Some(datetime!(2026-07-22 15:00:00)))
+    .original_amount(Some(Money::from_minor_units(-60_000_000, currency("VND"))))
+    .category(Some("Безналичная оплата".to_owned()))
+    .mcc(Some(Mcc::parse("9399").expect("valid code")))
+    .city(Some("SOME CITY".to_owned()))
+    .include_in_analytics(false)
+    .build();
+
+    repository
+        .save_all(std::slice::from_ref(&original))
+        .expect("transaction is storable");
+    let restored = repository
+        .list(&TransactionQuery::default())
+        .expect("listing works");
+
+    assert_eq!(restored, vec![original]);
+}
+
+#[test]
+fn re_importing_the_same_transactions_inserts_nothing() {
+    let repository = populated();
+    let same = [transaction(
+        datetime!(2026-07-05 10:00:00),
+        -62_492,
+        "RUB",
+        "Супермаркеты",
+    )];
+
+    let outcome = repository.save_all(&same).expect("re-import is accepted");
+
+    assert_eq!((outcome.inserted, outcome.duplicates), (0, 1));
+    assert_eq!(
+        repository
+            .list(&TransactionQuery::default())
+            .expect("listing works")
+            .len(),
+        4
+    );
+}
+
+#[test]
+fn lists_newest_first_and_honours_the_limit() {
+    let repository = populated();
+
+    let rows = repository
+        .list(&TransactionQuery {
+            limit: Some(2),
+            ..TransactionQuery::default()
+        })
+        .expect("listing works");
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].occurred_at(), datetime!(2026-08-15 10:00:00));
+    assert_eq!(rows[1].occurred_at(), datetime!(2026-08-02 10:00:00));
+}
+
+#[test]
+fn filters_by_period_source_kind_and_analytics() {
+    let repository = populated();
+
+    let july = repository
+        .list(&TransactionQuery {
+            from: Some(datetime!(2026-07-01 0:00:00)),
+            to: Some(datetime!(2026-07-31 23:59:59)),
+            ..TransactionQuery::default()
+        })
+        .expect("listing works");
+    assert_eq!(july.len(), 2);
+
+    let demo = repository
+        .list(&TransactionQuery {
+            source: Some(Source::CardBank),
+            ..TransactionQuery::default()
+        })
+        .expect("listing works");
+    assert_eq!(demo.len(), 1);
+
+    let income = repository
+        .list(&TransactionQuery {
+            kind: Some(TransactionKind::Income),
+            ..TransactionQuery::default()
+        })
+        .expect("listing works");
+    assert_eq!(income.len(), 1);
+    assert_eq!(income[0].amount().minor_units(), 3_500_000);
+
+    let analytics = repository
+        .list(&TransactionQuery {
+            analytics_only: true,
+            ..TransactionQuery::default()
+        })
+        .expect("listing works");
+    assert_eq!(analytics.len(), 3);
+}
+
+#[test]
+fn filters_by_category_ignoring_cyrillic_case() {
+    let repository = populated();
+
+    let rows = repository
+        .list(&TransactionQuery {
+            category: Some("СУПЕРМАРКЕТЫ".to_owned()),
+            ..TransactionQuery::default()
+        })
+        .expect("listing works");
+
+    assert_eq!(rows.len(), 2);
+}
+
+#[test]
+fn summarises_by_category_keeping_currencies_apart() {
+    let repository = populated();
+
+    let rows = repository
+        .summarize(&SummaryQuery {
+            filter: TransactionQuery::default(),
+            group_by: SummaryDimension::Category,
+        })
+        .expect("summary works");
+
+    // Ordered by expense, largest first.
+    assert_eq!(rows[0].group, "Супермаркеты");
+    assert_eq!(rows[0].expense_minor, 150_000);
+    assert_eq!(rows[0].income_minor, 0);
+    assert_eq!(rows[0].count, 2);
+    assert_eq!(rows[0].currency.as_str(), "RUB");
+
+    let euro = rows
+        .iter()
+        .find(|row| row.currency.as_str() == "EUR")
+        .expect("euro row exists");
+    assert_eq!(euro.group, "Безналичная оплата");
+    assert_eq!(euro.expense_minor, 2000);
+
+    let salary = rows
+        .iter()
+        .find(|row| row.group == "Зарплата")
+        .expect("salary row exists");
+    assert_eq!(salary.income_minor, 3_500_000);
+    assert_eq!(salary.net_minor(), 3_500_000);
+}
+
+#[test]
+fn summarises_by_month_and_source() {
+    let repository = populated();
+
+    let months = repository
+        .summarize(&SummaryQuery {
+            filter: TransactionQuery {
+                analytics_only: true,
+                ..TransactionQuery::default()
+            },
+            group_by: SummaryDimension::Month,
+        })
+        .expect("summary works");
+    let labels: Vec<&str> = months.iter().map(|row| row.group.as_str()).collect();
+    assert_eq!(labels, ["2026-07", "2026-08"]);
+    assert_eq!(months[0].net_minor(), 3_440_000);
+    assert_eq!(months[1].expense_minor, 90_000);
+
+    let sources = repository
+        .summarize(&SummaryQuery {
+            filter: TransactionQuery::default(),
+            group_by: SummaryDimension::Source,
+        })
+        .expect("summary works");
+    let labels: Vec<&str> = sources.iter().map(|row| row.group.as_str()).collect();
+    assert_eq!(labels, ["sample", "demo"]);
+}
+
+#[test]
+fn labels_uncategorised_transactions() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let bare = Transaction::builder(
+        Source::BankT,
+        datetime!(2026-07-05 10:00:00),
+        Money::from_minor_units(-100, currency("RUB")),
+        "no category",
+    )
+    .build();
+    repository
+        .save_all(&[bare])
+        .expect("transaction is storable");
+
+    let rows = repository
+        .summarize(&SummaryQuery {
+            filter: TransactionQuery::default(),
+            group_by: SummaryDimension::Category,
+        })
+        .expect("summary works");
+
+    assert_eq!(rows[0].group, "(uncategorised)");
+}
+
+#[test]
+fn an_empty_store_summarises_to_nothing() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+
+    let rows = repository
+        .summarize(&SummaryQuery {
+            filter: TransactionQuery::default(),
+            group_by: SummaryDimension::Month,
+        })
+        .expect("summary works");
+
+    assert!(rows.is_empty());
+    assert!(
+        repository
+            .list(&TransactionQuery::default())
+            .expect("listing works")
+            .is_empty()
+    );
+}
+
+#[test]
+fn reports_how_much_each_label_is_used() {
+    let repository = populated();
+
+    let usage = repository.category_usage().expect("usage is readable");
+
+    // One entry per spelling, most used first, nulls excluded.
+    let labels: Vec<(&str, u64)> = usage
+        .iter()
+        .map(|entry| (entry.label.as_str(), entry.transactions))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            ("Супермаркеты", 2),
+            ("Безналичная оплата", 1),
+            ("Зарплата", 1)
+        ]
+    );
+}
+
+#[test]
+fn reports_the_descriptions_behind_one_label() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let transactions = [
+        described(datetime!(2026-07-19 10:15:00), "Ольга П.", Some("Переводы")),
+        // Same counterparty, re-spelled, so it folds into one entry.
+        described(datetime!(2026-07-20 11:20:00), "ольга п.", Some("переводы")),
+        described(
+            datetime!(2026-07-21 11:20:00),
+            "Между своими счетами",
+            Some("Переводы"),
+        ),
+        described(
+            datetime!(2026-08-11 18:45:00),
+            "Магазин 21",
+            Some("Супермаркеты"),
+        ),
+    ];
+    repository
+        .save_all(&transactions)
+        .expect("the batch is storable");
+
+    let usage = repository
+        .description_usage("ПЕРЕВОДЫ")
+        .expect("usage is readable");
+
+    assert_eq!(usage.len(), 2, "only the descriptions carrying that label");
+    assert_eq!(usage[0].transactions, 2);
+    assert_eq!(usage[0].totals.len(), 1);
+    assert_eq!(usage[0].totals[0].to_string(), "-45.16 EUR");
+    assert_eq!(usage[1].description, "Между своими счетами");
+    assert_eq!(usage[1].totals[0].to_string(), "-20.00 EUR");
+
+    // Money in and money out are summed apart, so an offsetting pair of
+    // transfers does not read as nothing.
+    let rubles = currency("RUB");
+    let transfers = [
+        Transaction::builder(
+            Source::BankT,
+            datetime!(2026-09-08 12:50:11),
+            Money::from_minor_units(4_000_000, rubles),
+            "Между своими счетами",
+        )
+        .category(Some("Переводы".to_owned()))
+        .build(),
+        Transaction::builder(
+            Source::BankT,
+            datetime!(2026-09-08 12:40:10),
+            Money::from_minor_units(-4_000_000, rubles),
+            "Между своими счетами",
+        )
+        .category(Some("Переводы".to_owned()))
+        .build(),
+    ];
+    repository
+        .save_all(&transfers)
+        .expect("the pair is storable");
+
+    let usage = repository
+        .description_usage("Переводы")
+        .expect("usage is readable");
+    let pair = usage
+        .iter()
+        .find(|entry| entry.description == "Между своими счетами")
+        .expect("the transfers are there");
+    let amounts: Vec<String> = pair.totals.iter().map(ToString::to_string).collect();
+    assert_eq!(pair.transactions, 3);
+    assert_eq!(amounts, ["40000.00 RUB", "-40000.00 RUB", "-20.00 EUR"]);
+}
+
+#[test]
+fn approving_a_category_records_its_own_label() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let products = category("Продукты");
+
+    repository
+        .approve(&products)
+        .expect("a category is approvable");
+    // Approving twice is not an error, and keeps the first spelling.
+    repository
+        .approve(&category("ПРОДУКТЫ"))
+        .expect("approving again is harmless");
+
+    assert_eq!(repository.categories().expect("readable"), vec![products]);
+    assert_eq!(
+        repository.aliases().expect("readable"),
+        vec![alias("Продукты", "Продукты")],
+        "an approved category answers to its own name"
+    );
+}
+
+#[test]
+fn aliases_point_labels_at_approved_categories() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    repository
+        .approve(&category("Продукты"))
+        .expect("approvable");
+    repository.approve(&category("Кафе")).expect("approvable");
+
+    repository
+        .save_alias(&alias("Супермаркеты", "Продукты"))
+        .expect("storable");
+    // Deciding again about the same label moves it.
+    repository
+        .save_alias(&alias("супермаркеты", "Кафе"))
+        .expect("storable");
+
+    let aliases = repository.aliases().expect("readable");
+    assert_eq!(
+        aliases.len(),
+        3,
+        "two categories plus the one decided label"
+    );
+    let moved = aliases
+        .iter()
+        .find(|candidate| candidate.key() == "супермаркеты")
+        .expect("the label is there");
+    assert_eq!(moved.category(), "Кафе");
+    assert_eq!(moved.label(), "супермаркеты", "the latest spelling is kept");
+}
+
+#[test]
+fn relabelling_rewrites_every_spelling_of_a_label() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let transactions = [
+        described(
+            datetime!(2026-07-19 10:15:00),
+            "Магазин 21",
+            Some("Супермаркеты"),
+        ),
+        described(
+            datetime!(2026-07-20 11:20:00),
+            "Евроопт",
+            Some("супермаркеты"),
+        ),
+        // Already carries the target category.
+        described(datetime!(2026-07-21 11:20:00), "Соседи", Some("Продукты")),
+        described(datetime!(2026-08-11 18:45:00), "Ольга П.", Some("Переводы")),
+    ];
+    repository
+        .save_all(&transactions)
+        .expect("the batch is storable");
+    repository
+        .approve(&category("Продукты"))
+        .expect("approvable");
+
+    let updated = repository
+        .relabel(&alias("СУПЕРМАРКЕТЫ", "Продукты"))
+        .expect("relabelling works");
+
+    assert_eq!(
+        updated, 2,
+        "rows already carrying the category are left alone"
+    );
+    let stored = repository
+        .list(&TransactionQuery::default())
+        .expect("listing works");
+    let labels: Vec<Option<&str>> = stored.iter().map(Transaction::category).collect();
+    assert_eq!(
+        labels,
+        [
+            Some("Переводы"),
+            Some("Продукты"),
+            Some("Продукты"),
+            Some("Продукты")
+        ]
+    );
+}
+
+#[test]
+fn stores_reads_and_forgets_category_rules() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let visas = rule("MARKETPAY*FRESH", "Подписки");
+    let cafe = rule("Ольга П.", "Кафе");
+
+    repository.save(&visas).expect("a rule is storable");
+    repository.save(&cafe).expect("a rule is storable");
+    // Ordered by description, in SQLite's byte order: Latin before Cyrillic.
+    assert_eq!(
+        repository.all().expect("rules are readable"),
+        vec![visas.clone(), cafe.clone()]
+    );
+
+    // Saving the same description again replaces the rule rather than adding.
+    repository
+        .save(&rule("marketpay*fresh", "Путешествия"))
+        .expect("a rule is replaceable");
+    let stored = repository.all().expect("rules are readable");
+    assert_eq!(stored.len(), 2);
+    let replaced = stored
+        .iter()
+        .find(|candidate| candidate.key() == visas.key())
+        .expect("the rule is still there");
+    assert_eq!(replaced.category(), "Путешествия");
+    assert_eq!(
+        replaced.description(),
+        "marketpay*fresh",
+        "the latest spelling is kept"
+    );
+
+    assert!(
+        repository
+            .remove("MARKETPAY*FRESH", Matching::Literal)
+            .expect("a rule is removable")
+    );
+    assert!(
+        !repository
+            .remove("MARKETPAY*FRESH", Matching::Literal)
+            .expect("removing twice is not an error")
+    );
+    assert_eq!(repository.all().expect("rules are readable"), vec![cafe]);
+}
+
+#[test]
+fn recategorizing_matches_descriptions_by_their_key() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let transactions = [
+        described(datetime!(2026-07-19 10:15:00), "MARKETPAY*FRESH", None),
+        // Same merchant, re-spelled by a later export.
+        described(datetime!(2026-07-20 11:20:00), "marketpay*fresh", None),
+        // Already carries the category the rule assigns.
+        described(
+            datetime!(2026-07-21 11:20:00),
+            "MARKETPAY*FRESH",
+            Some("Подписки"),
+        ),
+        described(
+            datetime!(2026-08-11 18:45:00),
+            "Магазин 21",
+            Some("Супермаркеты"),
+        ),
+    ];
+    repository
+        .save_all(&transactions)
+        .expect("the batch is storable");
+
+    let updated = repository
+        .recategorize(&rule("MARKETPAY*FRESH", "Подписки"))
+        .expect("updatable");
+
+    assert_eq!(updated, 2, "rows that already match are left alone");
+    let stored = repository
+        .list(&TransactionQuery::default())
+        .expect("listing works");
+    let labels: Vec<Option<&str>> = stored.iter().map(Transaction::category).collect();
+    assert_eq!(
+        labels,
+        [
+            Some("Супермаркеты"),
+            Some("Подписки"),
+            Some("Подписки"),
+            Some("Подписки")
+        ]
+    );
+}
+
+#[test]
+fn renaming_a_category_moves_its_labels_and_keeps_the_old_name_resolving() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    repository.approve(&category("В долг")).expect("approvable");
+    // The name that is wanted, folded into the unwanted one by an earlier
+    // merge: it is an alias, not a category of its own.
+    repository
+        .save_alias(&alias("Долг", "В долг"))
+        .expect("storable");
+
+    repository
+        .rename(&category("В долг"), &category("Долг"))
+        .expect("a category is renamable");
+
+    assert_eq!(
+        repository.categories().expect("readable"),
+        vec![category("Долг")],
+        "the old category is gone, not shadowed"
+    );
+    let aliases = repository.aliases().expect("readable");
+    assert!(
+        aliases.iter().all(|resolved| resolved.category() == "Долг"),
+        "every label follows the category"
+    );
+    let labels: Vec<&str> = aliases.iter().map(CategoryAlias::label).collect();
+    assert_eq!(
+        labels,
+        ["В долг", "Долг"],
+        "the old name keeps resolving, so a later statement still lands right"
+    );
+}
+
+#[test]
+fn renaming_onto_an_existing_category_merges_the_two() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    repository
+        .approve(&category("Супермаркеты"))
+        .expect("approvable");
+    repository
+        .approve(&category("Продукты"))
+        .expect("approvable");
+    repository
+        .save_alias(&alias("Магазины", "Супермаркеты"))
+        .expect("storable");
+
+    repository
+        .rename(&category("Супермаркеты"), &category("Продукты"))
+        .expect("a category is merged by renaming it onto another");
+
+    assert_eq!(
+        repository.categories().expect("readable"),
+        vec![category("Продукты")]
+    );
+    let mut labels: Vec<String> = repository
+        .aliases()
+        .expect("readable")
+        .iter()
+        .map(|resolved| resolved.label().to_owned())
+        .collect();
+    labels.sort();
+    assert_eq!(labels, ["Магазины", "Продукты", "Супермаркеты"]);
+}
+
+#[test]
+fn re_spelling_a_category_keeps_it() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    repository.approve(&category("еда")).expect("approvable");
+
+    repository
+        .rename(&category("еда"), &category("Еда"))
+        .expect("a category is re-spellable");
+
+    assert_eq!(
+        repository.categories().expect("readable"),
+        vec![category("Еда")]
+    );
+    assert_eq!(
+        repository.aliases().expect("readable"),
+        vec![alias("Еда", "Еда")],
+        "the label answering for it is re-spelled too"
+    );
+}
+
+#[test]
+fn removing_a_category_takes_its_aliases_with_it() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    repository
+        .approve(&category("Продукты"))
+        .expect("approvable");
+    repository.approve(&category("Кафе")).expect("approvable");
+    repository
+        .save_alias(&alias("Супермаркеты", "Продукты"))
+        .expect("storable");
+
+    assert!(
+        repository
+            .remove_category(&category("продукты"))
+            .expect("a category is removable"),
+        "the spelling given does not have to be the one stored"
+    );
+    assert!(
+        !repository
+            .remove_category(&category("Продукты"))
+            .expect("removing twice is not an error")
+    );
+
+    assert_eq!(
+        repository.categories().expect("readable"),
+        vec![category("Кафе")]
+    );
+    assert_eq!(
+        repository.aliases().expect("readable"),
+        vec![alias("Кафе", "Кафе")],
+        "the labels onto it go with it"
+    );
+}
+
+#[test]
+fn removing_an_alias_leaves_the_category_alone() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    repository
+        .approve(&category("Продукты"))
+        .expect("approvable");
+    repository
+        .save_alias(&alias("Супермаркеты", "Продукты"))
+        .expect("storable");
+
+    assert!(
+        repository
+            .remove_alias("СУПЕРМАРКЕТЫ")
+            .expect("an alias is removable")
+    );
+    assert!(
+        !repository
+            .remove_alias("Супермаркеты")
+            .expect("removing twice is not an error")
+    );
+
+    assert_eq!(
+        repository.categories().expect("readable"),
+        vec![category("Продукты")]
+    );
+    assert_eq!(
+        repository.aliases().expect("readable"),
+        vec![alias("Продукты", "Продукты")]
+    );
+}
+
+#[test]
+fn rules_follow_the_category_they_assign() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    repository
+        .save(&rule("Ольга П.", "в долг"))
+        .expect("a rule is storable");
+    repository
+        .save(&rule("MARKETPAY*FRESH", "Подписки"))
+        .expect("a rule is storable");
+
+    let updated = repository
+        .reassign(&alias("В ДОЛГ", "Долг"))
+        .expect("rules are repointable");
+
+    assert_eq!(updated, 1, "only the rules naming that category move");
+    let stored = repository.all().expect("readable");
+    let categories: Vec<&str> = stored.iter().map(CategoryRule::category).collect();
+    // Ordered by description: Latin before Cyrillic.
+    assert_eq!(categories, ["Подписки", "Долг"]);
+    assert_eq!(
+        repository
+            .reassign(&alias("Долг", "Долг"))
+            .expect("repointable"),
+        0,
+        "rules that already assign it are left alone"
+    );
+}
+
+#[test]
+fn stores_and_matches_rules_written_as_patterns() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let taxi = CategoryRule::pattern(r"Uber\*", "Такси").expect("a valid pattern");
+    let literal = rule(r"Uber\*", "Подарки");
+
+    repository.save(&taxi).expect("a pattern is storable");
+    repository
+        .save(&literal)
+        .expect("a description spelled like a pattern is a rule of its own");
+
+    let stored = repository.all().expect("rules are readable");
+    assert_eq!(stored, vec![literal, taxi.clone()], "descriptions first");
+    // Saving the same pattern again replaces it rather than adding a second.
+    repository
+        .save(&CategoryRule::pattern(r"Uber\*", "Аренда").expect("valid"))
+        .expect("a pattern is replaceable");
+    assert_eq!(repository.all().expect("readable").len(), 2);
+
+    assert!(
+        repository
+            .remove(r"Uber\*", Matching::Pattern)
+            .expect("a pattern is removable")
+    );
+    assert!(
+        !repository
+            .remove(r"Uber\*", Matching::Pattern)
+            .expect("removing twice is not an error")
+    );
+    let left = repository.all().expect("readable");
+    assert_eq!(left.len(), 1, "the description is untouched");
+    assert!(!left[0].is_pattern());
+}
+
+#[test]
+fn recategorizing_by_pattern_matches_inside_the_database() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let transactions = [
+        described(datetime!(2026-07-19 10:15:00), "Uber* TRIP-4821", None),
+        // The same merchant in another case, and one already categorised.
+        described(datetime!(2026-07-20 11:20:00), "UBER* TRIP-1096", None),
+        described(
+            datetime!(2026-07-21 11:20:00),
+            "Uber* HELP-7734",
+            Some("Такси"),
+        ),
+        described(datetime!(2026-08-11 18:45:00), "Grub Street", None),
+    ];
+    repository
+        .save_all(&transactions)
+        .expect("the batch is storable");
+
+    let updated = repository
+        .recategorize(&CategoryRule::pattern(r"Uber\*", "Такси").expect("valid"))
+        .expect("updatable");
+
+    assert_eq!(updated, 2, "rows that already match are left alone");
+    let stored = repository
+        .list(&TransactionQuery::default())
+        .expect("listing works");
+    let labels: Vec<Option<&str>> = stored.iter().map(Transaction::category).collect();
+    assert_eq!(
+        labels,
+        [None, Some("Такси"), Some("Такси"), Some("Такси")],
+        "the merchant that only looks alike keeps its category"
+    );
+}
+
+#[test]
+fn filters_by_currency_and_leaves_out_named_descriptions() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let transactions = [
+        described(datetime!(2026-07-19 10:15:00), "Магазин 21", Some("Продукты")),
+        described(
+            datetime!(2026-07-20 11:20:00),
+            "Между своими счетами",
+            Some("Переводы"),
+        ),
+        described(datetime!(2026-07-21 11:20:00), "ПЕРЕВОД Анне", Some("Кафе")),
+        transaction(datetime!(2026-07-22 10:00:00), -62_492, "RUB", "Продукты"),
+    ];
+    repository
+        .save_all(&transactions)
+        .expect("the batch is storable");
+
+    let euro = TransactionQuery {
+        currency: Some(currency("EUR")),
+        ..TransactionQuery::default()
+    };
+    assert_eq!(
+        repository.list(&euro).expect("listing works").len(),
+        3,
+        "the rouble row is left out"
+    );
+
+    let spending = TransactionQuery {
+        exclude_descriptions: vec![
+            "между своими счетами".to_owned(),
+            "перевод".to_owned(),
+            // A blank entry must not exclude everything.
+            "  ".to_owned(),
+        ],
+        ..TransactionQuery::default()
+    };
+    let kept = repository.list(&spending).expect("listing works");
+    let descriptions: Vec<&str> = kept.iter().map(Transaction::description).collect();
+    assert_eq!(
+        descriptions,
+        ["row -62492 Продукты", "Магазин 21"],
+        "newest first, with case and spelling folded on both sides"
+    );
+
+    // The same filter narrows a summary.
+    let summary = repository
+        .summarize(&SummaryQuery {
+            filter: spending,
+            group_by: SummaryDimension::Category,
+        })
+        .expect("summary works");
+    assert_eq!(summary.len(), 2);
+}

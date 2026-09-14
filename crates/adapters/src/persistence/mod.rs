@@ -1,0 +1,5 @@
+//! Persistence adapters.
+
+pub mod sqlite;
+
+pub use sqlite::SqliteStore;

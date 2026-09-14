@@ -1,0 +1,34 @@
+[package]
+name = "bms-web"
+version = "0.1.0"
+description = "Driving adapter: a local web interface over the same use cases as the CLI."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "bms-web"
+path = "src/main.rs"
+
+[dependencies]
+bms-adapters.workspace = true
+bms-app.workspace = true
+bms-domain.workspace = true
+anyhow = "1"
+axum = "0.8"
+clap = { version = "4", features = ["derive", "env"] }
+serde = { version = "1", features = ["derive"] }
+thiserror.workspace = true
+time.workspace = true
+# `rt-multi-thread` because every request hands its database work to
+# `spawn_blocking`: rusqlite is synchronous and must never run on the reactor.
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+tower-http = { version = "0.6", features = ["compression-full", "timeout", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+serde_json = "1"
+tower = { version = "0.5", features = ["util"] }

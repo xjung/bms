@@ -1,0 +1,450 @@
+# bms
+
+Budget management system: imports bank statement exports into a local SQLite
+database and reports on them. Two banks are supported today, BankT (`.csv`)
+and BankA-Bank (`.txt`).
+
+## Usage
+
+```sh
+cargo build --release
+
+# Load statements (repeatable: already-stored transactions are skipped)
+./target/release/bms import --source sample data_examples/sample_statement.csv
+./target/release/bms import --source demo  data_examples/BankA-Bank.txt
+
+# Inspect
+./target/release/bms list --from 2026-07-01 --to 2026-07-31 --kind expense
+./target/release/bms list --category "супермаркеты"          # case-insensitive
+./target/release/bms summary --group-by category --analytics-only
+./target/release/bms summary --group-by month
+
+# Categories: the approved vocabulary
+./target/release/bms categories list          # approved, plus what needs review
+./target/release/bms categories normalize     # work through the bank's labels
+./target/release/bms categories rename Супермаркеты Продукты   # a label, or a category
+./target/release/bms categories remove Продукты                # or one label of it
+
+# Rules: what a particular merchant means
+./target/release/bms rules list
+./target/release/bms rules set "MARKETPAY*FRESH" Путешествия
+./target/release/bms rules set --regex 'Uber\*.*' Такси   # one rule, every ride
+./target/release/bms rules remove "MARKETPAY*FRESH"
+```
+
+```sh
+# The same database, in a browser: http://127.0.0.1:8642
+cargo run -p bms-web -- --db bms.db
+```
+
+Note the `--`: without it `cargo run` reads `--db` as one of its own flags.
+Everything after the separator goes to the program.
+
+The database defaults to `./bms.db` and is created on first use; override it
+with `--db PATH` or the `BMS_DB` environment variable. Data goes to standard
+output, diagnostics to standard error (`RUST_LOG=debug` for more). A run whose
+statement files were all imported exits `0`; if any file failed, the rest are
+still imported and the exit code is `1`.
+
+## Architecture
+
+Hexagonal, with the boundaries enforced by the compiler rather than by
+convention: the domain crate cannot reach an adapter because it does not
+depend on one.
+
+```
+            crates/cli  (driving adapter: clap, indicatif, tracing, stdin)
+                 |  wires ports to implementations
+                 v
+crates/app   ports: StatementReader, StatementParser, TransactionRepository,
+             CategoryRuleRepository, CategoryVocabularyRepository,
+             CategoryPrompt, ProgressReporter
+             use cases: ImportStatements, CategorizeTransactions,
+                        ReviewCategories, ManageRules, QueryTransactions
+                 |                                    ^
+                 v                                    |  implements
+crates/domain    Money, Currency, Transaction,   crates/adapters
+                 Fingerprint, Source, Mcc,       SqliteStore,
+                 Vocabulary, RuleMap, Category,  WalletCsvParser,
+                 CategoryAlias, CategoryRule     CardTextParser,
+                 (no dependencies beyond a       FileStatementReader
+                 hash, an error derive and       + TerminalCategoryPrompt (cli)
+                 a calendar)
+```
+
+| Crate | Contents |
+| --- | --- |
+| `crates/domain` | Pure model: fixed-point money, currencies, the `Transaction` entity, its content-addressed `Fingerprint`, and the two category maps with their label matching. |
+| `crates/app` | Ports and use cases. Files are read and parsed in parallel with `rayon`, categorised, then written as one batch. |
+| `crates/adapters` | SQLite store (transactions and the category map), the two statement parsers, the file-system reader. |
+| `crates/cli` | The `bms` binary: argument parsing, wiring, table rendering, progress bars, and the terminal category prompt. |
+
+## Data model
+
+Amounts are `i64` minor units (hundredths) plus an ISO-4217 code — never
+floating point, which cannot represent `0.10` exactly and drifts when summed.
+Sign carries direction: negative is an expense, positive is income. A row
+keeps both its account-currency amount and, when the operation was made in
+another currency, the original amount, so nothing in the export is lost.
+
+Currencies are never added together: every summary row and total is per
+currency.
+
+Timestamps are wall-clock, stored as `YYYY-MM-DD HH:MM:SS` text, which sorts
+chronologically and lets SQLite range-filter and group by month directly.
+
+Four tables: `transactions`, `category_rules` (description or pattern to
+category), `categories` (the approved vocabulary) and `category_aliases` (bank
+label to approved category). The schema is migrated in place on open, each step in its
+own transaction, with the applied count in `PRAGMA user_version`; an older
+database upgrades without losing rows, and one written by a newer build is
+refused rather than corrupted.
+
+Nothing records whether a transaction is "normalised". That is a property of
+its label, not of the row: a label is normalised when the vocabulary resolves
+it, so the answer is a lookup that cannot go stale when a category is later
+renamed.
+
+### Deduplication
+
+Re-importing an overlapping export is safe. Each transaction is keyed by a
+BLAKE3 fingerprint over source, account, card, timestamp, both amounts and
+description, with a `UNIQUE` index and `INSERT OR IGNORE` behind it. Everything
+a later import or a person may relabel (category, operation type, city,
+merchant category code) is deliberately excluded from the hash, so
+re-categorising never duplicates a transaction, and adding a label to the model
+never invalidates fingerprints already stored.
+
+The trade-off: two genuinely distinct transactions that share account,
+description, amount and second-precision timestamp collapse into one.
+
+## Categories
+
+A category is the account owner's label, not the bank's. Two maps decide what a
+transaction counts as, both keyed on the same folded label (lower case, `ё`
+folded to `е`, runs of whitespace collapsed):
+
+| map | level | written by |
+| --- | --- | --- |
+| `category_rules` | one merchant: `MARKETPAY*FRESH` -> Путешествия, or a pattern: `Uber\*.*` -> Такси | the import question, `rules set`, a split |
+| `categories` + `category_aliases` | one label: `Супермаркеты` -> Продукты | `categories normalize`, `categories rename`, `categories remove` |
+
+A transaction's category is decided in this order:
+
+1. **a rule for its description** — a decision about that merchant outranks
+   anything the bank says about the row;
+2. **the label the statement supplied, resolved through the vocabulary** — so a
+   label that has been renamed or merged arrives as the approved name;
+3. **a question**, when nothing above covers it.
+
+The same folding is registered on the SQLite connection, so Rust and SQL agree
+on what counts as the same label. Two consequences: a merchant or label
+re-spelled in a later export still resolves, and a category typed in the wrong
+case adopts the spelling already approved (`кафе` lands in `Кафе`). A category
+nobody has approved yet is stored exactly as typed.
+
+Typing a category *is* approving it: answers at import, `rules set` and
+`categories rename` all add to the vocabulary. Only labels that came from a
+bank need reviewing.
+
+### Reviewing the bank's labels
+
+Bank labels are raw material: `Переводы` is a mechanism, not a purpose. They
+are stored as they arrive and reported, never quietly rewritten:
+
+```
+imported 6 new transaction(s), 0 already stored
+WARN 5 category label(s) from the bank need review: Переводы (2), Зарплата (1), ...
+WARN   run: bms categories normalize
+```
+
+`bms categories normalize` walks them, most used first, one question per label
+(with every spelling of it folded into that one question):
+
+```
+label: Переводы  (2 transaction(s))
+   1  Зарплата
+   2  Кафе
+label [5 left] (Enter to keep, number, new name, "s" to split by description, "-" skip, "q" to stop):
+```
+
+* **Enter** or `k` keeps the label: it becomes an approved category, and its
+  other spellings are rewritten to it.
+* A **number** merges it into that category; **free text** renames it, creating
+  the category if it is new. Either way the stored transactions are updated and
+  the decision is remembered, so the next import applies it silently.
+* `s` **splits** the label: each description under it is asked about
+  separately, writing a rule per answer. This is the tool for a label that
+  means several things.
+
+```
+uncategorised: Между своими счетами
+  2 transaction(s), 40000.00 RUB, -40000.00 RUB
+category [1 left] (number, new name, Enter or "-" to skip, "q" to stop):
+```
+
+Money in and money out are shown apart on purpose: a pair of offsetting
+transfers nets to zero, which would say nothing about their size. Rows a split
+leaves undecided keep the old label, so the next walk offers it again.
+
+`bms categories rename <FROM> <TO>` records the same decision without walking
+anything, and `bms categories list` shows what is approved, how much each
+category is used, and what is still waiting.
+
+### Undoing a decision
+
+A decision made in haste is still a decision, so both of them can be taken
+back. What `rename` and `remove` do depends on whether `FROM` is an approved
+category or a label a bank supplied — `categories list` is what tells the two
+apart, and both readings agree with what a person means by "call this that".
+
+| command | on an approved category | on a bank label |
+| --- | --- | --- |
+| `categories rename <FROM> <TO>` | renames it, taking its labels, its rules and its transactions with it, and merging into `TO` if `TO` is approved too | points the label at `TO`, creating `TO` if it is new |
+| `categories remove <NAME>` | forgets it and every label onto it | forgets what that one label resolves to |
+
+Renaming a category takes `TO` literally rather than resolving it, which is
+what undoes a merge: after `Долг` has been merged into `В долг`, the name
+`Долг` resolves to `В долг`, and `bms categories rename "В долг" Долг` claims
+it back. The old name keeps resolving to the new one afterwards, so a later
+statement still using it lands in the right place, and rules that named the
+old category are repointed rather than left writing a label nobody approved.
+
+Nothing removes a transaction. A category that is forgotten leaves its rows
+carrying the label they came with; that label simply stops resolving, so
+`categories list` shows it as needing review and `categories normalize` offers
+it again. Rules still assigning a forgotten category are reported, not
+deleted — `bms rules remove <DESCRIPTION>` is what forgets one.
+
+### Descriptions with no category at all
+
+BankA-Bank exports carry no category column, so those transactions arrive
+uncategorised and the import asks — once per description, not per row — with
+the transaction, the bank's own operation type as a hint, and the approved
+vocabulary to choose from:
+
+```
+uncategorised: MARKETPAY*FRESH
+  2026-07-19 00:18:36  -20.00 EUR (-600000.00 VND)  SOME CITY  mcc 9399
+  the bank calls it: Безналичная оплата
+   1  Зарплата
+   2  Кафе
+category [1 left] (number, new name, Enter for "Безналичная оплата", "q" to stop):
+```
+
+A number picks from the list, anything else is a new category, Enter takes the
+bank's wording, `-` skips this description and `q` stops the questions. The
+answer becomes a rule, applied to the rest of the batch and to matching
+transactions already stored — so answering once fixes the history too.
+
+With no terminal on standard input (a pipe, `cron`, CI) or with `--no-prompt`,
+nothing blocks: the transactions are stored uncategorised and every description
+that needs an answer is reported with the command that fixes it.
+
+```
+WARN 3 description(s) have no category yet; map them with:
+WARN   bms rules set "Капитализация по вкладу" <CATEGORY>
+```
+
+`bms rules remove` forgets a rule and leaves the transactions it categorised
+alone; the next import asks about that description again.
+
+### Rules that cover many merchants
+
+A ride-hailing app spells every ride differently — `Uber* TRIP-4821`,
+`Uber* TRIP-1096` — and answering the same question for each of them is
+not a decision, it is typing. `--regex` maps a pattern instead:
+
+```sh
+bms rules set --regex 'Uber\*.*' Такси
+pattern "Uber\*.*" -> Такси (95 stored transaction(s) updated)
+
+bms rules remove --regex 'Uber\*.*'
+```
+
+* The pattern is a regular expression, matched **case insensitively** and
+  **unanchored**, so `Uber\*` is enough to cover every ride. Quote it in the
+  shell: `*`, `?` and `[` mean something there too.
+* It applies to transactions already stored and to every import after it, the
+  same way a description rule does.
+* A rule naming one description in full **outranks every pattern**: it is the
+  more specific decision. Between two patterns, the longer one wins, so
+  `Uber\*TRIP-4821` beats `Uber\*` where both fit.
+* A pattern and a description spelled the same way are two different rules;
+  `--regex` is what says which of them `rules remove` should forget.
+* `bms rules list` grows a `MATCHES` column once a pattern exists.
+* A pattern that does not compile is refused, with the position of the fault,
+  and nothing is stored.
+
+## The web interface
+
+`bms-web` serves one page over the same use cases the command line calls, so
+the two can never disagree about what a category means. It binds loopback by
+default — the database is a whole financial history and the server asks nobody
+who they are — and the page is compiled into the binary, so there is nothing to
+install beside it.
+
+```sh
+cargo run -p bms-web -- --db bms.db --addr 127.0.0.1:8642
+cargo run -p bms-web -- --help          # the flags, from the binary itself
+
+# Or without the separator, since both flags read the environment too
+BMS_DB=bms.db BMS_ADDR=127.0.0.1:8642 cargo run -p bms-web
+
+# Or the built binary, which is what you want to keep running
+cargo build --release && ./target/release/bms-web --db bms.db
+```
+
+`--db` defaults to `./bms.db` and is created if it is missing, so a mistyped
+path serves an empty page rather than an error.
+
+Four views, one filter panel:
+
+* **Transactions** — the ledger, newest first.
+* **Report** — the same rows grouped by category, month or bank, with a total
+  per currency and a bar for each group's share of the spending.
+* **Rules** — the category map: add a description or a pattern, forget one,
+  see which is which.
+* **Categories** — approved categories with what they cost and how many labels
+  fold onto them, the labels still waiting for review, and the same rename that
+  `bms categories rename` performs.
+
+Clicking a category in the ledger edits it in place. What it writes is the
+rule for that *description*, which is the same decision the import question and
+`bms rules set` write: it moves every transaction sharing the description and
+every import after it, and the reply says how many rows moved. A category
+belongs to a merchant here, not to a row.
+
+The filters are period, category, currency, bank, direction, the bank's own
+"leave this out of analytics" flag, and a list of descriptions to exclude — one
+per line, a row matching any of them is left out. The period boxes are the
+browser's own date control, so they read and write dates in whatever order the
+reader's system prefers; the API behind them also accepts `dd.mm.yyyy` and
+`dd/mm/yyyy`, the way the command line does. That last one is what keeps a
+report about spending from being a report about money moved:
+
+```
+между своими счетами
+перевод
+```
+
+Filters apply to both the ledger and the report, so a period narrowed in one is
+narrowed in the other. The view lives in the address (`#report`), so reloading
+and the back button land where you were.
+
+Light, dark and system themes; the toggle in the corner cycles them and
+remembers the choice in the browser. The page is Pico CSS with a stylesheet of
+its own and no framework: it fetches JSON, renders it, and computes nothing —
+every figure on screen was worked out in Rust.
+
+## Adapter notes and assumptions
+
+Whole-file problems fail the file; a single unusable record is reported as a
+skip and the rest of the file is still imported. `bms import` prints the skip
+count per file and logs each skipped record with its reason.
+
+### BankT (`.csv`)
+
+* `;` separated, quoted, comma decimal marks, UTF-8 or Windows-1251.
+* Columns are resolved by name, normalised for case, `ё`/`е` and wrapped
+  whitespace; extra columns are ignored, so exports with `MCC`, `Описание`,
+  `Сообщение`, `Округление`, `Бонусы` and `Учёт в аналитике` all load. Only
+  `Дата операции`, `Сумма операции` and `Валюта операции` are mandatory.
+* Rows whose `Статус` is not `OK`/`Ок` are skipped: an unsettled authorisation
+  is not yet money movement.
+* `Ваша категория` wins over `Категория по-умолчанию`. `Сообщение` is appended
+  to `Описание` in parentheses.
+* **Transfers take their category from the payment message.** When the
+  resulting category is `Переводы`, matched ignoring case, a filled `Сообщение`
+  becomes the category: a transfer says nothing about what the money was for,
+  and that field is where the owner writes it. With no message the bank's own
+  label stands, for `categories normalize` to settle. The message stays in the
+  description as well, since the description is the fingerprint input and
+  rewriting it would duplicate every such row on the next import.
+* `Учёт в аналитике: Нет` (transfers between your own accounts, and similar)
+  is stored as `include_in_analytics = 0`. The rows are kept — they are real
+  movements — but `--analytics-only` leaves them out of spending reports.
+
+### BankA-Bank (`.txt`)
+
+The export is text extracted from a PDF, and the extraction is faithful to the
+*page*, not to the table:
+
+* a blank line separates one cell from the next, and a cell that wrapped spans
+  several lines (`30.06.2026 09:11:` then `45`);
+* cells that share a visual line arrive merged, and what they wrapped onto
+  later lines follows them in column order: `- 80080.00 - 2.66 EUR` then `VND`
+  is the operation amount `-80080.00 VND` beside the account amount
+  `-2.66 EUR`;
+* a page break reprints the column titles, prints the leading cells of the
+  first rows of the new page *before* the right half of those titles, and
+  leaves some rows' amounts at the foot of the page.
+
+So the parser reads cells rather than lines, page by page:
+
+* a blank line closes a cell; a shared line is cut by shape (a date starts a
+  timestamp, a decimal number an amount, anything else a run of words), and
+  each later line is handed back to the cell still waiting for it;
+* the reprinted titles are the marker for the rows a page break took apart:
+  everything between the two halves is a row's leading cells, and the bodies
+  that follow are matched back onto them in order;
+* an amount left at the foot of a page is handed back to the row missing one
+  **only when the statement's own running balance confirms it** — the balance
+  a row ends at has to follow from the balance before it, or lead to the one
+  after it. A hand-back that does not add up is never used.
+
+What cannot be put back together is reported, never guessed at:
+
+```
+BankA-Bank.txt: 142 transaction(s) parsed, 8 record(s) skipped
+WARN skipped (the bank is still processing this operation): 2026-09-10 12:11:17 ...
+WARN skipped (the page break scattered this record and its amounts could not be
+     confirmed by the running balance): 2026-09-10 10:40:22 MARKETPAY FRESH-09 ...
+```
+
+A wrong amount is worse than a missing one, because only the missing one is
+visible.
+
+The export has no category column, so these transactions arrive uncategorised
+and get their category from the rules described above, or from you. The bank's
+operation type (`Безналичная оплата`) is kept in its own column and offered as
+the hint when you are asked, since it names the kind of operation rather than
+what the money was for.
+
+Assumptions worth knowing, each chosen so a failure is reported rather than
+silently wrong:
+
+* A record needs all three amounts — operation, account and balance — to be
+  accepted. Operations the bank prints as `В обработке` have not settled and
+  carry no account amount, so they are reported and left out until the next
+  statement books them.
+* Amounts must be written with a decimal separator and a currency code;
+  a currency symbol (`€`) in place of a code is not recognised.
+* A record's date is taken from `Дата и время совершения`; the display date is
+  kept separately as `booked_at` when the two differ.
+* Descriptions are the map's key, so two merchants sharing a description share
+  a category. `BANK P2P TRANSFER` covers every P2P transfer
+  regardless of counterparty, which is the level of detail the export gives.
+* When only one of the two paired amounts carries a minus sign, both are read
+  as negative; when the extraction glues that sign onto the merchant name
+  (`Uber* A- 37440.00`), it is given back to the amount.
+* The first cell after the timestamps is the operation type, whatever alphabet
+  it is written in (`Поступление P2P перевода`); a record with no description
+  of its own repeats the type.
+* `Остаток после операции` is not stored as a column: it is account state, not
+  a property of the transaction. It is used while parsing, to confirm the
+  amounts a page break displaced.
+
+## Development
+
+```sh
+cargo test --workspace          # 186 tests: unit, sample-file and end-to-end
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all --check
+cargo doc --workspace --no-deps
+```
+
+`data_examples/` holds the sample exports the parser tests run against, and
+`CLAUDE.md` is the short map of the codebase: what lives where, which
+invariants the code is built on, and what to know before changing the schema or
+either parser.

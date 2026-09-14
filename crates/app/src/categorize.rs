@@ -1,0 +1,857 @@
+//! Categorisation during an import: the learned rules, the approved
+//! vocabulary, and the questions that fill the gaps.
+
+use std::cmp::Reverse;
+use std::collections::HashSet;
+
+use bms_domain::{Category, CategoryRule, Matching, RuleMap, Transaction, Vocabulary, label_key};
+use thiserror::Error;
+
+use crate::ports::{
+    CategoryAnswer, CategoryPrompt, CategoryRequest, CategoryRuleRepository,
+    CategoryVocabularyRepository, PromptError, RepositoryError, RequestContext,
+    TransactionRepository,
+};
+
+/// Failure while categorising.
+#[derive(Debug, Error)]
+pub enum CategorizationError {
+    /// A description, label or category was blank.
+    #[error(transparent)]
+    Invalid(#[from] bms_domain::CategoryError),
+    /// Storage failed.
+    #[error(transparent)]
+    Repository(#[from] RepositoryError),
+    /// Nobody could answer a question the operation depends on.
+    #[error(transparent)]
+    Prompt(#[from] PromptError),
+}
+
+/// A category label a bank supplied that nobody has reviewed yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreviewedLabel {
+    /// The label as the statement spelled it.
+    pub label: String,
+    /// Transactions in this batch carrying it.
+    pub transactions: usize,
+}
+
+/// What a categorisation pass did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CategoryOutcome {
+    /// Transactions categorised from a rule that already existed.
+    pub assigned: usize,
+    /// Labels rewritten to the approved spelling of their category.
+    pub unified: usize,
+    /// Rules newly learned from a person, in the order they were answered.
+    pub learned: Vec<CategoryRule>,
+    /// Categories newly approved by those answers.
+    pub approved: Vec<Category>,
+    /// Transactions already stored that a newly learned rule re-categorised.
+    pub updated: usize,
+    /// Descriptions still without a category, in first-seen order.
+    pub unresolved: Vec<String>,
+    /// Bank labels in this batch that still need reviewing, most used first.
+    pub unreviewed: Vec<UnreviewedLabel>,
+}
+
+impl CategoryOutcome {
+    /// Whether every description ended up with a category.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.unresolved.is_empty()
+    }
+}
+
+/// Assign categories to freshly parsed transactions.
+///
+/// A transaction's category is decided in this order:
+///
+/// 1. a learned rule for its description, which is a decision the account
+///    owner made about that merchant and so outranks anything the bank says;
+/// 2. the label the statement supplied, resolved through the approved
+///    vocabulary, so a label that has been renamed or merged arrives as the
+///    approved name;
+/// 3. a question, when nothing above covers it: the answer is stored as a
+///    rule, applied to this batch and to matching transactions already in the
+///    database.
+///
+/// Labels the vocabulary does not cover are reported rather than rewritten,
+/// for [`crate::review::ReviewCategories`] to work through.
+pub struct CategorizeTransactions<'a> {
+    rules: &'a dyn CategoryRuleRepository,
+    vocabulary: &'a dyn CategoryVocabularyRepository,
+    transactions: &'a dyn TransactionRepository,
+    prompt: &'a dyn CategoryPrompt,
+}
+
+impl<'a> CategorizeTransactions<'a> {
+    /// Wire the use case to its ports.
+    #[must_use]
+    pub const fn new(
+        rules: &'a dyn CategoryRuleRepository,
+        vocabulary: &'a dyn CategoryVocabularyRepository,
+        transactions: &'a dyn TransactionRepository,
+        prompt: &'a dyn CategoryPrompt,
+    ) -> Self {
+        Self {
+            rules,
+            vocabulary,
+            transactions,
+            prompt,
+        }
+    }
+
+    /// Categorise `transactions` in place.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CategorizationError`] if the maps cannot be read or written,
+    /// or if an answer is blank. A prompt that cannot be answered is not an
+    /// error: the descriptions are reported as unresolved instead.
+    pub fn apply(
+        &self,
+        transactions: &mut [Transaction],
+    ) -> Result<CategoryOutcome, CategorizationError> {
+        let mut vocabulary =
+            Vocabulary::new(self.vocabulary.categories()?, self.vocabulary.aliases()?);
+        let mut rules = RuleMap::new(self.rules.all()?);
+        let mut outcome = CategoryOutcome::default();
+
+        let (pending, unresolved) = resolve(transactions, &rules, &vocabulary, &mut outcome);
+        self.ask_about(
+            &pending,
+            transactions,
+            &mut vocabulary,
+            &mut rules,
+            &mut outcome,
+        )?;
+        outcome.unreviewed = settle(transactions, &rules, &vocabulary, unresolved, &mut outcome);
+        Ok(outcome)
+    }
+
+    /// Put each pending description to the account owner and store the answers.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CategorizationError`] if a rule cannot be built or stored.
+    fn ask_about(
+        &self,
+        pending: &[Question],
+        transactions: &[Transaction],
+        vocabulary: &mut Vocabulary,
+        rules: &mut RuleMap,
+        outcome: &mut CategoryOutcome,
+    ) -> Result<(), CategorizationError> {
+        if pending.is_empty() {
+            return Ok(());
+        }
+        if !self.prompt.is_available() {
+            outcome
+                .unresolved
+                .extend(pending.iter().map(Question::description));
+            return Ok(());
+        }
+
+        for (asked, question) in pending.iter().enumerate() {
+            let known = vocabulary.categories();
+            let sample = &transactions[question.sample];
+            let answer = self.prompt.ask(&CategoryRequest {
+                description: &question.description,
+                suggestion: sample.operation_type(),
+                known: &known,
+                context: RequestContext::Sample(sample),
+                remaining: pending.len() - asked,
+            });
+
+            match answer {
+                Ok(CategoryAnswer::Category(name)) => {
+                    let category = self.settle(vocabulary, &name, outcome)?;
+                    let rule = CategoryRule::new(&question.description, category.name())?;
+                    self.rules.save(&rule)?;
+                    outcome.updated += self.transactions.recategorize(&rule)?;
+                    rules.insert(rule.clone());
+                    outcome.learned.push(rule);
+                }
+                Ok(CategoryAnswer::Skip) => {
+                    outcome.unresolved.push(question.description.clone());
+                }
+                // Both a deliberate stop and an unreadable answer leave the
+                // rest for later rather than asking again and again.
+                Ok(CategoryAnswer::StopAsking) | Err(_) => {
+                    outcome
+                        .unresolved
+                        .extend(pending[asked..].iter().map(Question::description));
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Turn a typed category name into an approved category.
+    ///
+    /// A name that already resolves through the vocabulary keeps the approved
+    /// spelling; anything else is a new category, approved on the spot. Typing
+    /// a category is an approval: only labels that came from a bank need
+    /// reviewing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CategorizationError`] if the name is blank or cannot be
+    /// stored.
+    fn settle(
+        &self,
+        vocabulary: &mut Vocabulary,
+        name: &str,
+        outcome: &mut CategoryOutcome,
+    ) -> Result<Category, CategorizationError> {
+        if let Some(approved) = vocabulary.resolve(name) {
+            return Ok(Category::new(approved)?);
+        }
+        let category = vocabulary.approve(name)?;
+        self.vocabulary.approve(&category)?;
+        outcome.approved.push(category.clone());
+        Ok(category)
+    }
+}
+
+/// A description waiting for an answer, and the batch row to show with it.
+struct Question {
+    /// The description as the statement spelled it.
+    description: String,
+    /// Index in the batch of a transaction carrying that description.
+    sample: usize,
+}
+
+impl Question {
+    /// The description, owned, for reporting.
+    fn description(&self) -> String {
+        self.description.clone()
+    }
+}
+
+/// A bank label the vocabulary does not resolve, and the rows carrying it.
+struct UnresolvedLabel {
+    /// The label as the statement spelled it.
+    label: String,
+    /// Indices in the batch of the transactions carrying it.
+    rows: Vec<usize>,
+}
+
+/// Apply rules and the vocabulary to every row.
+///
+/// Returns the descriptions that need a person, each one only once, and the
+/// labels the vocabulary did not resolve.
+fn resolve(
+    transactions: &mut [Transaction],
+    rules: &RuleMap,
+    vocabulary: &Vocabulary,
+    outcome: &mut CategoryOutcome,
+) -> (Vec<Question>, Vec<UnresolvedLabel>) {
+    let mut pending: Vec<Question> = Vec::new();
+    let mut asked: HashSet<String> = HashSet::new();
+    let mut unresolved: Vec<UnresolvedLabel> = Vec::new();
+
+    for (index, transaction) in transactions.iter_mut().enumerate() {
+        // Bound before mutating: these borrows of the transaction end here.
+        let ruled = rules
+            .category_for(transaction.description())
+            .map(str::to_owned);
+        if let Some(category) = ruled {
+            if transaction.category() != Some(category.as_str()) {
+                transaction.set_category(Some(category));
+                outcome.assigned += 1;
+            }
+            continue;
+        }
+
+        let Some(label) = transaction.category().map(str::to_owned) else {
+            if asked.insert(label_key(transaction.description())) {
+                pending.push(Question {
+                    description: transaction.description().to_owned(),
+                    sample: index,
+                });
+            }
+            continue;
+        };
+        match vocabulary.resolve(&label) {
+            Some(approved) => {
+                if approved != label {
+                    transaction.set_category(Some(approved.to_owned()));
+                    outcome.unified += 1;
+                }
+            }
+            None => {
+                let key = label_key(&label);
+                match unresolved
+                    .iter_mut()
+                    .find(|seen| label_key(&seen.label) == key)
+                {
+                    Some(seen) => seen.rows.push(index),
+                    None => unresolved.push(UnresolvedLabel {
+                        label,
+                        rows: vec![index],
+                    }),
+                }
+            }
+        }
+    }
+    (pending, unresolved)
+}
+
+/// Apply what the questions taught, and report what is still unreviewed.
+///
+/// Runs after the questions, so a category approved by an answer also settles
+/// the rows that arrived carrying that label.
+fn settle(
+    transactions: &mut [Transaction],
+    rules: &RuleMap,
+    vocabulary: &Vocabulary,
+    unresolved: Vec<UnresolvedLabel>,
+    outcome: &mut CategoryOutcome,
+) -> Vec<UnreviewedLabel> {
+    for transaction in transactions.iter_mut() {
+        if transaction.category().is_none()
+            && let Some(category) = rules.category_for(transaction.description())
+        {
+            let category = category.to_owned();
+            transaction.set_category(Some(category));
+        }
+    }
+
+    let mut unreviewed = Vec::new();
+    for entry in unresolved {
+        match vocabulary.resolve(&entry.label) {
+            Some(approved) => {
+                let approved = approved.to_owned();
+                for row in entry.rows {
+                    transactions[row].set_category(Some(approved.clone()));
+                    outcome.unified += 1;
+                }
+            }
+            None => unreviewed.push(UnreviewedLabel {
+                label: entry.label,
+                transactions: entry.rows.len(),
+            }),
+        }
+    }
+    unreviewed.sort_by_key(|label| Reverse(label.transactions));
+    unreviewed
+}
+
+/// Read and edit the description to category rules.
+pub struct ManageRules<'a> {
+    rules: &'a dyn CategoryRuleRepository,
+    vocabulary: &'a dyn CategoryVocabularyRepository,
+    transactions: &'a dyn TransactionRepository,
+}
+
+/// What setting a rule did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleChange {
+    /// The rule as stored, with the category spelling that was actually used.
+    pub rule: CategoryRule,
+    /// Stored transactions the rule re-categorised.
+    pub updated: usize,
+}
+
+impl<'a> ManageRules<'a> {
+    /// Wire the use case to its ports.
+    #[must_use]
+    pub const fn new(
+        rules: &'a dyn CategoryRuleRepository,
+        vocabulary: &'a dyn CategoryVocabularyRepository,
+        transactions: &'a dyn TransactionRepository,
+    ) -> Self {
+        Self {
+            rules,
+            vocabulary,
+            transactions,
+        }
+    }
+
+    /// Every rule, ordered by description.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] if the rules cannot be read.
+    pub fn list(&self) -> Result<Vec<CategoryRule>, RepositoryError> {
+        self.rules.all()
+    }
+
+    /// Map `description` to `category`, then apply it to stored transactions.
+    ///
+    /// The category is resolved through the vocabulary, so a name that has
+    /// been renamed lands on the rename, and a new name is approved.
+    /// `matching` decides whether `description` names one merchant or is a
+    /// pattern covering many.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CategorizationError`] if either side is blank, if a pattern
+    /// does not compile, or if storage fails.
+    pub fn set(
+        &self,
+        description: &str,
+        category: &str,
+        matching: Matching,
+    ) -> Result<RuleChange, CategorizationError> {
+        let mut vocabulary =
+            Vocabulary::new(self.vocabulary.categories()?, self.vocabulary.aliases()?);
+        let approved = match vocabulary.resolve(category) {
+            Some(approved) => Category::new(approved)?,
+            None => {
+                let approved = vocabulary.approve(category)?;
+                self.vocabulary.approve(&approved)?;
+                approved
+            }
+        };
+
+        let rule = CategoryRule::matching(description, approved.name(), matching)?;
+        self.rules.save(&rule)?;
+        let updated = self.transactions.recategorize(&rule)?;
+        Ok(RuleChange { rule, updated })
+    }
+
+    /// Forget the rule for `description`, reporting whether one existed.
+    ///
+    /// Transactions already categorised by it keep their category.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] if the rules cannot be written.
+    pub fn remove(&self, description: &str, matching: Matching) -> Result<bool, RepositoryError> {
+        self.rules.remove(description, matching)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bms_domain::{CategoryAlias, CategoryRule, Matching};
+    use time::macros::datetime;
+
+    use super::*;
+    use crate::ports::{CategoryAnswer, SilentPrompt};
+    use crate::testing::{
+        FakeRuleRepository, FakeTransactionRepository, FakeVocabulary, ScriptedPrompt,
+        dated_transaction, transaction,
+    };
+
+    fn rule(description: &str, category: &str) -> CategoryRule {
+        CategoryRule::new(description, category).expect("fixture rule is valid")
+    }
+
+    fn category(name: &str) -> Category {
+        Category::new(name).expect("fixture category is valid")
+    }
+
+    fn alias(label: &str, name: &str) -> CategoryAlias {
+        CategoryAlias::new(label, name).expect("fixture alias is valid")
+    }
+
+    #[test]
+    fn an_existing_rule_categorises_without_asking() {
+        let rules = FakeRuleRepository::with_rules(vec![rule("MARKETPAY*FRESH", "Путешествия")]);
+        let vocabulary = FakeVocabulary::with(vec![category("Путешествия")], Vec::new());
+        let store = FakeTransactionRepository::new();
+        let prompt = ScriptedPrompt::default();
+        let mut batch = vec![
+            transaction("MARKETPAY*FRESH", None),
+            // Same merchant, re-spelled by a later export.
+            dated_transaction(datetime!(2026-07-20 11:20:00), "marketpay*fresh  ", None),
+        ];
+
+        let outcome = CategorizeTransactions::new(&rules, &vocabulary, &store, &prompt)
+            .apply(&mut batch)
+            .expect("the rules cover both rows");
+
+        assert_eq!(outcome.assigned, 2);
+        assert!(outcome.learned.is_empty());
+        assert!(outcome.is_complete());
+        assert!(outcome.unreviewed.is_empty());
+        assert!(prompt.asked().is_empty());
+        assert!(
+            batch
+                .iter()
+                .all(|row| row.category() == Some("Путешествия"))
+        );
+    }
+
+    #[test]
+    fn an_unknown_description_is_asked_about_once_and_approved() {
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let store = FakeTransactionRepository::new();
+        let prompt = ScriptedPrompt::new(vec![CategoryAnswer::Category("Подписки".to_owned())]);
+        let mut batch = vec![
+            transaction("MARKETPAY*FRESH", None),
+            dated_transaction(datetime!(2026-07-20 11:20:00), "MARKETPAY*FRESH", None),
+        ];
+
+        let outcome = CategorizeTransactions::new(&rules, &vocabulary, &store, &prompt)
+            .apply(&mut batch)
+            .expect("the answer is usable");
+
+        // Asked once, applied to both rows of the batch.
+        assert_eq!(prompt.asked(), vec!["MARKETPAY*FRESH"]);
+        assert_eq!(prompt.hints(), vec![Some("Безналичная оплата".to_owned())]);
+        assert_eq!(outcome.learned, vec![rule("MARKETPAY*FRESH", "Подписки")]);
+        assert!(batch.iter().all(|row| row.category() == Some("Подписки")));
+        // Typing a category approves it, so it never needs reviewing.
+        assert_eq!(outcome.approved, vec![category("Подписки")]);
+        assert_eq!(
+            vocabulary.categories().expect("readable"),
+            vec![category("Подписки")]
+        );
+        assert!(outcome.unreviewed.is_empty());
+        assert_eq!(
+            rules.all().expect("readable"),
+            vec![rule("MARKETPAY*FRESH", "Подписки")]
+        );
+    }
+
+    #[test]
+    fn an_answer_naming_a_renamed_category_lands_on_the_rename() {
+        let rules = FakeRuleRepository::default();
+        // Супермаркеты was reviewed and merged into Продукты.
+        let vocabulary = FakeVocabulary::with(
+            vec![category("Продукты")],
+            vec![alias("Супермаркеты", "Продукты")],
+        );
+        let store = FakeTransactionRepository::new();
+        let prompt = ScriptedPrompt::new(vec![CategoryAnswer::Category("супермаркеты".to_owned())]);
+        let mut batch = vec![transaction("Евроопт", None)];
+
+        let outcome = CategorizeTransactions::new(&rules, &vocabulary, &store, &prompt)
+            .apply(&mut batch)
+            .expect("the answer is usable");
+
+        assert_eq!(batch[0].category(), Some("Продукты"));
+        assert!(outcome.approved.is_empty(), "nothing new was approved");
+        assert_eq!(prompt.offered(), vec![vec!["Продукты".to_owned()]]);
+    }
+
+    #[test]
+    fn a_learned_rule_also_updates_transactions_already_stored() {
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let store = FakeTransactionRepository::with_stored(vec![dated_transaction(
+            datetime!(2026-07-19 10:15:00),
+            "MARKETPAY*FRESH",
+            None,
+        )]);
+        let prompt = ScriptedPrompt::new(vec![CategoryAnswer::Category("Подписки".to_owned())]);
+        let mut batch = vec![dated_transaction(
+            datetime!(2026-07-20 11:20:00),
+            "MARKETPAY*FRESH",
+            None,
+        )];
+
+        let outcome = CategorizeTransactions::new(&rules, &vocabulary, &store, &prompt)
+            .apply(&mut batch)
+            .expect("the answer is usable");
+
+        assert_eq!(outcome.updated, 1);
+        assert_eq!(store.stored()[0].category(), Some("Подписки"));
+    }
+
+    #[test]
+    fn a_rule_outranks_the_label_the_bank_supplied() {
+        // Answered once for this merchant, whatever the statement calls it.
+        let rules =
+            FakeRuleRepository::with_rules(vec![rule("Между своими счетами", "Свои счета")]);
+        let vocabulary = FakeVocabulary::with(vec![category("Свои счета")], Vec::new());
+        let store = FakeTransactionRepository::new();
+        let prompt = ScriptedPrompt::default();
+        let mut batch = vec![transaction("Между своими счетами", Some("Переводы"))];
+
+        let outcome = CategorizeTransactions::new(&rules, &vocabulary, &store, &prompt)
+            .apply(&mut batch)
+            .expect("the rule covers the row");
+
+        assert_eq!(batch[0].category(), Some("Свои счета"));
+        assert_eq!(outcome.assigned, 1);
+        assert!(
+            outcome.unreviewed.is_empty(),
+            "the bank's label never reached the transaction"
+        );
+    }
+
+    #[test]
+    fn a_bank_label_is_rewritten_to_its_approved_category() {
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::with(
+            vec![category("Продукты")],
+            vec![alias("Супермаркеты", "Продукты")],
+        );
+        let store = FakeTransactionRepository::new();
+        let prompt = ScriptedPrompt::default();
+        let mut batch = vec![
+            transaction("Магазин 21", Some("супермаркеты")),
+            dated_transaction(datetime!(2026-08-11 18:45:00), "Евроопт", Some("Продукты")),
+        ];
+
+        let outcome = CategorizeTransactions::new(&rules, &vocabulary, &store, &prompt)
+            .apply(&mut batch)
+            .expect("the vocabulary covers both labels");
+
+        assert_eq!(
+            outcome.unified, 1,
+            "only the row that needed rewriting counted"
+        );
+        assert_eq!(batch[0].category(), Some("Продукты"));
+        assert_eq!(batch[1].category(), Some("Продукты"));
+        assert!(outcome.unreviewed.is_empty());
+    }
+
+    #[test]
+    fn labels_the_vocabulary_does_not_cover_are_reported() {
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let store = FakeTransactionRepository::new();
+        let prompt = ScriptedPrompt::default();
+        let mut batch = vec![
+            transaction("Магазин 21", Some("Супермаркеты")),
+            dated_transaction(
+                datetime!(2026-08-12 10:00:00),
+                "Евроопт",
+                Some("супермаркеты"),
+            ),
+            dated_transaction(datetime!(2026-08-13 10:00:00), "Ольга П.", Some("Переводы")),
+        ];
+
+        let outcome = CategorizeTransactions::new(&rules, &vocabulary, &store, &prompt)
+            .apply(&mut batch)
+            .expect("unreviewed labels are not a failure");
+
+        // Spellings fold together, most used first, and nothing is rewritten.
+        assert_eq!(
+            outcome.unreviewed,
+            vec![
+                UnreviewedLabel {
+                    label: "Супермаркеты".to_owned(),
+                    transactions: 2
+                },
+                UnreviewedLabel {
+                    label: "Переводы".to_owned(),
+                    transactions: 1
+                },
+            ]
+        );
+        assert_eq!(batch[1].category(), Some("супермаркеты"));
+    }
+
+    #[test]
+    fn an_approved_answer_settles_matching_bank_labels_too() {
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let store = FakeTransactionRepository::new();
+        let prompt = ScriptedPrompt::new(vec![CategoryAnswer::Category("Кафе".to_owned())]);
+        let mut batch = vec![
+            // Uncategorised, and about to be answered with "Кафе".
+            transaction("MARKETPAY*FRESH", None),
+            // Carries the same label from the bank, in another spelling.
+            dated_transaction(datetime!(2026-08-13 10:00:00), "Ольга П.", Some("кафе")),
+        ];
+
+        let outcome = CategorizeTransactions::new(&rules, &vocabulary, &store, &prompt)
+            .apply(&mut batch)
+            .expect("the answer is usable");
+
+        assert_eq!(batch[1].category(), Some("Кафе"));
+        assert_eq!(outcome.unified, 1);
+        assert!(
+            outcome.unreviewed.is_empty(),
+            "the answer approved that label as well"
+        );
+    }
+
+    #[test]
+    fn skipping_leaves_a_description_for_later() {
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let store = FakeTransactionRepository::new();
+        let prompt = ScriptedPrompt::new(vec![CategoryAnswer::Skip]);
+        let mut batch = vec![transaction("MARKETPAY*FRESH", None)];
+
+        let outcome = CategorizeTransactions::new(&rules, &vocabulary, &store, &prompt)
+            .apply(&mut batch)
+            .expect("skipping is not a failure");
+
+        assert_eq!(outcome.unresolved, vec!["MARKETPAY*FRESH"]);
+        assert!(!outcome.is_complete());
+        assert_eq!(batch[0].category(), None);
+        assert!(rules.all().expect("readable").is_empty());
+    }
+
+    #[test]
+    fn stopping_leaves_every_remaining_description() {
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let store = FakeTransactionRepository::new();
+        let prompt = ScriptedPrompt::new(vec![CategoryAnswer::StopAsking]);
+        let mut batch = vec![
+            transaction("MARKETPAY*FRESH", None),
+            dated_transaction(datetime!(2026-07-20 11:20:00), "BankA-BANK P2P", None),
+        ];
+
+        let outcome = CategorizeTransactions::new(&rules, &vocabulary, &store, &prompt)
+            .apply(&mut batch)
+            .expect("stopping is not a failure");
+
+        assert_eq!(prompt.asked().len(), 1, "asked once, then stopped");
+        assert_eq!(
+            outcome.unresolved,
+            vec!["MARKETPAY*FRESH", "BankA-BANK P2P"]
+        );
+    }
+
+    #[test]
+    fn without_a_prompt_everything_unknown_is_reported() {
+        let rules = FakeRuleRepository::with_rules(vec![rule("Магазин 21", "Продукты")]);
+        let vocabulary = FakeVocabulary::with(vec![category("Продукты")], Vec::new());
+        let store = FakeTransactionRepository::new();
+        let mut batch = vec![
+            transaction("Магазин 21", None),
+            dated_transaction(datetime!(2026-07-20 11:20:00), "MARKETPAY*FRESH", None),
+        ];
+
+        let outcome = CategorizeTransactions::new(&rules, &vocabulary, &store, &SilentPrompt)
+            .apply(&mut batch)
+            .expect("an unavailable prompt is not a failure");
+
+        assert_eq!(outcome.assigned, 1);
+        assert_eq!(outcome.unresolved, vec!["MARKETPAY*FRESH"]);
+        assert_eq!(batch[0].category(), Some("Продукты"));
+        assert_eq!(batch[1].category(), None);
+    }
+
+    #[test]
+    fn setting_a_rule_by_hand_applies_it_to_history() {
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let store = FakeTransactionRepository::with_stored(vec![
+            transaction("MARKETPAY*FRESH", None),
+            dated_transaction(datetime!(2026-07-20 11:20:00), "marketpay*fresh", None),
+            dated_transaction(datetime!(2026-08-11 18:45:00), "Магазин 21", Some("Продукты")),
+        ]);
+        let manage = ManageRules::new(&rules, &vocabulary, &store);
+
+        let change = manage
+            .set("MARKETPAY*FRESH", "Подписки", Matching::Literal)
+            .expect("both sides are filled");
+
+        assert_eq!(change.rule.category(), "Подписки");
+        assert_eq!(
+            change.updated, 2,
+            "both spellings of the description matched"
+        );
+        assert_eq!(manage.list().expect("readable").len(), 1);
+        // The category typed by hand is approved, like an answer at import.
+        assert_eq!(
+            vocabulary.categories().expect("readable"),
+            vec![category("Подписки")]
+        );
+
+        assert!(
+            manage
+                .remove("marketpay*fresh", Matching::Literal)
+                .expect("readable")
+        );
+        assert!(
+            !manage
+                .remove("MARKETPAY*FRESH", Matching::Literal)
+                .expect("readable")
+        );
+        // Forgetting a rule leaves the transactions it categorised alone.
+        assert_eq!(store.stored()[0].category(), Some("Подписки"));
+    }
+
+    #[test]
+    fn a_pattern_rule_categorises_every_description_it_covers() {
+        let store = FakeTransactionRepository::with_stored(vec![
+            transaction("Uber* TRIP-4821", None),
+            dated_transaction(
+                datetime!(2026-08-12 10:00:00),
+                "UBER* TRIP-1096",
+                None,
+            ),
+            dated_transaction(datetime!(2026-08-13 10:00:00), "Магазин 21", None),
+        ]);
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let manage = ManageRules::new(&rules, &vocabulary, &store);
+
+        let change = manage
+            .set(r"Uber\*", "Такси", Matching::Pattern)
+            .expect("a valid pattern");
+
+        assert!(change.rule.is_pattern());
+        assert_eq!(change.updated, 2, "both rides, whatever their case");
+        assert_eq!(store.stored()[2].category(), None, "and nothing else");
+        // The category a pattern names is approved like any other answer.
+        assert_eq!(
+            vocabulary.categories().expect("readable"),
+            vec![category("Такси")]
+        );
+    }
+
+    #[test]
+    fn a_pattern_and_a_description_spelled_alike_are_two_rules() {
+        let store = FakeTransactionRepository::new();
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let manage = ManageRules::new(&rules, &vocabulary, &store);
+        manage
+            .set(r"Uber\*", "Такси", Matching::Pattern)
+            .expect("a valid pattern");
+        manage
+            .set(r"Uber\*", "Подарки", Matching::Literal)
+            .expect("a description may look like a pattern");
+
+        assert_eq!(manage.list().expect("readable").len(), 2);
+        assert!(
+            manage
+                .remove(r"Uber\*", Matching::Pattern)
+                .expect("readable")
+        );
+        let kept = manage.list().expect("readable");
+        let [left] = kept.as_slice() else {
+            panic!("the description should still be there")
+        };
+        assert!(!left.is_pattern());
+        assert_eq!(left.category(), "Подарки");
+    }
+
+    #[test]
+    fn a_pattern_that_does_not_compile_is_refused() {
+        let store = FakeTransactionRepository::new();
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+
+        let error = ManageRules::new(&rules, &vocabulary, &store)
+            .set("Uber*[", "Такси", Matching::Pattern)
+            .expect_err("an unbalanced bracket is not a pattern");
+
+        assert!(matches!(error, CategorizationError::Invalid(_)));
+        assert!(rules.all().expect("readable").is_empty());
+    }
+
+    #[test]
+    fn a_blank_side_is_rejected() {
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let store = FakeTransactionRepository::new();
+        let manage = ManageRules::new(&rules, &vocabulary, &store);
+
+        assert!(matches!(
+            manage.set("Магазин 21", "  ", Matching::Literal),
+            Err(CategorizationError::Invalid(_))
+        ));
+        assert!(matches!(
+            manage.set(" ", "Кафе", Matching::Literal),
+            Err(CategorizationError::Invalid(_))
+        ));
+    }
+}

@@ -1,0 +1,708 @@
+//! The JSON surface: what the page asks for, and what it gets back.
+//!
+//! The views here are the only place the domain is reshaped for the browser.
+//! Amounts cross as both minor units and rendered text, so the page can sort
+//! on the number without reimplementing how money is written.
+
+use std::str::FromStr;
+
+use axum::Json;
+use axum::extract::{Query, State};
+use bms_app::{
+    ManageRules, QueryTransactions, Removal, Renaming, ReviewCategories, SilentPrompt,
+    SummaryDimension, SummaryQuery, SummaryReport, SummaryRow, TransactionQuery, VocabularyReport,
+};
+use bms_domain::{
+    CategoryRule, Currency, Matching, Mcc, Money, Source, Transaction, TransactionKind, datetime,
+};
+use serde::{Deserialize, Serialize};
+use time::macros::format_description;
+use time::{Date, PrimitiveDateTime, Time};
+
+use crate::error::AppError;
+use crate::state::AppState;
+
+/// `DD/MM/YYYY`, which is what the period boxes on the page ask for.
+const SLASHED_DATE: &[time::format_description::BorrowedFormatItem<'static>] =
+    format_description!("[day]/[month]/[year]");
+
+/// `DD.MM.YYYY`, accepted because it is how the statements themselves read.
+const DOTTED_DATE: &[time::format_description::BorrowedFormatItem<'static>] =
+    format_description!("[day].[month].[year]");
+
+/// `YYYY-MM-DD`, accepted because a script or a date picker writes that.
+const ISO_DATE: &[time::format_description::BorrowedFormatItem<'static>] =
+    format_description!("[year]-[month]-[day]");
+
+/// Every way a period bound may be written, tried in order.
+const DATE_FORMS: [&[time::format_description::BorrowedFormatItem<'static>]; 3] =
+    [SLASHED_DATE, DOTTED_DATE, ISO_DATE];
+
+/// Last second of a day, so a `to` date covers the whole of it.
+const END_OF_DAY: Time = match Time::from_hms(23, 59, 59) {
+    Ok(time) => time,
+    Err(_) => unreachable!(),
+};
+
+/// Rows one listing returns before the page starts asking for less.
+const PAGE: usize = 500;
+
+/// The filters every read shares, as the query string carries them.
+#[derive(Debug, Default, Deserialize)]
+pub struct FilterParams {
+    /// Earliest operation date, `DD/MM/YYYY`.
+    from: Option<String>,
+    /// Latest operation date, inclusive of the whole day.
+    to: Option<String>,
+    /// `sample` or `demo`.
+    source: Option<String>,
+    /// One approved category or bank label.
+    category: Option<String>,
+    /// Three letter currency code of the account amount.
+    currency: Option<String>,
+    /// `income` or `expense`.
+    kind: Option<String>,
+    /// Leave out what the bank excludes from its own analytics.
+    #[serde(default)]
+    analytics_only: bool,
+    /// Descriptions to leave out, one per line.
+    ///
+    /// A repeated query parameter would need a form encoding of its own; one
+    /// field of lines is what the textarea on the page already holds.
+    exclude: Option<String>,
+    /// Maximum rows to return.
+    limit: Option<usize>,
+}
+
+impl FilterParams {
+    /// Map the parameters onto a repository query.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::Request`] if a date, currency, bank or direction is
+    /// not one this program knows.
+    fn to_query(&self, limit: Option<usize>) -> Result<TransactionQuery, AppError> {
+        Ok(TransactionQuery {
+            from: parse_bound(self.from.as_deref(), Time::MIDNIGHT)?,
+            to: parse_bound(self.to.as_deref(), END_OF_DAY)?,
+            source: parse_optional(self.source.as_deref(), |text| {
+                Source::from_str(text).map_err(|error| error.to_string())
+            })?,
+            category: filled(self.category.as_deref()),
+            currency: parse_optional(self.currency.as_deref(), |text| {
+                Currency::new(text).map_err(|error| error.to_string())
+            })?,
+            kind: parse_optional(self.kind.as_deref(), |text| {
+                TransactionKind::from_str(text).map_err(|error| error.to_string())
+            })?,
+            analytics_only: self.analytics_only,
+            exclude_descriptions: self
+                .exclude
+                .iter()
+                .flat_map(|text| text.lines())
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            limit: limit.map(|fallback| self.limit.unwrap_or(fallback)),
+        })
+    }
+}
+
+/// The value of a filled field, or nothing.
+fn filled(text: Option<&str>) -> Option<String> {
+    text.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+/// Parse a filled field with `parse`, treating a blank one as absent.
+///
+/// # Errors
+///
+/// Returns [`AppError::Request`] with whatever `parse` objected to.
+fn parse_optional<T>(
+    text: Option<&str>,
+    parse: impl Fn(&str) -> Result<T, String>,
+) -> Result<Option<T>, AppError> {
+    filled(text)
+        .map(|value| parse(&value).map_err(AppError::Request))
+        .transpose()
+}
+
+/// Parse one end of a period, which is a bare date taking `default_time`.
+///
+/// A date input of its own would be rendered in whatever order the reader's
+/// browser prefers, which for a European statement is the wrong one and not
+/// something a page can decide. So the boxes are ordinary text, and every
+/// form a person here would plausibly type is accepted.
+///
+/// # Errors
+///
+/// Returns [`AppError::Request`] if the text is not a date in any of
+/// [`DATE_FORMS`].
+fn parse_bound(
+    text: Option<&str>,
+    default_time: Time,
+) -> Result<Option<PrimitiveDateTime>, AppError> {
+    parse_optional(text, |value| {
+        DATE_FORMS
+            .iter()
+            .find_map(|form| Date::parse(value, form).ok())
+            .map(|date| PrimitiveDateTime::new(date, default_time))
+            .ok_or_else(|| format!("`{value}` is not a date; expected dd/mm/yyyy"))
+    })
+}
+
+/// An amount, as a number to compute with and as text to show.
+#[derive(Debug, Serialize)]
+pub struct MoneyView {
+    /// Minor units, for sorting and charting.
+    minor: i64,
+    /// Three letter code.
+    currency: String,
+    /// The amount as this program writes it, without the currency.
+    text: String,
+}
+
+impl From<Money> for MoneyView {
+    fn from(money: Money) -> Self {
+        Self {
+            minor: money.minor_units(),
+            currency: money.currency().to_string(),
+            text: format!("{money:#}"),
+        }
+    }
+}
+
+/// One stored transaction.
+#[derive(Debug, Serialize)]
+pub struct TransactionView {
+    /// When the operation was performed.
+    occurred_at: String,
+    /// When it reached the account, when that differs.
+    booked_at: Option<String>,
+    /// Which bank it came from.
+    source: String,
+    /// Account name, where the export names one.
+    account: Option<String>,
+    /// Card, where the export names one.
+    card: Option<String>,
+    /// What the statement called it.
+    description: String,
+    /// The bank's own kind of operation.
+    operation_type: Option<String>,
+    /// The category it counts as, if it has one yet.
+    category: Option<String>,
+    /// Amount in the account currency.
+    amount: MoneyView,
+    /// Amount in the currency it was made in, when that differs.
+    original: Option<MoneyView>,
+    /// Where it happened.
+    city: Option<String>,
+    /// Merchant category code.
+    mcc: Option<u16>,
+    /// `income` or `expense`.
+    kind: String,
+    /// Whether the bank counts it as spending.
+    analytics: bool,
+}
+
+impl From<&Transaction> for TransactionView {
+    fn from(transaction: &Transaction) -> Self {
+        Self {
+            occurred_at: datetime::format(transaction.occurred_at()),
+            booked_at: transaction.booked_at().map(datetime::format),
+            source: transaction.source().as_str().to_owned(),
+            account: transaction.account().map(str::to_owned),
+            card: transaction.card().map(str::to_owned),
+            description: transaction.description().to_owned(),
+            operation_type: transaction.operation_type().map(str::to_owned),
+            category: transaction.category().map(str::to_owned),
+            amount: transaction.amount().into(),
+            original: transaction.original_amount().map(MoneyView::from),
+            city: transaction.city().map(str::to_owned),
+            mcc: transaction.mcc().map(Mcc::get),
+            kind: transaction.kind().as_str().to_owned(),
+            analytics: transaction.include_in_analytics(),
+        }
+    }
+}
+
+/// One aggregated group, or one per-currency total.
+#[derive(Debug, Serialize)]
+pub struct SummaryRowView {
+    /// Category, month or bank, depending on the grouping.
+    group: String,
+    /// Currency the figures are in.
+    currency: String,
+    /// Money in.
+    income: MoneyView,
+    /// Money out, as a positive figure.
+    expense: MoneyView,
+    /// Income less expenses.
+    net: MoneyView,
+    /// Transactions behind the group.
+    count: u64,
+}
+
+impl From<&SummaryRow> for SummaryRowView {
+    fn from(row: &SummaryRow) -> Self {
+        let money = |minor| MoneyView::from(Money::from_minor_units(minor, row.currency));
+        Self {
+            group: row.group.clone(),
+            currency: row.currency.to_string(),
+            income: money(row.income_minor),
+            expense: money(row.expense_minor),
+            net: money(row.net_minor()),
+            count: row.count,
+        }
+    }
+}
+
+/// A summary and its totals.
+#[derive(Debug, Serialize)]
+pub struct SummaryView {
+    /// What the rows are grouped by.
+    group_by: String,
+    /// The groups, most used first.
+    rows: Vec<SummaryRowView>,
+    /// One total per currency.
+    totals: Vec<SummaryRowView>,
+}
+
+impl From<&SummaryReport> for SummaryView {
+    fn from(report: &SummaryReport) -> Self {
+        Self {
+            group_by: report.group_by.as_str().to_owned(),
+            rows: report.rows.iter().map(SummaryRowView::from).collect(),
+            totals: report.totals.iter().map(SummaryRowView::from).collect(),
+        }
+    }
+}
+
+/// An approved category and how much it is used.
+#[derive(Debug, Serialize)]
+pub struct CategoryView {
+    /// The approved spelling.
+    name: String,
+    /// Transactions resolving to it.
+    transactions: u64,
+    /// Labels that resolve to it, its own name included.
+    labels: usize,
+}
+
+/// A bank label nobody has decided about yet.
+#[derive(Debug, Serialize)]
+pub struct UnreviewedView {
+    /// The most common spelling.
+    label: String,
+    /// Every spelling in use.
+    spellings: Vec<String>,
+    /// Transactions carrying any of them.
+    transactions: u64,
+}
+
+/// The state of the vocabulary.
+#[derive(Debug, Serialize)]
+pub struct VocabularyView {
+    /// Approved categories, most used first.
+    categories: Vec<CategoryView>,
+    /// Labels still waiting for a decision.
+    unreviewed: Vec<UnreviewedView>,
+}
+
+impl From<&VocabularyReport> for VocabularyView {
+    fn from(report: &VocabularyReport) -> Self {
+        Self {
+            categories: report
+                .categories
+                .iter()
+                .map(|entry| CategoryView {
+                    name: entry.category.name().to_owned(),
+                    transactions: entry.transactions,
+                    labels: entry.labels,
+                })
+                .collect(),
+            unreviewed: report
+                .unreviewed
+                .iter()
+                .map(|group| UnreviewedView {
+                    label: group.label().to_owned(),
+                    spellings: group.spellings.clone(),
+                    transactions: group.transactions,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// One rule of the category map.
+#[derive(Debug, Serialize)]
+pub struct RuleView {
+    /// The description as first seen, or the pattern as written.
+    description: String,
+    /// The category it assigns.
+    category: String,
+    /// `literal` or `pattern`.
+    matching: String,
+}
+
+impl From<&CategoryRule> for RuleView {
+    fn from(rule: &CategoryRule) -> Self {
+        Self {
+            description: rule.description().to_owned(),
+            category: rule.category().to_owned(),
+            matching: rule.matches_by().as_str().to_owned(),
+        }
+    }
+}
+
+/// What the filter controls can offer.
+#[derive(Debug, Serialize)]
+pub struct MetaView {
+    /// Banks this build can read.
+    sources: Vec<&'static str>,
+    /// Currencies present in the database.
+    currencies: Vec<String>,
+    /// Every label a filter could name: approved categories and the labels
+    /// still waiting for review.
+    categories: Vec<String>,
+}
+
+/// What the filter controls should offer, read from what is stored.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if the database cannot be read.
+pub async fn meta(State(state): State<AppState>) -> Result<Json<MetaView>, AppError> {
+    let view = state
+        .query(|store| {
+            let report = QueryTransactions::new(store).summarize(&SummaryQuery {
+                filter: TransactionQuery::default(),
+                group_by: SummaryDimension::Source,
+            })?;
+            let vocabulary = ReviewCategories::new(store, store, store, &SilentPrompt).report()?;
+            let mut categories: Vec<String> = vocabulary
+                .categories
+                .iter()
+                .map(|entry| entry.category.name().to_owned())
+                .chain(
+                    vocabulary
+                        .unreviewed
+                        .iter()
+                        .map(|group| group.label().to_owned()),
+                )
+                .collect();
+            categories.sort_unstable();
+            categories.dedup();
+            Ok(MetaView {
+                sources: vec![Source::BankT.as_str(), Source::CardBank.as_str()],
+                currencies: report
+                    .totals
+                    .iter()
+                    .map(|row| row.currency.to_string())
+                    .collect(),
+                categories,
+            })
+        })
+        .await?;
+    Ok(Json(view))
+}
+
+/// Stored transactions matching the filters, newest first.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if a filter is malformed or the database cannot be
+/// read.
+pub async fn transactions(
+    State(state): State<AppState>,
+    Query(params): Query<FilterParams>,
+) -> Result<Json<Vec<TransactionView>>, AppError> {
+    let query = params.to_query(Some(PAGE))?;
+    let rows = state
+        .query(move |store| Ok(QueryTransactions::new(store).list(&query)?))
+        .await?;
+    Ok(Json(rows.iter().map(TransactionView::from).collect()))
+}
+
+/// How a summary is grouped, as the query string carries it.
+#[derive(Debug, Deserialize)]
+pub struct GroupParams {
+    /// `category`, `month` or `source`.
+    group_by: Option<String>,
+}
+
+/// A summary of the transactions matching the filters.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if a filter or the grouping is malformed, or the
+/// database cannot be read.
+pub async fn summary(
+    State(state): State<AppState>,
+    Query(params): Query<FilterParams>,
+    Query(grouping): Query<GroupParams>,
+) -> Result<Json<SummaryView>, AppError> {
+    let group_by = match grouping.group_by.as_deref() {
+        None | Some("category") => SummaryDimension::Category,
+        Some("month") => SummaryDimension::Month,
+        Some("source") => SummaryDimension::Source,
+        Some(other) => {
+            return Err(AppError::Request(format!(
+                "`{other}` is not a grouping; expected category, month or source"
+            )));
+        }
+    };
+    let query = SummaryQuery {
+        filter: params.to_query(None)?,
+        group_by,
+    };
+    let report = state
+        .query(move |store| Ok(QueryTransactions::new(store).summarize(&query)?))
+        .await?;
+    Ok(Json(SummaryView::from(&report)))
+}
+
+/// The approved vocabulary and what still needs reviewing.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if the database cannot be read.
+pub async fn categories(State(state): State<AppState>) -> Result<Json<VocabularyView>, AppError> {
+    let report = state
+        .query(|store| Ok(ReviewCategories::new(store, store, store, &SilentPrompt).report()?))
+        .await?;
+    Ok(Json(VocabularyView::from(&report)))
+}
+
+/// A rename asked for by the page.
+#[derive(Debug, Deserialize)]
+pub struct RenameBody {
+    /// Approved category to rename, or bank label to map.
+    from: String,
+    /// The name it should have.
+    to: String,
+}
+
+/// What a rename did.
+#[derive(Debug, Serialize)]
+pub struct RenamingView {
+    /// `category` when a category was renamed or merged, `label` when a bank
+    /// label was pointed at one.
+    kind: &'static str,
+    /// One sentence saying what happened, ready to show.
+    message: String,
+    /// Stored transactions whose category changed.
+    updated: usize,
+}
+
+/// Rename an approved category, or map a bank label onto one.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if either side is blank or the change cannot be
+/// stored.
+pub async fn rename_category(
+    State(state): State<AppState>,
+    Json(body): Json<RenameBody>,
+) -> Result<Json<RenamingView>, AppError> {
+    let view = state
+        .query(move |store| {
+            let renaming = ReviewCategories::new(store, store, store, &SilentPrompt)
+                .rename(&body.from, &body.to)?;
+            Ok(match renaming {
+                Renaming::Category(renamed) => RenamingView {
+                    kind: "category",
+                    message: format!(
+                        "{} \"{}\" {} {} ({} label(s), {} rule(s))",
+                        if renamed.merged { "merged" } else { "renamed" },
+                        renamed.from.name(),
+                        if renamed.merged { "into" } else { "to" },
+                        renamed.to.name(),
+                        renamed.labels,
+                        renamed.rules
+                    ),
+                    updated: renamed.updated,
+                },
+                Renaming::Label(change) => RenamingView {
+                    kind: "label",
+                    message: format!(
+                        "\"{}\" counts as {}",
+                        change.alias.label(),
+                        change.alias.category()
+                    ),
+                    updated: change.updated,
+                },
+            })
+        })
+        .await?;
+    Ok(Json(view))
+}
+
+/// A removal asked for by the page.
+#[derive(Debug, Deserialize)]
+pub struct RemoveCategoryBody {
+    /// Approved category, or one bank label.
+    name: String,
+}
+
+/// What a removal forgot.
+#[derive(Debug, Serialize)]
+pub struct RemovalView {
+    /// `category`, `alias` or `unknown`.
+    kind: &'static str,
+    /// One sentence saying what happened.
+    message: String,
+    /// Rules that still name what was removed.
+    rules: Vec<RuleView>,
+}
+
+/// Forget an approved category and its labels, or forget one label.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if the change cannot be stored.
+pub async fn remove_category(
+    State(state): State<AppState>,
+    Json(body): Json<RemoveCategoryBody>,
+) -> Result<Json<RemovalView>, AppError> {
+    let view = state
+        .query(move |store| {
+            let removal =
+                ReviewCategories::new(store, store, store, &SilentPrompt).remove(&body.name)?;
+            Ok(match removal {
+                Removal::Category(removed) => RemovalView {
+                    kind: "category",
+                    message: format!(
+                        "removed {}; {} label(s) stop resolving, {} transaction(s) need \
+                         reviewing again",
+                        removed.category.name(),
+                        removed.labels.len(),
+                        removed.transactions
+                    ),
+                    rules: removed.rules.iter().map(RuleView::from).collect(),
+                },
+                Removal::Alias(alias) => RemovalView {
+                    kind: "alias",
+                    message: format!(
+                        "forgot that \"{}\" counts as {}",
+                        alias.label(),
+                        alias.category()
+                    ),
+                    rules: Vec::new(),
+                },
+                Removal::Unknown => RemovalView {
+                    kind: "unknown",
+                    message: format!("no category or label known as \"{}\"", body.name),
+                    rules: Vec::new(),
+                },
+            })
+        })
+        .await?;
+    Ok(Json(view))
+}
+
+/// The category map.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if the database cannot be read.
+pub async fn rules(State(state): State<AppState>) -> Result<Json<Vec<RuleView>>, AppError> {
+    let rules = state
+        .query(|store| Ok(ManageRules::new(store, store, store).list()?))
+        .await?;
+    Ok(Json(rules.iter().map(RuleView::from).collect()))
+}
+
+/// A rule the page wants written.
+#[derive(Debug, Deserialize)]
+pub struct SetRuleBody {
+    /// Description to match, or the pattern when `regex` is set.
+    description: String,
+    /// Category to assign.
+    category: String,
+    /// Whether the description is a regular expression.
+    #[serde(default)]
+    regex: bool,
+}
+
+/// What writing a rule did.
+#[derive(Debug, Serialize)]
+pub struct RuleChangeView {
+    /// The rule as stored.
+    rule: RuleView,
+    /// Stored transactions it re-categorised.
+    updated: usize,
+}
+
+/// Map a description, or a pattern, to a category.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if either side is blank, a pattern does not compile,
+/// or the rule cannot be stored.
+pub async fn set_rule(
+    State(state): State<AppState>,
+    Json(body): Json<SetRuleBody>,
+) -> Result<Json<RuleChangeView>, AppError> {
+    let view = state
+        .query(move |store| {
+            let change = ManageRules::new(store, store, store).set(
+                &body.description,
+                &body.category,
+                matching(body.regex),
+            )?;
+            Ok(RuleChangeView {
+                rule: RuleView::from(&change.rule),
+                updated: change.updated,
+            })
+        })
+        .await?;
+    Ok(Json(view))
+}
+
+/// A rule the page wants forgotten.
+#[derive(Debug, Deserialize)]
+pub struct RemoveRuleBody {
+    /// Description, or pattern when `regex` is set.
+    description: String,
+    /// Whether the pattern spelled this way is the one to forget.
+    #[serde(default)]
+    regex: bool,
+}
+
+/// Whether a rule was there to forget.
+#[derive(Debug, Serialize)]
+pub struct RemovedView {
+    /// `true` when a rule was removed.
+    removed: bool,
+}
+
+/// Forget a rule, leaving the transactions it categorised alone.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if the rules cannot be written.
+pub async fn remove_rule(
+    State(state): State<AppState>,
+    Json(body): Json<RemoveRuleBody>,
+) -> Result<Json<RemovedView>, AppError> {
+    let removed = state
+        .query(move |store| {
+            Ok(ManageRules::new(store, store, store)
+                .remove(&body.description, matching(body.regex))?)
+        })
+        .await?;
+    Ok(Json(RemovedView { removed }))
+}
+
+/// How a rule the page just described matches.
+const fn matching(regex: bool) -> Matching {
+    if regex {
+        Matching::Pattern
+    } else {
+        Matching::Literal
+    }
+}

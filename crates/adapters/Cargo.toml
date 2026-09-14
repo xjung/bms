@@ -1,0 +1,19 @@
+[package]
+name = "bms-adapters"
+version = "0.1.0"
+description = "Driven adapters: SQLite persistence and BankT / BankA-Bank statement parsers."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bms-app.workspace = true
+bms-domain.workspace = true
+csv = "1"
+encoding_rs = "0.8"
+# `functions` registers a Rust `to_lowercase` so category filters fold
+# Cyrillic case, which SQLite's own ASCII-only `lower()` cannot.
+rusqlite = { version = "0.37", features = ["bundled", "functions"] }
+thiserror.workspace = true
+time.workspace = true

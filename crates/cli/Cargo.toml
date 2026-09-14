@@ -1,0 +1,23 @@
+[package]
+name = "bms-cli"
+version = "0.1.0"
+description = "Driving adapter: command line interface for importing and inspecting statements."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "bms"
+path = "src/main.rs"
+
+[dependencies]
+bms-adapters.workspace = true
+bms-app.workspace = true
+bms-domain.workspace = true
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+indicatif = "0.18"
+time.workspace = true
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

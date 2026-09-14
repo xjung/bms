@@ -1,0 +1,35 @@
+//! Application layer: the use cases of the budget management system and the
+//! ports they depend on.
+//!
+//! The use cases orchestrate [`bms_domain`] types through trait objects only,
+//! so the same [`import::ImportStatements`] runs against SQLite in production
+//! and against in-memory stubs in tests.
+
+pub mod categorize;
+pub mod import;
+pub mod ports;
+pub mod query;
+pub mod review;
+#[cfg(test)]
+pub(crate) mod testing;
+
+pub use categorize::{
+    CategorizationError, CategorizeTransactions, CategoryOutcome, ManageRules, RuleChange,
+    UnreviewedLabel,
+};
+pub use import::{
+    FileReport, ImportError, ImportReport, ImportStatements, ParserRegistry, StatementError,
+    StatementSummary,
+};
+pub use ports::{
+    CategoryAnswer, CategoryPrompt, CategoryRequest, CategoryRuleRepository, CategoryUsage,
+    CategoryVocabularyRepository, DescriptionUsage, LabelDecision, LabelReview, ParseError,
+    ParsedStatement, ProgressReporter, PromptError, ReaderError, RepositoryError, RequestContext,
+    SaveOutcome, SilentProgress, SilentPrompt, SkippedRecord, StatementParser, StatementReader,
+    SummaryDimension, SummaryQuery, SummaryRow, TransactionQuery, TransactionRepository,
+};
+pub use query::{QueryTransactions, SummaryReport};
+pub use review::{
+    CategoryRemoval, CategoryRename, LabelGroup, RelabelChange, Removal, Renaming,
+    ReviewCategories, ReviewOutcome, VocabularyEntry, VocabularyReport,
+};

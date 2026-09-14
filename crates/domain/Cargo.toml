@@ -1,0 +1,18 @@
+[package]
+name = "bms-domain"
+version = "0.1.0"
+description = "Pure domain model for the budget management system: money, currencies and transactions."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Content-addressed transaction identity; BLAKE3 is ~an order of magnitude faster
+# than SHA-2 on the short keys we hash per row.
+blake3 = "1"
+# Category rules can be written as patterns; the same engine matches them in
+# Rust and, registered as a SQLite function, in the database.
+regex.workspace = true
+thiserror.workspace = true
+time.workspace = true

@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>bms — budget</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;700&display=swap"
+    />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css"
+    />
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="bms, back to transactions">
+        bms<span aria-hidden="true">.</span>
+      </a>
+      <nav aria-label="Views">
+        <button type="button" class="tab" data-view="transactions">
+          Transactions
+        </button>
+        <button type="button" class="tab" data-view="report">Report</button>
+        <button type="button" class="tab" data-view="rules">Rules</button>
+        <button type="button" class="tab" data-view="categories">Categories</button>
+      </nav>
+      <button
+        type="button"
+        id="theme"
+        class="theme"
+        title="Theme: system"
+        aria-label="Theme: system"
+      >
+        <span id="theme-mark" aria-hidden="true">◐</span>
+      </button>
+    </header>
+
+    <main>
+      <form id="filters" class="filters" aria-label="Filters">
+        <div class="field">
+          <label for="from">From</label>
+          <input type="date" id="from" name="from" />
+        </div>
+        <div class="field">
+          <label for="to">To</label>
+          <input type="date" id="to" name="to" />
+        </div>
+        <div class="field">
+          <label for="category">Category</label>
+          <select id="category" name="category">
+            <option value="">any</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="currency">Currency</label>
+          <select id="currency" name="currency">
+            <option value="">any</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="source">Bank</label>
+          <select id="source" name="source">
+            <option value="">any</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="kind">Direction</label>
+          <select id="kind" name="kind">
+            <option value="">any</option>
+            <option value="expense">expense</option>
+            <option value="income">income</option>
+          </select>
+        </div>
+        <div class="field field--wide">
+          <label for="exclude">
+            Exclude descriptions containing
+            <small>one per line, any match is left out</small>
+          </label>
+          <textarea
+            id="exclude"
+            name="exclude"
+            rows="2"
+            spellcheck="false"
+            placeholder="между своими счетами&#10;перевод"
+          ></textarea>
+        </div>
+        <div class="field field--check">
+          <label for="analytics">
+            <input type="checkbox" id="analytics" name="analytics_only" />
+            Spending only
+            <small>drop what the bank leaves out of its analytics</small>
+          </label>
+        </div>
+        <div class="field field--actions">
+          <button type="submit">Apply</button>
+          <button type="button" id="reset" class="secondary outline">Reset</button>
+        </div>
+      </form>
+
+      <section id="view-transactions" class="view" aria-label="Transactions">
+        <div class="view-head">
+          <h1>Transactions</h1>
+          <p class="count" id="transactions-count"></p>
+        </div>
+        <p class="note">
+          Click a category to set the rule for that merchant. The decision is
+          about the description, not the one row, so it covers every
+          transaction that shares it and every import after this one.
+        </p>
+        <div class="scroller">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Date</th>
+                <th scope="col">Category</th>
+                <th scope="col">Description</th>
+                <th scope="col">Bank</th>
+                <th scope="col" class="right">Amount</th>
+                <th scope="col" class="right">Original</th>
+              </tr>
+            </thead>
+            <tbody id="transactions-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="view-report" class="view" hidden aria-label="Report">
+        <div class="view-head">
+          <h1>Report</h1>
+          <div class="group-by">
+            <button type="button" class="chip" data-group="category" aria-pressed="true">
+              by category
+            </button>
+            <button type="button" class="chip" data-group="month" aria-pressed="false">
+              by month
+            </button>
+            <button type="button" class="chip" data-group="source" aria-pressed="false">
+              by bank
+            </button>
+          </div>
+        </div>
+        <div id="report-totals" class="totals"></div>
+        <div class="scroller">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col" id="report-dimension">Category</th>
+                <th scope="col">Currency</th>
+                <th scope="col" class="right">Income</th>
+                <th scope="col" class="right">Expense</th>
+                <th scope="col" class="right">Net</th>
+                <th scope="col" class="right">Count</th>
+                <th scope="col" class="share">Share of spending</th>
+              </tr>
+            </thead>
+            <tbody id="report-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="view-rules" class="view" hidden aria-label="Rules">
+        <div class="view-head">
+          <h1>Rules</h1>
+          <p class="count" id="rules-count"></p>
+        </div>
+        <p class="note">
+          A rule decides what one merchant means, and outranks the label a bank
+          puts on the row. A pattern covers many merchants at once: it is a
+          regular expression, matched ignoring case, anywhere in the
+          description — <code>Uber\*</code> catches every ride.
+        </p>
+        <form id="rule-form" class="inline-form">
+          <div class="field">
+            <label for="rule-description">Description or pattern</label>
+            <input
+              type="text"
+              id="rule-description"
+              required
+              spellcheck="false"
+              placeholder="Uber\*.*"
+            />
+          </div>
+          <div class="field">
+            <label for="rule-category">Category</label>
+            <input
+              type="text"
+              id="rule-category"
+              required
+              list="known-categories"
+              placeholder="Такси"
+            />
+          </div>
+          <div class="field field--check">
+            <label for="rule-regex">
+              <input type="checkbox" id="rule-regex" />
+              Pattern
+            </label>
+          </div>
+          <div class="field field--actions">
+            <button type="submit">Save rule</button>
+          </div>
+        </form>
+        <div class="scroller">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Description</th>
+                <th scope="col">Category</th>
+                <th scope="col">Matches</th>
+                <th scope="col" class="right">Forget</th>
+              </tr>
+            </thead>
+            <tbody id="rules-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="view-categories" class="view" hidden aria-label="Categories">
+        <div class="view-head">
+          <h1>Categories</h1>
+          <p class="count" id="categories-count"></p>
+        </div>
+        <p class="note">
+          Renaming an approved category takes its labels, its rules and its
+          transactions with it, and merges into the target if that is approved
+          too. Renaming a bank label only points that label at a category.
+          Nothing here deletes a transaction.
+        </p>
+        <form id="rename-form" class="inline-form">
+          <div class="field">
+            <label for="rename-from">Category or label</label>
+            <input
+              type="text"
+              id="rename-from"
+              required
+              list="known-categories"
+              placeholder="Супермаркеты"
+            />
+          </div>
+          <div class="field">
+            <label for="rename-to">Becomes</label>
+            <input type="text" id="rename-to" required placeholder="Продукты" />
+          </div>
+          <div class="field field--actions">
+            <button type="submit">Rename</button>
+          </div>
+        </form>
+        <div class="scroller">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Category</th>
+                <th scope="col" class="right">Transactions</th>
+                <th scope="col" class="right">Labels</th>
+                <th scope="col" class="right">Forget</th>
+              </tr>
+            </thead>
+            <tbody id="categories-body"></tbody>
+          </table>
+        </div>
+        <h2 class="section">Waiting for review</h2>
+        <p class="note">
+          Labels the banks supplied that no decision covers yet. Point one at a
+          category above, or run <code>bms categories normalize</code>.
+        </p>
+        <div class="scroller">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Label</th>
+                <th scope="col">Also spelled</th>
+                <th scope="col" class="right">Transactions</th>
+              </tr>
+            </thead>
+            <tbody id="unreviewed-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+    <datalist id="known-categories"></datalist>
+    <script src="/app.js" defer></script>
+  </body>
+</html>
