@@ -30,16 +30,54 @@
         <button type="button" class="tab" data-view="rules">Rules</button>
         <button type="button" class="tab" data-view="categories">Categories</button>
       </nav>
-      <button
-        type="button"
-        id="theme"
-        class="theme"
-        title="Theme: system"
-        aria-label="Theme: system"
-      >
-        <span id="theme-mark" aria-hidden="true">◐</span>
-      </button>
+      <div class="tools">
+        <button type="button" id="open-import" class="tool">Import</button>
+        <button type="button" id="download" class="tool">Export</button>
+        <button
+          type="button"
+          id="theme"
+          class="theme"
+          title="Theme: system"
+          aria-label="Theme: system"
+        >
+          <span id="theme-mark" aria-hidden="true">◐</span>
+        </button>
+      </div>
     </header>
+
+    <dialog id="import-dialog" class="dialog" aria-labelledby="import-title">
+      <form id="import-form">
+        <h2 id="import-title">Import a statement</h2>
+        <p class="note">
+          The same thing <code>bms import</code> does, and just as repeatable:
+          a statement that overlaps one already loaded adds only what is new.
+          Nothing can be asked here, so descriptions no rule covers arrive
+          uncategorised and are listed below.
+        </p>
+        <div class="field">
+          <label for="import-source">Bank</label>
+          <select id="import-source" required>
+            <option value="sample">BankT — .csv</option>
+            <option value="demo">BankA-Bank — .txt</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="import-files">Statement files</label>
+          <input
+            type="file"
+            id="import-files"
+            multiple
+            required
+            accept=".csv,.txt,text/csv,text/plain"
+          />
+        </div>
+        <div id="import-report" class="report" hidden></div>
+        <div class="dialog-actions">
+          <button type="button" id="import-close" class="secondary outline">Close</button>
+          <button type="submit" id="import-run">Import</button>
+        </div>
+      </form>
+    </dialog>
 
     <main>
       <form id="filters" class="filters" aria-label="Filters">
@@ -99,7 +137,9 @@
         </div>
         <div class="field field--actions">
           <button type="submit">Apply</button>
-          <button type="button" id="reset" class="secondary outline">Reset</button>
+          <!-- Not id="reset": a form exposes its controls by id, and one
+               called that hides `form.reset()` behind the button itself. -->
+          <button type="button" id="clear-filters" class="secondary outline">Reset</button>
         </div>
       </form>
 

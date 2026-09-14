@@ -19,6 +19,9 @@ pub enum AppError {
     /// A rule or a category could not be written.
     #[error(transparent)]
     Categorization(#[from] CategorizationError),
+    /// The rows could not be written as a file to download.
+    #[error("cannot write the export: {0}")]
+    Export(String),
     /// The blocking task carrying the work panicked or was cancelled.
     #[error("the database task did not finish: {0}")]
     Task(#[from] tokio::task::JoinError),

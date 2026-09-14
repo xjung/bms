@@ -298,6 +298,13 @@ cargo build --release && ./target/release/bms-web --db bms.db
 `--db` defaults to `./bms.db` and is created if it is missing, so a mistyped
 path serves an empty page rather than an error.
 
+**Import** and **Export** sit in the corner. Import asks which bank the file
+came from and runs the same use case `bms import` does, reporting what it
+stored, what it skipped and which descriptions nobody has decided about yet —
+it cannot ask, so it reports. Export writes the rows the current filters
+select to a `;`-separated CSV with a byte order mark, which is what a
+spreadsheet in a comma-decimal locale opens without being argued with.
+
 Four views, one filter panel:
 
 * **Transactions** — the ledger, newest first.
@@ -438,7 +445,7 @@ silently wrong:
 ## Development
 
 ```sh
-cargo test --workspace          # 186 tests: unit, sample-file and end-to-end
+cargo test --workspace          # 192 tests: unit, sample-file and end-to-end
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 cargo doc --workspace --no-deps

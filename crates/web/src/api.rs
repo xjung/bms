@@ -4,12 +4,18 @@
 //! Amounts cross as both minor units and rendered text, so the page can sort
 //! on the number without reimplementing how money is written.
 
+use core::fmt;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::{Multipart, Query, State};
+use axum::http::{HeaderValue, header};
+use axum::response::IntoResponse;
+use bms_adapters::{CardTextParser, WalletCsvParser};
 use bms_app::{
-    ManageRules, QueryTransactions, Removal, Renaming, ReviewCategories, SilentPrompt,
+    CategorizeTransactions, ImportReport, ImportStatements, ManageRules, ParserRegistry,
+    QueryTransactions, Removal, Renaming, ReviewCategories, SilentProgress, SilentPrompt,
     SummaryDimension, SummaryQuery, SummaryReport, SummaryRow, TransactionQuery, VocabularyReport,
 };
 use bms_domain::{
@@ -21,6 +27,7 @@ use time::{Date, PrimitiveDateTime, Time};
 
 use crate::error::AppError;
 use crate::state::AppState;
+use crate::upload::UploadedStatements;
 
 /// `DD/MM/YYYY`, which is what the period boxes on the page ask for.
 const SLASHED_DATE: &[time::format_description::BorrowedFormatItem<'static>] =
@@ -106,6 +113,40 @@ impl FilterParams {
                 .collect(),
             limit: limit.map(|fallback| self.limit.unwrap_or(fallback)),
         })
+    }
+}
+
+impl fmt::Display for FilterParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut parts = Vec::new();
+        if let Some(from) = &self.from {
+            parts.push(format!("{from}"));
+        }
+        if let Some(to) = &self.to {
+            parts.push(format!("{to}"));
+        }
+        if let Some(source) = &self.source {
+            parts.push(format!("{source}"));
+        }
+        if let Some(category) = &self.category {
+            parts.push(format!("{category}"));
+        }
+        if let Some(currency) = &self.currency {
+            parts.push(format!("{currency}"));
+        }
+        if let Some(kind) = &self.kind {
+            parts.push(format!("{kind}"));
+        }
+        if self.analytics_only {
+            parts.push("analytics_only".to_owned());
+        }
+        if let Some(exclude) = &self.exclude {
+            parts.push(format!("exclude={exclude}"));
+        }
+        if let Some(limit) = self.limit {
+            parts.push(format!("limit={limit}"));
+        }
+        write!(f, "{}", parts.join("_"))
     }
 }
 
@@ -704,5 +745,279 @@ const fn matching(regex: bool) -> Matching {
         Matching::Pattern
     } else {
         Matching::Literal
+    }
+}
+
+/// Byte order mark, so a spreadsheet opens Cyrillic as UTF-8 rather than
+/// guessing a single byte encoding.
+const BOM: &str = "\u{feff}";
+
+/// Separator the export is written with.
+///
+/// A semicolon, because that is what the banks themselves export and what a
+/// spreadsheet in a comma-decimal locale expects; a comma would put the whole
+/// row in one column there.
+const DELIMITER: u8 = b';';
+
+/// Columns of the export, in order.
+const COLUMNS: [&str; 15] = [
+    "occurred_at",
+    "booked_at",
+    "source",
+    "account",
+    "card",
+    "description",
+    "operation_type",
+    "category",
+    "amount",
+    "currency",
+    "original_amount",
+    "original_currency",
+    "city",
+    "mcc",
+    "in_analytics",
+];
+
+/// Every transaction the filters select, as a CSV file to download.
+///
+/// The rows are the ones the ledger is showing, not the whole database: an
+/// export of "what did I spend on groceries in July" is the useful one, and
+/// clearing the filters exports everything.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if a filter is malformed, the database cannot be read,
+/// or the rows cannot be written as CSV.
+pub async fn export(
+    State(state): State<AppState>,
+    Query(params): Query<FilterParams>,
+) -> Result<impl IntoResponse, AppError> {
+    let query = params.to_query(None)?;
+    let csv = state
+        .query(move |store| {
+            let rows = QueryTransactions::new(store).list(&query)?;
+            write_csv(&rows)
+        })
+        .await?;
+
+    let name = format!("bms-{params}.csv");
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/csv; charset=utf-8"),
+            ),
+            (
+                header::CONTENT_DISPOSITION,
+                HeaderValue::from_str(&format!("attachment; filename=\"{name}\""))
+                    .map_err(|error| AppError::Request(error.to_string()))?,
+            ),
+        ],
+        format!("{BOM}{csv}"),
+    ))
+}
+
+/// Render transactions as CSV.
+///
+/// # Errors
+///
+/// Returns [`AppError::Export`] if the writer fails, which for a `Vec` means
+/// the rows held something that is not text.
+fn write_csv(transactions: &[Transaction]) -> Result<String, AppError> {
+    let mut writer = csv::WriterBuilder::new()
+        .delimiter(DELIMITER)
+        .from_writer(Vec::new());
+    writer.write_record(COLUMNS).map_err(export_failed)?;
+    for transaction in transactions {
+        let amount = transaction.amount();
+        let original = transaction.original_amount();
+        writer
+            .write_record([
+                datetime::format(transaction.occurred_at()),
+                transaction
+                    .booked_at()
+                    .map(datetime::format)
+                    .unwrap_or_default(),
+                transaction.source().as_str().to_owned(),
+                transaction.account().unwrap_or_default().to_owned(),
+                transaction.card().unwrap_or_default().to_owned(),
+                transaction.description().to_owned(),
+                transaction.operation_type().unwrap_or_default().to_owned(),
+                transaction.category().unwrap_or_default().to_owned(),
+                format!("{amount:#}"),
+                amount.currency().to_string(),
+                original
+                    .map(|money| format!("{money:#}"))
+                    .unwrap_or_default(),
+                original
+                    .map(|money| money.currency().to_string())
+                    .unwrap_or_default(),
+                transaction.city().unwrap_or_default().to_owned(),
+                transaction
+                    .mcc()
+                    .map(|mcc| Mcc::get(mcc).to_string())
+                    .unwrap_or_default(),
+                transaction.include_in_analytics().to_string(),
+            ])
+            .map_err(export_failed)?;
+    }
+    let bytes = writer.into_inner().map_err(export_failed)?;
+    String::from_utf8(bytes).map_err(export_failed)
+}
+
+/// Report a failure to write the export.
+fn export_failed(error: impl std::fmt::Display) -> AppError {
+    AppError::Export(error.to_string())
+}
+
+/// What one uploaded statement did.
+#[derive(Debug, Serialize)]
+pub struct FileReportView {
+    /// The name the browser gave the file.
+    name: String,
+    /// Transactions the parser produced, when it could read the file.
+    parsed: Option<usize>,
+    /// Records it recognised but could not use, with the reason.
+    skipped: Vec<String>,
+    /// Why the whole file failed, when it did.
+    error: Option<String>,
+}
+
+/// What an import did.
+#[derive(Debug, Serialize)]
+pub struct ImportView {
+    /// One entry per uploaded file.
+    files: Vec<FileReportView>,
+    /// Transactions newly written.
+    inserted: usize,
+    /// Transactions already stored, recognised by their fingerprint.
+    duplicates: usize,
+    /// Transactions a rule categorised on the way in.
+    assigned: usize,
+    /// Descriptions no rule covers, which the page cannot ask about.
+    unresolved: Vec<String>,
+    /// Bank labels nobody has reviewed yet.
+    unreviewed: Vec<String>,
+    /// One sentence saying how it went.
+    message: String,
+}
+
+/// Import the statements in a `multipart/form-data` body.
+///
+/// The browser cannot be asked what an unknown description means — there is
+/// nobody at a terminal — so this runs the way `bms import --no-prompt` does:
+/// everything a rule covers is categorised, and the rest is reported for the
+/// ledger or `bms categories normalize` to settle.
+///
+/// # Errors
+///
+/// Returns [`AppError::Request`] if the bank is missing or unknown, if no file
+/// was sent, or if the upload cannot be read; [`AppError`] if storing fails.
+pub async fn import(
+    State(state): State<AppState>,
+    mut form: Multipart,
+) -> Result<Json<ImportView>, AppError> {
+    let mut source: Option<Source> = None;
+    let mut uploaded = UploadedStatements::default();
+
+    while let Some(field) = form
+        .next_field()
+        .await
+        .map_err(|error| AppError::Request(error.to_string()))?
+    {
+        match field.name() {
+            Some("source") => {
+                let text = field
+                    .text()
+                    .await
+                    .map_err(|error| AppError::Request(error.to_string()))?;
+                source = Some(Source::from_str(text.trim()).map_err(|error| {
+                    AppError::Request(format!("`{text}` is not a bank: {error}"))
+                })?);
+            }
+            Some("files") => {
+                let name = field
+                    .file_name()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or("statement")
+                    .to_owned();
+                let bytes = field
+                    .bytes()
+                    .await
+                    .map_err(|error| AppError::Request(error.to_string()))?;
+                uploaded.add(PathBuf::from(name), bytes.to_vec());
+            }
+            _ => {}
+        }
+    }
+
+    let source = source.ok_or_else(|| AppError::Request("no bank was chosen".to_owned()))?;
+    if uploaded.is_empty() {
+        return Err(AppError::Request("no statement file was sent".to_owned()));
+    }
+
+    let view = state
+        .query(move |store| {
+            let parsers = ParserRegistry::new()
+                .with(Box::new(WalletCsvParser::new()))
+                .with(Box::new(CardTextParser::new()));
+            let categorize = CategorizeTransactions::new(store, store, store, &SilentPrompt);
+            let report = ImportStatements::new(&uploaded, &parsers, store, &SilentProgress)
+                .with_categories(&categorize)
+                .execute(source, &uploaded.names())
+                .map_err(|error| AppError::Request(error.to_string()))?;
+            Ok(ImportView::from(&report))
+        })
+        .await?;
+    Ok(Json(view))
+}
+
+impl From<&ImportReport> for ImportView {
+    fn from(report: &ImportReport) -> Self {
+        let files: Vec<FileReportView> = report
+            .files
+            .iter()
+            .map(|file| match &file.outcome {
+                Ok(summary) => FileReportView {
+                    name: file.path.display().to_string(),
+                    parsed: Some(summary.parsed),
+                    skipped: summary
+                        .skipped
+                        .iter()
+                        .map(|record| format!("{}: {}", record.reason, record.raw))
+                        .collect(),
+                    error: None,
+                },
+                Err(error) => FileReportView {
+                    name: file.path.display().to_string(),
+                    parsed: None,
+                    skipped: Vec::new(),
+                    error: Some(error.to_string()),
+                },
+            })
+            .collect();
+        let categories = report.categories.as_ref();
+        Self {
+            message: format!(
+                "imported {} new transaction(s), {} already stored",
+                report.inserted, report.duplicates
+            ),
+            files,
+            inserted: report.inserted,
+            duplicates: report.duplicates,
+            assigned: categories.map_or(0, |outcome| outcome.assigned),
+            unresolved: categories
+                .map(|outcome| outcome.unresolved.clone())
+                .unwrap_or_default(),
+            unreviewed: categories
+                .map(|outcome| {
+                    outcome
+                        .unreviewed
+                        .iter()
+                        .map(|label| format!("{} ({})", label.label, label.transactions))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }
     }
 }

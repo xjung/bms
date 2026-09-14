@@ -66,8 +66,11 @@ function say(message, bad = false) {
 }
 
 async function api(path, options = {}) {
+  // Only a string body is JSON; a FormData one must keep the multipart
+  // content type the browser writes, boundary and all.
+  const json = typeof options.body === "string";
   const response = await fetch(path, {
-    headers: options.body ? { "content-type": "application/json" } : {},
+    headers: json ? { "content-type": "application/json" } : {},
     ...options,
   });
   const body = await response.json().catch(() => null);
@@ -384,6 +387,77 @@ async function loadCategories() {
   });
 }
 
+/* ---------- importing and exporting ---------- */
+
+function importReport(report) {
+  const box = $("import-report");
+  box.replaceChildren();
+  const section = (title, lines) => {
+    if (!lines.length) return;
+    box.append(element("h3", null, title));
+    const list = element("ul");
+    lines.forEach((line) => list.append(element("li", null, line)));
+    box.append(list);
+  };
+
+  box.append(element("h3", null, "result"), element("p", null, report.message));
+  section(
+    "files",
+    report.files.map((file) =>
+      file.error
+        ? `${file.name}: ${file.error}`
+        : `${file.name}: ${file.parsed} parsed, ${file.skipped.length} skipped`,
+    ),
+  );
+  section("records skipped", report.files.flatMap((file) => file.skipped));
+  section("descriptions with no category yet", report.unresolved);
+  section("bank labels waiting for review", report.unreviewed);
+  box.hidden = false;
+}
+
+function initImportExport() {
+  $("download").addEventListener("click", () => {
+    // The server answers with an attachment, so the page stays put.
+    window.location.href = `/api/transactions.csv?${filterQuery()}`;
+    say("exporting the rows these filters select");
+  });
+
+  const dialog = $("import-dialog");
+  $("open-import").addEventListener("click", () => {
+    $("import-report").hidden = true;
+    dialog.showModal();
+  });
+  $("import-close").addEventListener("click", () => dialog.close());
+
+  $("import-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const chosen = $("import-files").files;
+    if (!chosen.length) {
+      return;
+    }
+    const body = new FormData();
+    body.set("source", $("import-source").value);
+    for (const file of chosen) {
+      body.append("files", file);
+    }
+
+    const run = $("import-run");
+    run.disabled = true;
+    run.textContent = "Importing…";
+    guard(async () => {
+      try {
+        const report = await api("/api/import", { method: "POST", body });
+        importReport(report);
+        say(report.message);
+        await Promise.all([refreshMeta(), LOADERS[state.view]()]);
+      } finally {
+        run.disabled = false;
+        run.textContent = "Import";
+      }
+    });
+  });
+}
+
 /* ---------- views ---------- */
 
 const LOADERS = {
@@ -448,7 +522,7 @@ function initForms() {
     guard(LOADERS[state.view]);
   });
 
-  $("reset").addEventListener("click", () => {
+  $("clear-filters").addEventListener("click", () => {
     $("filters").reset();
     guard(LOADERS[state.view]);
   });
@@ -513,5 +587,6 @@ function opened() {
 
 initTheme();
 initForms();
+initImportExport();
 guard(refreshMeta);
 show(opened());

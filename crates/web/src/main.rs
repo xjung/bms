@@ -10,6 +10,7 @@
 mod api;
 mod error;
 mod state;
+mod upload;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -17,6 +18,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
@@ -31,6 +33,12 @@ use crate::state::AppState;
 
 /// Default log level; raise it with `RUST_LOG=debug`.
 const DEFAULT_LOG: &str = "info";
+
+/// Largest statement upload accepted, in bytes.
+///
+/// A quarter of statement is tens of kilobytes; this is room for a year of
+/// them at once and still small enough that a stray upload cannot fill memory.
+const UPLOAD_LIMIT: usize = 32 * 1024 * 1024;
 
 /// Longest a request may take before it is abandoned.
 ///
@@ -95,6 +103,11 @@ fn router(state: AppState) -> Router {
         .route("/api/meta", get(api::meta))
         .route("/api/transactions", get(api::transactions))
         .route("/api/summary", get(api::summary))
+        .route("/api/transactions.csv", get(api::export))
+        .route(
+            "/api/import",
+            post(api::import).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
+        )
         .route("/api/categories", get(api::categories))
         .route("/api/categories/rename", post(api::rename_category))
         .route("/api/categories/remove", post(api::remove_category))
@@ -293,6 +306,136 @@ mod tests {
         let (status, body) = call(served(), get("/api/summary?group_by=weekday")).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(body.contains("not a grouping"), "{body}");
+    }
+
+    /// One BankA-Bank record, as the extraction lays it out.
+    const STATEMENT: &str = "\
+22.07.2026 15:00:00
+
+19.07.2026 10:15:00
+
+Безналичная
+оплата
+
+MARKETPAY*FRESH - 600000.00
+VND
+
+- 20.00
+EUR
+
+280.00 EUR
+
+VNM HA
+NOI
+
+9399
+";
+
+    /// A `multipart/form-data` upload of one statement.
+    ///
+    /// Written out by hand rather than with a client library: the point of the
+    /// test is that the handler reads what a browser actually sends.
+    fn upload(source: &str, name: &str, statement: &str) -> Request<Body> {
+        const EDGE: &str = "bmsbmsbms";
+        let body = [
+            format!("--{EDGE}\r\n"),
+            "Content-Disposition: form-data; name=\"source\"\r\n\r\n".to_owned(),
+            format!("{source}\r\n"),
+            format!("--{EDGE}\r\n"),
+            format!("Content-Disposition: form-data; name=\"files\"; filename=\"{name}\"\r\n"),
+            "Content-Type: text/plain\r\n\r\n".to_owned(),
+            format!("{statement}\r\n"),
+            format!("--{EDGE}--\r\n"),
+        ]
+        .concat();
+        Request::builder()
+            .method("POST")
+            .uri("/api/import")
+            .header(
+                "content-type",
+                format!("multipart/form-data; boundary={EDGE}"),
+            )
+            .body(Body::from(body))
+            .expect("the request is well formed")
+    }
+
+    #[tokio::test]
+    async fn an_uploaded_statement_is_imported_once() {
+        let router = served();
+
+        let (status, body) = call(router.clone(), upload("demo", "BankA-Bank.txt", STATEMENT)).await;
+
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let report: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(report["inserted"], 1);
+        assert_eq!(report["files"][0]["name"], "BankA-Bank.txt");
+        assert_eq!(report["files"][0]["parsed"], 1);
+        // Nothing can be asked of a browser, so the description is reported.
+        assert_eq!(report["unresolved"][0], "MARKETPAY*FRESH");
+
+        // The same file again adds nothing: the fingerprints are already
+        // stored, exactly as a second `bms import` would find.
+        let (_, again) = call(router, upload("demo", "BankA-Bank.txt", STATEMENT)).await;
+        let report: serde_json::Value = serde_json::from_str(&again).expect("valid JSON");
+        assert_eq!(report["inserted"], 0);
+        assert_eq!(report["duplicates"], 1);
+    }
+
+    #[tokio::test]
+    async fn an_import_without_a_bank_or_a_file_is_refused() {
+        let (status, body) = call(served(), upload("horsebank", "x.txt", STATEMENT)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.contains("is not a bank"), "{body}");
+
+        let empty = Request::builder()
+            .method("POST")
+            .uri("/api/import")
+            .header("content-type", "multipart/form-data; boundary=edge")
+            .body(Body::from("--edge--\r\n"))
+            .expect("the request is well formed");
+        let (status, body) = call(served(), empty).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.contains("no bank"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn the_export_is_a_semicolon_file_of_the_filtered_rows() {
+        let router = served();
+        let response = router
+            .clone()
+            .oneshot(get("/api/transactions.csv"))
+            .await
+            .expect("the router answers");
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let disposition = response
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        assert!(disposition.starts_with("attachment;"), "{disposition}");
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .expect("the body is readable")
+            .to_bytes();
+        let csv = String::from_utf8_lossy(&body);
+
+        // A byte order mark, so a spreadsheet reads the Cyrillic as UTF-8.
+        assert!(csv.starts_with('\u{feff}'));
+        let rows: Vec<&str> = csv.lines().collect();
+        assert!(rows[0].ends_with("mcc;in_analytics"), "{}", rows[0]);
+        assert!(
+            rows[1].contains("demo;;;MARKETPAY*FRESH;;;-20.00;EUR;"),
+            "{}",
+            rows[1]
+        );
+
+        // The filters narrow the file the same way they narrow the ledger.
+        let (_, filtered) = call(router, get("/api/transactions.csv?exclude=marketpay")).await;
+        assert_eq!(filtered.lines().count(), 1, "the header and nothing else");
     }
 
     #[tokio::test]
