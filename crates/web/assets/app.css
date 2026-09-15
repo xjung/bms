@@ -669,6 +669,9 @@ button.tag:focus-visible {
   position: fixed;
   z-index: 40;
   width: min(22rem, 92vw);
+  /* A window shorter than the form scrolls it rather than cutting it off. */
+  max-height: calc(100vh - 1rem);
+  overflow-y: auto;
   margin: 0;
   padding: 0.8rem 0.9rem;
   background: var(--ledger-raised);

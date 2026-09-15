@@ -454,19 +454,36 @@ function openEditor(row, anchor) {
   const input = $("editor-input");
   input.value = row.category || "";
 
-  // Anchored under the tag that was clicked, and kept inside the window.
-  const spot = anchor.getBoundingClientRect();
-  const width = form.offsetWidth || 320;
-  const margin = 8;
-  form.style.top = `${Math.min(spot.bottom + 6, window.innerHeight - margin)}px`;
-  form.style.left = `${Math.max(
-    margin,
-    Math.min(spot.left, window.innerWidth - width - margin),
-  )}px`;
-
+  // Shown first, then placed: a form that is still `display: none` measures
+  // zero, and the last rows of a long table are exactly where that matters.
+  // Both happen before the browser paints, so nothing is seen to move.
   showEditor(form);
+  place(form, anchor.getBoundingClientRect());
+
   input.focus();
   input.select();
+}
+
+/// Put the editor under the tag that was clicked, or above it when the window
+/// ends first, and never off any edge.
+function place(form, spot) {
+  const margin = 8;
+  const gap = 6;
+  const size = form.getBoundingClientRect();
+
+  const below = spot.bottom + gap;
+  const above = spot.top - size.height - gap;
+  const fitsBelow = below + size.height <= window.innerHeight - margin;
+  const top = fitsBelow || above < margin ? below : above;
+
+  form.style.top = `${Math.max(
+    margin,
+    Math.min(top, window.innerHeight - size.height - margin),
+  )}px`;
+  form.style.left = `${Math.max(
+    margin,
+    Math.min(spot.left, window.innerWidth - size.width - margin),
+  )}px`;
 }
 
 /* Put the editor on screen, light dismiss and all. */
