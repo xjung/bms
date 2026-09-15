@@ -5,8 +5,8 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use bms_domain::{
-    Category, CategoryAlias, CategoryRule, Currency, Matching, Money, Source, Transaction,
-    label_key,
+    Category, CategoryAlias, CategoryRule, Currency, Fingerprint, Matching, Money, Source,
+    Transaction, label_key,
 };
 use time::PrimitiveDateTime;
 use time::macros::datetime;
@@ -169,9 +169,36 @@ impl TransactionRepository for FakeTransactionRepository {
 
     fn recategorize(&self, rule: &CategoryRule) -> Result<usize, RepositoryError> {
         Ok(self.rewrite(
-            |transaction| rule.covers(transaction.description()),
+            |transaction| !transaction.is_pinned() && rule.covers(transaction.description()),
             rule.category(),
         ))
+    }
+
+    fn pin_category(
+        &self,
+        fingerprint: &Fingerprint,
+        category: &str,
+    ) -> Result<bool, RepositoryError> {
+        let mut found = false;
+        for transaction in lock(&self.stored).iter_mut() {
+            if transaction.fingerprint() == fingerprint {
+                transaction.set_category(Some(category.to_owned()));
+                transaction.set_pinned(true);
+                found = true;
+            }
+        }
+        Ok(found)
+    }
+
+    fn release_category(&self, fingerprint: &Fingerprint) -> Result<bool, RepositoryError> {
+        let mut released = false;
+        for transaction in lock(&self.stored).iter_mut() {
+            if transaction.fingerprint() == fingerprint && transaction.is_pinned() {
+                transaction.set_pinned(false);
+                released = true;
+            }
+        }
+        Ok(released)
     }
 
     fn relabel(&self, alias: &CategoryAlias) -> Result<usize, RepositoryError> {

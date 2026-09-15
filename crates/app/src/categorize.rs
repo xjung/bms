@@ -4,7 +4,9 @@
 use std::cmp::Reverse;
 use std::collections::HashSet;
 
-use bms_domain::{Category, CategoryRule, Matching, RuleMap, Transaction, Vocabulary, label_key};
+use bms_domain::{
+    Category, CategoryRule, Fingerprint, Matching, RuleMap, Transaction, Vocabulary, label_key,
+};
 use thiserror::Error;
 
 use crate::ports::{
@@ -25,6 +27,9 @@ pub enum CategorizationError {
     /// Nobody could answer a question the operation depends on.
     #[error(transparent)]
     Prompt(#[from] PromptError),
+    /// A transaction was named by something that is not a fingerprint.
+    #[error(transparent)]
+    Transaction(#[from] bms_domain::TransactionError),
 }
 
 /// A category label a bank supplied that nobody has reviewed yet.
@@ -423,6 +428,88 @@ impl<'a> ManageRules<'a> {
     /// Returns [`RepositoryError`] if the rules cannot be written.
     pub fn remove(&self, description: &str, matching: Matching) -> Result<bool, RepositoryError> {
         self.rules.remove(description, matching)
+    }
+}
+
+/// Deciding the category of one transaction, rather than of a merchant.
+///
+/// Everything else in this program decides what a *description* means, which
+/// is right almost always and wrong in one situation: the same counterparty
+/// sending money twice for different reasons. A friend repaying a debt and the
+/// same friend paying for a service arrive with the same wording and cannot be
+/// told apart by any rule. Pinning is how that row is settled by hand, and
+/// stays settled.
+pub struct PinCategory<'a> {
+    transactions: &'a dyn TransactionRepository,
+    vocabulary: &'a dyn CategoryVocabularyRepository,
+}
+
+/// What pinning one transaction did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinChange {
+    /// The approved category the row now carries.
+    pub category: Category,
+    /// Whether a transaction with that fingerprint was stored.
+    pub found: bool,
+}
+
+impl<'a> PinCategory<'a> {
+    /// Wire the use case to its ports.
+    #[must_use]
+    pub const fn new(
+        transactions: &'a dyn TransactionRepository,
+        vocabulary: &'a dyn CategoryVocabularyRepository,
+    ) -> Self {
+        Self {
+            transactions,
+            vocabulary,
+        }
+    }
+
+    /// Set the category of the transaction `fingerprint` names, and keep the
+    /// rules off it from now on.
+    ///
+    /// The category is resolved through the vocabulary exactly as a rule's is,
+    /// so a name that has been renamed lands on the rename and a new name is
+    /// approved.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CategorizationError`] if the fingerprint is not one, the
+    /// category is blank, or storage fails.
+    pub fn pin(&self, fingerprint: &str, category: &str) -> Result<PinChange, CategorizationError> {
+        let fingerprint = Fingerprint::from_hex(fingerprint)?;
+        let mut vocabulary =
+            Vocabulary::new(self.vocabulary.categories()?, self.vocabulary.aliases()?);
+        let approved = match vocabulary.resolve(category) {
+            Some(approved) => Category::new(approved)?,
+            None => {
+                let approved = vocabulary.approve(category)?;
+                self.vocabulary.approve(&approved)?;
+                approved
+            }
+        };
+        let found = self
+            .transactions
+            .pin_category(&fingerprint, approved.name())?;
+        Ok(PinChange {
+            category: approved,
+            found,
+        })
+    }
+
+    /// Let the rules decide that transaction again.
+    ///
+    /// The category it currently holds is left alone until something rewrites
+    /// it: releasing a row is giving up a decision, not reversing one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CategorizationError`] if the fingerprint is not one or
+    /// storage fails.
+    pub fn release(&self, fingerprint: &str) -> Result<bool, CategorizationError> {
+        let fingerprint = Fingerprint::from_hex(fingerprint)?;
+        Ok(self.transactions.release_category(&fingerprint)?)
     }
 }
 
@@ -836,6 +923,84 @@ mod tests {
 
         assert!(matches!(error, CategorizationError::Invalid(_)));
         assert!(rules.all().expect("readable").is_empty());
+    }
+
+    #[test]
+    fn a_pinned_row_keeps_its_category_when_the_rule_disagrees() {
+        // The case this exists for: the same friend, the same wording, money
+        // returned one week and paid for a service the next.
+        let store = FakeTransactionRepository::with_stored(vec![
+            transaction("Ольга П.", None),
+            dated_transaction(datetime!(2026-08-12 10:00:00), "Ольга П.", None),
+        ]);
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let service = store.stored()[1].fingerprint().to_hex();
+
+        let pinned = PinCategory::new(&store, &vocabulary)
+            .pin(&service, "Услуги")
+            .expect("the fingerprint names a stored row");
+
+        assert!(pinned.found);
+        assert_eq!(pinned.category.name(), "Услуги");
+        // Typing a category pins nothing else: it is approved like any answer.
+        assert_eq!(
+            vocabulary.categories().expect("readable"),
+            vec![category("Услуги")]
+        );
+
+        let change = ManageRules::new(&rules, &vocabulary, &store)
+            .set("Ольга П.", "Долг", Matching::Literal)
+            .expect("both sides are filled");
+
+        assert_eq!(
+            change.updated, 1,
+            "the pinned row is not the rule's to move"
+        );
+        let stored = store.stored();
+        assert_eq!(stored[0].category(), Some("Долг"));
+        assert_eq!(stored[1].category(), Some("Услуги"));
+        assert!(stored[1].is_pinned());
+    }
+
+    #[test]
+    fn releasing_a_row_hands_it_back_to_the_rules() {
+        let store = FakeTransactionRepository::with_stored(vec![transaction("Ольга П.", None)]);
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let pin = PinCategory::new(&store, &vocabulary);
+        let row = store.stored()[0].fingerprint().to_hex();
+        pin.pin(&row, "Услуги").expect("pinnable");
+
+        assert!(pin.release(&row).expect("readable"));
+        assert!(
+            !pin.release(&row).expect("readable"),
+            "releasing twice releases nothing"
+        );
+        // The category it was given stays until something rewrites it.
+        assert_eq!(store.stored()[0].category(), Some("Услуги"));
+
+        let change = ManageRules::new(&rules, &vocabulary, &store)
+            .set("Ольга П.", "Долг", Matching::Literal)
+            .expect("both sides are filled");
+        assert_eq!(change.updated, 1);
+        assert_eq!(store.stored()[0].category(), Some("Долг"));
+    }
+
+    #[test]
+    fn a_row_nobody_stored_is_reported_rather_than_invented() {
+        let store = FakeTransactionRepository::new();
+        let vocabulary = FakeVocabulary::default();
+        let pin = PinCategory::new(&store, &vocabulary);
+        let absent = transaction("Ольга П.", None).fingerprint().to_hex();
+
+        let change = pin.pin(&absent, "Услуги").expect("the fingerprint is one");
+
+        assert!(!change.found);
+        assert!(matches!(
+            pin.pin("not a fingerprint", "Услуги"),
+            Err(CategorizationError::Transaction(_))
+        ));
     }
 
     #[test]

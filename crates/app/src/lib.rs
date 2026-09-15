@@ -14,8 +14,8 @@ pub mod review;
 pub(crate) mod testing;
 
 pub use categorize::{
-    CategorizationError, CategorizeTransactions, CategoryOutcome, ManageRules, RuleChange,
-    UnreviewedLabel,
+    CategorizationError, CategorizeTransactions, CategoryOutcome, ManageRules, PinCategory,
+    PinChange, RuleChange, UnreviewedLabel,
 };
 pub use import::{
     FileReport, ImportError, ImportReport, ImportStatements, ParserRegistry, StatementError,

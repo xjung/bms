@@ -218,6 +218,7 @@ pub struct Transaction {
     mcc: Option<Mcc>,
     city: Option<String>,
     include_in_analytics: bool,
+    pinned: bool,
 }
 
 impl Transaction {
@@ -250,6 +251,7 @@ impl Transaction {
             mcc: None,
             city: None,
             include_in_analytics: true,
+            pinned: false,
         }
     }
 
@@ -354,6 +356,23 @@ impl Transaction {
         self.include_in_analytics
     }
 
+    /// Whether this transaction's category was set by hand on this row.
+    ///
+    /// A pinned row is the account owner saying "whatever the rule for this
+    /// description decides, this one is different" — the same person, the same
+    /// wording, two different reasons for the money. Rules leave it alone from
+    /// then on; renaming the category it holds still moves it, because that is
+    /// the same category under a new name rather than a new decision.
+    #[must_use]
+    pub const fn is_pinned(&self) -> bool {
+        self.pinned
+    }
+
+    /// Mark the category as set by hand, or release it to the rules again.
+    pub const fn set_pinned(&mut self, pinned: bool) {
+        self.pinned = pinned;
+    }
+
     /// Direction of the flow, derived from the amount's sign.
     ///
     /// A zero amount (for example a `0.00` deposit capitalisation) counts as
@@ -385,6 +404,7 @@ pub struct TransactionBuilder {
     mcc: Option<Mcc>,
     city: Option<String>,
     include_in_analytics: bool,
+    pinned: bool,
 }
 
 impl TransactionBuilder {
@@ -451,6 +471,16 @@ impl TransactionBuilder {
         self
     }
 
+    /// Set whether the category was pinned by hand.
+    ///
+    /// Only storage sets this: a statement has no opinion about a decision the
+    /// account owner made after the fact.
+    #[must_use]
+    pub const fn pinned(mut self, pinned: bool) -> Self {
+        self.pinned = pinned;
+        self
+    }
+
     /// Finish the transaction, computing its [`Fingerprint`].
     #[must_use]
     pub fn build(self) -> Transaction {
@@ -470,6 +500,7 @@ impl TransactionBuilder {
             mcc: self.mcc,
             city: self.city,
             include_in_analytics: self.include_in_analytics,
+            pinned: self.pinned,
         }
     }
 

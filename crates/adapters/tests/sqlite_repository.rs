@@ -899,3 +899,92 @@ fn filters_by_currency_and_leaves_out_named_descriptions() {
         .expect("summary works");
     assert_eq!(summary.len(), 2);
 }
+
+#[test]
+fn a_pinned_row_is_the_rules_exception_but_follows_a_rename() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let transactions = [
+        described(datetime!(2026-07-19 10:15:00), "Ольга П.", None),
+        described(datetime!(2026-07-20 11:20:00), "Ольга П.", None),
+    ];
+    repository
+        .save_all(&transactions)
+        .expect("the batch is storable");
+    let service = transactions[1].fingerprint();
+
+    assert!(
+        repository
+            .pin_category(service, "Услуги")
+            .expect("a stored row is pinnable")
+    );
+
+    // A rule about that description moves everything except the pinned row.
+    let updated = repository
+        .recategorize(&rule("Ольга П.", "Долг"))
+        .expect("updatable");
+    assert_eq!(updated, 1);
+    let stored = repository
+        .list(&TransactionQuery::default())
+        .expect("listing works");
+    assert_eq!(stored[0].category(), Some("Услуги"), "newest first");
+    assert!(stored[0].is_pinned());
+    assert_eq!(stored[1].category(), Some("Долг"));
+    assert!(!stored[1].is_pinned());
+
+    // Renaming the category it holds still moves it: that is the same
+    // category under another name, not a new decision about the row.
+    let moved = repository
+        .relabel(&alias("Услуги", "Сервисы"))
+        .expect("relabelling works");
+    assert_eq!(moved, 1);
+    let stored = repository
+        .list(&TransactionQuery::default())
+        .expect("listing works");
+    assert_eq!(stored[0].category(), Some("Сервисы"));
+    assert!(stored[0].is_pinned(), "still the row's own decision");
+
+    // Released, it is the rules' again.
+    assert!(
+        repository
+            .release_category(service)
+            .expect("a pinned row is releasable")
+    );
+    assert!(
+        !repository
+            .release_category(service)
+            .expect("releasing twice releases nothing")
+    );
+    assert_eq!(
+        repository
+            .recategorize(&rule("Ольга П.", "Долг"))
+            .expect("updatable"),
+        1
+    );
+}
+
+#[test]
+fn a_category_can_be_left_out_of_a_listing() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let transactions = [
+        described(datetime!(2026-07-19 10:15:00), "Магазин 21", Some("Продукты")),
+        described(datetime!(2026-07-20 11:20:00), "Ольга П.", Some("Переводы")),
+        // An uncategorised row carries no category, so no exclusion names it.
+        described(datetime!(2026-07-21 11:20:00), "MARKETPAY", None),
+    ];
+    repository
+        .save_all(&transactions)
+        .expect("the batch is storable");
+
+    let query = TransactionQuery {
+        exclude_categories: vec!["переводы".to_owned(), "  ".to_owned()],
+        ..TransactionQuery::default()
+    };
+    let kept = repository.list(&query).expect("listing works");
+    let descriptions: Vec<&str> = kept.iter().map(Transaction::description).collect();
+
+    assert_eq!(
+        descriptions,
+        ["MARKETPAY", "Магазин 21"],
+        "folded on both sides, and an uncategorised row is not excluded"
+    );
+}

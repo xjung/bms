@@ -14,15 +14,15 @@ use bms_app::{
     TransactionRepository,
 };
 use bms_domain::{
-    Category, CategoryAlias, CategoryRule, Currency, Matching, Mcc, Money, Pattern, Source,
-    Transaction, TransactionKind, datetime, label_key,
+    Category, CategoryAlias, CategoryRule, Currency, Fingerprint, Matching, Mcc, Money, Pattern,
+    Source, Transaction, TransactionKind, datetime, label_key,
 };
 use rusqlite::functions::FunctionFlags;
 use rusqlite::types::Value;
 use rusqlite::{Connection, Row, params, params_from_iter};
 
 /// Migrations in order; the applied count is kept in `PRAGMA user_version`.
-const MIGRATIONS: [&str; 4] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4];
+const MIGRATIONS: [&str; 5] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5];
 
 /// Connection level settings.
 ///
@@ -112,6 +112,14 @@ SELECT description_key, description, category, 0, updated_at FROM category_rules
 DROP TABLE category_rules;
 ALTER TABLE category_rules_v4 RENAME TO category_rules;";
 
+/// Lets one transaction keep a category its description's rule disagrees with.
+///
+/// The case it exists for: the same counterparty, the same wording, two
+/// different reasons for the money. Everything written before this migration
+/// was decided by a rule, so nothing is pinned.
+const SCHEMA_V5: &str = "\
+ALTER TABLE transactions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;";
+
 /// Insert that silently ignores a transaction already stored.
 const INSERT: &str = "\
 INSERT OR IGNORE INTO transactions (
@@ -126,7 +134,7 @@ INSERT OR IGNORE INTO transactions (
 const SELECT: &str = "\
 SELECT source, account, card, occurred_at, booked_at, amount_minor, currency,
        original_amount_minor, original_currency, description, category, mcc, city,
-       include_in_analytics, operation_type
+       include_in_analytics, operation_type, pinned
 FROM transactions";
 
 /// Label used for transactions the bank left uncategorised.
@@ -218,14 +226,27 @@ ON CONFLICT (label_key) DO UPDATE
 SET label = ?2, name_key = ?3, decided_at = datetime('now')";
 
 /// Apply a rule to stored transactions, leaving rows that already match alone.
+///
+/// A pinned row is excluded: its category was set on the row itself, which is
+/// a decision about that transaction rather than about the merchant.
 const RECATEGORIZE: &str = "\
 UPDATE transactions SET category = ?1
-WHERE rust_label_key(description) = ?2 AND (category IS NULL OR category <> ?1)";
+WHERE rust_label_key(description) = ?2 AND (category IS NULL OR category <> ?1)
+  AND pinned = 0";
 
 /// The same for a rule written as a pattern.
 const RECATEGORIZE_PATTERN: &str = "\
 UPDATE transactions SET category = ?1
-WHERE rust_matches(?2, description) AND (category IS NULL OR category <> ?1)";
+WHERE rust_matches(?2, description) AND (category IS NULL OR category <> ?1)
+  AND pinned = 0";
+
+/// Set the category of one transaction by hand and keep the rules off it.
+const PIN_CATEGORY: &str = "\
+UPDATE transactions SET category = ?1, pinned = 1 WHERE fingerprint = ?2";
+
+/// Let the rules decide one transaction again.
+const RELEASE_CATEGORY: &str = "\
+UPDATE transactions SET pinned = 0 WHERE fingerprint = ?1 AND pinned = 1";
 
 /// Every stored rule, descriptions before patterns.
 const SELECT_RULES: &str = "\
@@ -522,6 +543,30 @@ impl TransactionRepository for SqliteStore {
             .execute(params![alias.category(), alias.key()])
             .map_err(backend)
     }
+
+    fn pin_category(
+        &self,
+        fingerprint: &Fingerprint,
+        category: &str,
+    ) -> Result<bool, RepositoryError> {
+        let connection = self.lock()?;
+        let changed = connection
+            .prepare_cached(PIN_CATEGORY)
+            .map_err(backend)?
+            .execute(params![category, fingerprint.to_hex()])
+            .map_err(backend)?;
+        Ok(changed > 0)
+    }
+
+    fn release_category(&self, fingerprint: &Fingerprint) -> Result<bool, RepositoryError> {
+        let connection = self.lock()?;
+        let changed = connection
+            .prepare_cached(RELEASE_CATEGORY)
+            .map_err(backend)?
+            .execute(params![fingerprint.to_hex()])
+            .map_err(backend)?;
+        Ok(changed > 0)
+    }
 }
 
 impl CategoryVocabularyRepository for SqliteStore {
@@ -750,6 +795,18 @@ fn filter_clause(query: &TransactionQuery) -> (String, Vec<Value>) {
         values.push(Value::Text(currency.as_str().to_owned()));
     }
     for excluded in query
+        .exclude_categories
+        .iter()
+        .map(|text| label_key(text))
+        .filter(|key| !key.is_empty())
+    {
+        // An uncategorised row carries no category, so no exclusion names it;
+        // without the null check SQL would drop it, `NOT IN` being unknown
+        // rather than true.
+        clauses.push(format!("(category IS NULL OR {LABEL_KEY}(category) <> ?)"));
+        values.push(Value::Text(excluded));
+    }
+    for excluded in query
         .exclude_descriptions
         .iter()
         .map(|text| label_key(text))
@@ -827,6 +884,7 @@ fn transaction_from_row(row: &Row<'_>) -> Result<Transaction, RepositoryError> {
     )
     .original_amount(original)
     .operation_type(row.get(14).map_err(backend)?)
+    .pinned(row.get(15).map_err(backend)?)
     .category(row.get(10).map_err(backend)?)
     .mcc(mcc.map(Mcc::new).transpose().map_err(corrupt)?)
     .city(row.get(12).map_err(backend)?)

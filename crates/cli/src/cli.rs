@@ -191,6 +191,10 @@ pub struct FilterArgs {
     #[arg(long = "exclude", value_name = "TEXT")]
     pub excluded: Vec<String>,
 
+    /// Leave out transactions in this category; repeatable.
+    #[arg(long = "exclude-category", value_name = "NAME")]
+    pub excluded_categories: Vec<String>,
+
     /// Exclude what the bank leaves out of its analytics, such as transfers
     /// between your own accounts.
     #[arg(long)]
@@ -208,6 +212,7 @@ impl FilterArgs {
             category: self.category.clone(),
             currency: self.currency,
             kind: self.kind.map(TransactionKind::from),
+            exclude_categories: self.excluded_categories.clone(),
             exclude_descriptions: self.excluded.clone(),
             analytics_only: self.analytics_only,
             limit,
@@ -390,6 +395,8 @@ mod tests {
             "Между своими счетами",
             "--exclude",
             "Перевод",
+            "--exclude-category",
+            "Переводы",
             "--analytics-only",
             "--limit",
             "5",
@@ -414,6 +421,7 @@ mod tests {
             query.exclude_descriptions,
             ["Между своими счетами", "Перевод"]
         );
+        assert_eq!(query.exclude_categories, ["Переводы"]);
         assert!(query.analytics_only);
         assert_eq!(query.limit, Some(5));
         assert_eq!(cli.db, PathBuf::from("bms.db"));

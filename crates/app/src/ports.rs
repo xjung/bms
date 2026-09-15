@@ -8,8 +8,8 @@
 use std::path::Path;
 
 use bms_domain::{
-    Category, CategoryAlias, CategoryRule, Currency, Matching, Money, Source, Transaction,
-    TransactionKind,
+    Category, CategoryAlias, CategoryRule, Currency, Fingerprint, Matching, Money, Source,
+    Transaction, TransactionKind,
 };
 use thiserror::Error;
 use time::PrimitiveDateTime;
@@ -156,6 +156,12 @@ pub struct TransactionQuery {
     pub currency: Option<Currency>,
     /// Restrict to income or expense.
     pub kind: Option<TransactionKind>,
+    /// Drop rows whose category is any of these, matched through
+    /// [`bms_domain::label_key`].
+    ///
+    /// Uncategorised rows are kept: they carry no category, so no exclusion
+    /// can name them.
+    pub exclude_categories: Vec<String>,
     /// Drop rows whose description contains any of these, matched through
     /// [`bms_domain::label_key`].
     ///
@@ -282,18 +288,49 @@ pub trait TransactionRepository: Send + Sync {
     /// Matching follows the rule: one description through
     /// [`bms_domain::label_key`], or every description its pattern covers.
     /// Rows that already carry the rule's category are left alone and not
-    /// counted.
+    /// counted, and so are rows pinned by [`Self::pin_category`].
     ///
     /// # Errors
     ///
     /// Returns [`RepositoryError`] on backend failure.
     fn recategorize(&self, rule: &CategoryRule) -> Result<usize, RepositoryError>;
 
+    /// Set the category of one transaction by hand and pin it there.
+    ///
+    /// A pinned row is the one place a category belongs to the row rather than
+    /// to the merchant, which is what settles the case of one counterparty
+    /// sending money for two different reasons. Implementations must keep
+    /// [`Self::recategorize`] off it afterwards, and must still let
+    /// [`Self::relabel`] rename it.
+    ///
+    /// Returns whether a transaction with that fingerprint was stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure.
+    fn pin_category(
+        &self,
+        fingerprint: &Fingerprint,
+        category: &str,
+    ) -> Result<bool, RepositoryError>;
+
+    /// Release a pinned transaction, leaving the category it currently holds
+    /// and letting the rules decide it again.
+    ///
+    /// Returns whether a pinned transaction with that fingerprint was stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure.
+    fn release_category(&self, fingerprint: &Fingerprint) -> Result<bool, RepositoryError>;
+
     /// Apply `alias` to transactions already stored, returning how many
     /// changed.
     ///
     /// Matching is by category label, so every spelling of the label is
-    /// rewritten to the approved category.
+    /// rewritten to the approved category. Pinned rows are rewritten too: a
+    /// rename is the same category under a new name, not a new decision about
+    /// what a row means.
     ///
     /// # Errors
     ///
