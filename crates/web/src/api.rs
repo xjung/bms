@@ -15,8 +15,9 @@ use axum::response::IntoResponse;
 use bms_adapters::{CardTextParser, WalletCsvParser};
 use bms_app::{
     CategorizeTransactions, ImportReport, ImportStatements, ManageRules, ParserRegistry,
-    QueryTransactions, Removal, Renaming, ReviewCategories, SilentProgress, SilentPrompt,
-    SummaryDimension, SummaryQuery, SummaryReport, SummaryRow, TransactionQuery, VocabularyReport,
+    PinCategory, QueryTransactions, Removal, Renaming, ReviewCategories, SilentProgress,
+    SilentPrompt, SummaryDimension, SummaryQuery, SummaryReport, SummaryRow, TransactionQuery,
+    VocabularyReport,
 };
 use bms_domain::{
     CategoryRule, Currency, Matching, Mcc, Money, Source, Transaction, TransactionKind, datetime,
@@ -72,6 +73,8 @@ pub struct FilterParams {
     /// Leave out what the bank excludes from its own analytics.
     #[serde(default)]
     analytics_only: bool,
+    /// Categories to leave out, one per line.
+    exclude_categories: Option<String>,
     /// Descriptions to leave out, one per line.
     ///
     /// A repeated query parameter would need a form encoding of its own; one
@@ -103,14 +106,8 @@ impl FilterParams {
                 TransactionKind::from_str(text).map_err(|error| error.to_string())
             })?,
             analytics_only: self.analytics_only,
-            exclude_descriptions: self
-                .exclude
-                .iter()
-                .flat_map(|text| text.lines())
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .map(str::to_owned)
-                .collect(),
+            exclude_categories: lines(self.exclude_categories.as_deref()),
+            exclude_descriptions: lines(self.exclude.as_deref()),
             limit: limit.map(|fallback| self.limit.unwrap_or(fallback)),
         })
     }
@@ -120,22 +117,22 @@ impl fmt::Display for FilterParams {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut parts = Vec::new();
         if let Some(from) = &self.from {
-            parts.push(format!("{from}"));
+            parts.push(from.clone());
         }
         if let Some(to) = &self.to {
-            parts.push(format!("{to}"));
+            parts.push(to.clone());
         }
         if let Some(source) = &self.source {
-            parts.push(format!("{source}"));
+            parts.push(source.clone());
         }
         if let Some(category) = &self.category {
-            parts.push(format!("{category}"));
+            parts.push(category.clone());
         }
         if let Some(currency) = &self.currency {
-            parts.push(format!("{currency}"));
+            parts.push(currency.clone());
         }
         if let Some(kind) = &self.kind {
-            parts.push(format!("{kind}"));
+            parts.push(kind.clone());
         }
         if self.analytics_only {
             parts.push("analytics_only".to_owned());
@@ -148,6 +145,16 @@ impl fmt::Display for FilterParams {
         }
         write!(f, "{}", parts.join("_"))
     }
+}
+
+/// The filled lines of a field, trimmed.
+fn lines(text: Option<&str>) -> Vec<String> {
+    text.iter()
+        .flat_map(|value| value.lines())
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The value of a filled field, or nothing.
@@ -219,6 +226,10 @@ impl From<Money> for MoneyView {
 /// One stored transaction.
 #[derive(Debug, Serialize)]
 pub struct TransactionView {
+    /// What names this row when the page asks to pin its category.
+    fingerprint: String,
+    /// Whether its category was set on the row by hand.
+    pinned: bool,
     /// When the operation was performed.
     occurred_at: String,
     /// When it reached the account, when that differs.
@@ -252,6 +263,8 @@ pub struct TransactionView {
 impl From<&Transaction> for TransactionView {
     fn from(transaction: &Transaction) -> Self {
         Self {
+            fingerprint: transaction.fingerprint().to_hex(),
+            pinned: transaction.is_pinned(),
             occurred_at: datetime::format(transaction.occurred_at()),
             booked_at: transaction.booked_at().map(datetime::format),
             source: transaction.source().as_str().to_owned(),
@@ -528,15 +541,28 @@ pub struct RenameBody {
 }
 
 /// What a rename did.
+///
+/// The parts are given as well as the sentence: a page that speaks another
+/// language has to be able to write its own.
 #[derive(Debug, Serialize)]
 pub struct RenamingView {
     /// `category` when a category was renamed or merged, `label` when a bank
     /// label was pointed at one.
     kind: &'static str,
-    /// One sentence saying what happened, ready to show.
-    message: String,
+    /// What was named.
+    from: String,
+    /// What it is called now.
+    to: String,
+    /// Whether the target already existed, making this a merge.
+    merged: bool,
+    /// Labels resolving to the target afterwards.
+    labels: usize,
+    /// Rules that followed the rename.
+    rules: usize,
     /// Stored transactions whose category changed.
     updated: usize,
+    /// One sentence saying what happened, for a reader of the API.
+    message: String,
 }
 
 /// Rename an approved category, or map a bank label onto one.
@@ -565,6 +591,11 @@ pub async fn rename_category(
                         renamed.labels,
                         renamed.rules
                     ),
+                    from: renamed.from.name().to_owned(),
+                    to: renamed.to.name().to_owned(),
+                    merged: renamed.merged,
+                    labels: renamed.labels,
+                    rules: renamed.rules,
                     updated: renamed.updated,
                 },
                 Renaming::Label(change) => RenamingView {
@@ -574,6 +605,11 @@ pub async fn rename_category(
                         change.alias.label(),
                         change.alias.category()
                     ),
+                    from: change.alias.label().to_owned(),
+                    to: change.alias.category().to_owned(),
+                    merged: false,
+                    labels: 1,
+                    rules: 0,
                     updated: change.updated,
                 },
             })
@@ -594,10 +630,18 @@ pub struct RemoveCategoryBody {
 pub struct RemovalView {
     /// `category`, `alias` or `unknown`.
     kind: &'static str,
-    /// One sentence saying what happened.
-    message: String,
+    /// What was named.
+    name: String,
+    /// The category a forgotten label used to resolve to.
+    target: Option<String>,
+    /// Labels that stop resolving.
+    labels: usize,
+    /// Transactions whose label needs reviewing again.
+    transactions: u64,
     /// Rules that still name what was removed.
     rules: Vec<RuleView>,
+    /// One sentence saying what happened, for a reader of the API.
+    message: String,
 }
 
 /// Forget an approved category and its labels, or forget one label.
@@ -623,6 +667,10 @@ pub async fn remove_category(
                         removed.labels.len(),
                         removed.transactions
                     ),
+                    name: removed.category.name().to_owned(),
+                    target: None,
+                    labels: removed.labels.len(),
+                    transactions: removed.transactions,
                     rules: removed.rules.iter().map(RuleView::from).collect(),
                 },
                 Removal::Alias(alias) => RemovalView {
@@ -632,11 +680,19 @@ pub async fn remove_category(
                         alias.label(),
                         alias.category()
                     ),
+                    name: alias.label().to_owned(),
+                    target: Some(alias.category().to_owned()),
+                    labels: 1,
+                    transactions: 0,
                     rules: Vec::new(),
                 },
                 Removal::Unknown => RemovalView {
                     kind: "unknown",
                     message: format!("no category or label known as \"{}\"", body.name),
+                    name: body.name.clone(),
+                    target: None,
+                    labels: 0,
+                    transactions: 0,
                     rules: Vec::new(),
                 },
             })
@@ -737,6 +793,67 @@ pub async fn remove_rule(
         })
         .await?;
     Ok(Json(RemovedView { removed }))
+}
+
+/// A category the page wants set on one row.
+#[derive(Debug, Deserialize)]
+pub struct PinBody {
+    /// The row, as `TransactionView::fingerprint` gave it.
+    fingerprint: String,
+    /// The category it should carry, or nothing to let the rules decide it
+    /// again.
+    category: Option<String>,
+}
+
+/// What pinning one row did.
+#[derive(Debug, Serialize)]
+pub struct PinView {
+    /// Whether the row is pinned now.
+    pinned: bool,
+    /// The approved category it carries, when it is pinned.
+    category: Option<String>,
+    /// Whether a transaction with that fingerprint was stored at all.
+    found: bool,
+}
+
+/// Set the category of one transaction by hand, or release it to the rules.
+///
+/// This is the only place a category belongs to a row rather than to a
+/// merchant. It exists for the transfer that means something different from
+/// every other transfer with the same wording.
+///
+/// # Errors
+///
+/// Returns [`AppError::Request`] if the fingerprint is not one or the category
+/// is blank, and [`AppError`] if storage fails.
+pub async fn pin_category(
+    State(state): State<AppState>,
+    Json(body): Json<PinBody>,
+) -> Result<Json<PinView>, AppError> {
+    let view = state
+        .query(move |store| {
+            let pin = PinCategory::new(store, store);
+            match filled(body.category.as_deref()) {
+                Some(category) => {
+                    let change = pin.pin(&body.fingerprint, &category)?;
+                    Ok(PinView {
+                        pinned: change.found,
+                        category: Some(change.category.name().to_owned()),
+                        found: change.found,
+                    })
+                }
+                None => {
+                    let released = pin.release(&body.fingerprint)?;
+                    Ok(PinView {
+                        pinned: false,
+                        category: None,
+                        found: released,
+                    })
+                }
+            }
+        })
+        .await?;
+    Ok(Json(view))
 }
 
 /// How a rule the page just described matches.

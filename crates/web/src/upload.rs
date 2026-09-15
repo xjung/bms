@@ -1,7 +1,7 @@
 //! Importing a statement the browser sent, through the same use case the
 //! command line runs.
 //!
-//! [`ImportStatements`] reads its files through the [`StatementReader`] port,
+//! [`bms_app::ImportStatements`] reads its files through the [`StatementReader`] port,
 //! by path. An upload has no path, so this module implements that port over
 //! the bytes that arrived: the "paths" are the names the browser gave, and
 //! nothing is written to a temporary file to be forgotten about later.

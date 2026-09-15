@@ -30,14 +30,15 @@ pub enum AppError {
 impl AppError {
     /// The status a failure deserves.
     ///
-    /// A blank category or a pattern that does not compile is the browser's
-    /// fault, not the database's, and is answered as such so the page can show
-    /// the message beside the field.
+    /// A blank category, a pattern that does not compile or a fingerprint that
+    /// is not one are the browser's fault, not the database's, and are
+    /// answered as such so the page can show the message beside the field.
     const fn status(&self) -> StatusCode {
         match self {
-            Self::Request(_) | Self::Categorization(CategorizationError::Invalid(_)) => {
-                StatusCode::BAD_REQUEST
-            }
+            Self::Request(_)
+            | Self::Categorization(
+                CategorizationError::Invalid(_) | CategorizationError::Transaction(_),
+            ) => StatusCode::BAD_REQUEST,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }

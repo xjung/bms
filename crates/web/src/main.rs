@@ -104,6 +104,7 @@ fn router(state: AppState) -> Router {
         .route("/api/transactions", get(api::transactions))
         .route("/api/summary", get(api::summary))
         .route("/api/transactions.csv", get(api::export))
+        .route("/api/transactions/category", post(api::pin_category))
         .route(
             "/api/import",
             post(api::import).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
@@ -457,6 +458,101 @@ NOI
 
         let (_, rows) = call(router, get("/api/transactions")).await;
         assert!(rows.contains("Подписки"), "the stored row took the category");
+    }
+
+    #[tokio::test]
+    async fn a_pinned_row_answers_to_nobody_but_the_page() {
+        let router = served();
+        let (_, body) = call(router.clone(), get("/api/transactions")).await;
+        let rows: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        let fingerprint = rows[0]["fingerprint"].as_str().expect("a fingerprint");
+        assert_eq!(rows[0]["pinned"], false);
+
+        let (status, body) = call(
+            router.clone(),
+            post(
+                "/api/transactions/category",
+                &format!(r#"{{"fingerprint":"{fingerprint}","category":"Услуги"}}"#),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let pinned: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(pinned["category"], "Услуги");
+
+        // A rule for the same description leaves it where it is.
+        let (_, change) = call(
+            router.clone(),
+            post(
+                "/api/rules",
+                r#"{"description":"MARKETPAY*FRESH","category":"Подписки"}"#,
+            ),
+        )
+        .await;
+        let change: serde_json::Value = serde_json::from_str(&change).expect("valid JSON");
+        assert_eq!(change["updated"], 0);
+        let (_, body) = call(router.clone(), get("/api/transactions")).await;
+        let rows: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(rows[0]["category"], "Услуги");
+        assert_eq!(rows[0]["pinned"], true);
+
+        // Released, and the rule reaches it.
+        let (_, released) = call(
+            router.clone(),
+            post(
+                "/api/transactions/category",
+                &format!(r#"{{"fingerprint":"{fingerprint}"}}"#),
+            ),
+        )
+        .await;
+        assert!(released.contains(r#""pinned":false"#), "{released}");
+        call(
+            router.clone(),
+            post(
+                "/api/rules",
+                r#"{"description":"MARKETPAY*FRESH","category":"Подписки"}"#,
+            ),
+        )
+        .await;
+        let (_, body) = call(router, get("/api/transactions")).await;
+        assert!(body.contains(r#""category":"Подписки""#), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_fingerprint_nobody_could_mean_is_a_bad_request() {
+        let (status, body) = call(
+            served(),
+            post(
+                "/api/transactions/category",
+                r#"{"fingerprint":"not a fingerprint","category":"Подписки"}"#,
+            ),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.contains("fingerprint"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_category_can_be_left_out_of_a_report() {
+        let router = served();
+        call(
+            router.clone(),
+            post(
+                "/api/rules",
+                r#"{"description":"MARKETPAY*FRESH","category":"Подписки"}"#,
+            ),
+        )
+        .await;
+
+        let (status, body) = call(
+            router,
+            get("/api/transactions?exclude_categories=%D0%B2%D0%B8%D0%B7%D1%8B"),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, "[]", "the exclusion is folded, as every label is");
     }
 
     #[tokio::test]

@@ -385,6 +385,12 @@ h2.section {
   gap: 0.5rem;
 }
 
+/* Apply and Reset close the panel, on their own line, at the end of it. */
+.filters .field--actions {
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+}
+
 .field label {
   display: block;
   font-size: 0.72rem;
@@ -437,7 +443,7 @@ h2.section {
   resize: vertical;
 }
 
-.filters button,
+.filters .field--actions button,
 .inline-form button {
   margin: 0;
   width: auto;
@@ -448,20 +454,20 @@ h2.section {
   color: #fff;
 }
 
-.filters button:hover,
+.filters .field--actions button:hover,
 .inline-form button:hover {
   background: color-mix(in srgb, var(--ledger-accent) 85%, black);
   border-color: color-mix(in srgb, var(--ledger-accent) 85%, black);
 }
 
-.filters button.secondary,
+.filters .field--actions button.secondary,
 .inline-form button.secondary {
   background: transparent;
   color: var(--ledger-muted);
   border-color: var(--ledger-line);
 }
 
-.filters button.secondary:hover,
+.filters .field--actions button.secondary:hover,
 .inline-form button.secondary:hover {
   background: transparent;
   color: var(--ledger-ink);
@@ -577,26 +583,136 @@ button.tag:focus-visible {
   color: var(--ledger-accent);
 }
 
-.editor {
-  display: flex;
-  align-items: center;
-  gap: 0.3rem;
-  margin: 0;
+/* A pinned row wears its category with a mark: the decision is the row's. */
+.tag--pinned {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--ledger-accent) 60%, transparent);
+  color: var(--ledger-accent);
 }
 
-.editor input {
+.tag--pinned::before {
+  content: "•";
+  margin-right: 0.25em;
+}
+
+.leave-out {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.7rem 0.9rem;
+  align-items: start;
   margin: 0;
-  width: 11rem;
-  padding: 0.15rem 0.4rem;
-  font-size: 0.8rem;
-  height: auto;
+  padding: 0.7rem 0.9rem 0.9rem;
+  border: 1px dashed var(--ledger-line);
+  border-radius: 0.45rem;
+}
+
+.leave-out legend {
+  padding: 0 0.4rem;
+  font-family: var(--font-display);
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ledger-muted);
+}
+
+/* ---------- the categories left out, as chips ---------- */
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.12rem 0.3rem 0.12rem 0.5rem;
+  font-size: 0.76rem;
+  color: var(--ledger-ink);
+  background: color-mix(in srgb, var(--ledger-accent) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ledger-accent) 45%, transparent);
+  border-radius: 1rem;
+}
+
+.chip-x {
+  width: 1.1rem;
+  height: 1.1rem;
+  padding: 0;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.9rem;
+  line-height: 1;
+  color: var(--ledger-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.chip-x:hover {
+  color: var(--ledger-expense);
+  background: transparent;
+}
+
+/* ---------- the floating category editor ---------- */
+
+.editor-pop {
+  display: none;
+  position: fixed;
+  z-index: 40;
+  width: min(22rem, 92vw);
+  margin: 0;
+  padding: 0.8rem 0.9rem;
+  background: var(--ledger-raised);
+  border: 1px solid var(--ledger-accent);
+  border-radius: 0.5rem;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.2);
+}
+
+.editor-pop.is-open {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.editor-pop .editor-row {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--ledger-muted);
+  overflow-wrap: anywhere;
+}
+
+.editor-pop input {
+  margin: 0;
+  font-size: 0.88rem;
   background: var(--ledger-surface);
-  border-color: var(--ledger-accent);
+  border-color: var(--ledger-line);
   color: var(--ledger-ink);
 }
 
-.editor .link:hover {
+.editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.2rem 0.5rem;
+}
+
+.editor-actions .link {
+  font-size: 0.8rem;
+}
+
+.editor-actions .link[type="submit"] {
+  margin-right: auto;
   color: var(--ledger-accent);
+  font-weight: 500;
 }
 
 .tag--pattern {

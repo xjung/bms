@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>bms — budget</title>
+    <title data-i18n="title">bms — budget</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -19,20 +19,28 @@
   </head>
   <body>
     <header class="topbar">
-      <a class="brand" href="/" aria-label="bms, back to transactions">
-        bms<span aria-hidden="true">.</span>
-      </a>
+      <a class="brand" href="/" aria-label="bms">bms<span aria-hidden="true">.</span></a>
       <nav aria-label="Views">
-        <button type="button" class="tab" data-view="transactions">
+        <button type="button" class="tab" data-view="transactions" data-i18n="nav.ledger">
           Transactions
         </button>
-        <button type="button" class="tab" data-view="report">Report</button>
-        <button type="button" class="tab" data-view="rules">Rules</button>
-        <button type="button" class="tab" data-view="categories">Categories</button>
+        <button type="button" class="tab" data-view="report" data-i18n="nav.report">
+          Report
+        </button>
+        <button type="button" class="tab" data-view="rules" data-i18n="nav.rules">
+          Rules
+        </button>
+        <button type="button" class="tab" data-view="categories" data-i18n="nav.categories">
+          Categories
+        </button>
       </nav>
       <div class="tools">
-        <button type="button" id="open-import" class="tool">Import</button>
-        <button type="button" id="download" class="tool">Export</button>
+        <button type="button" id="open-import" class="tool" data-i18n="tool.import">
+          Import
+        </button>
+        <button type="button" id="download" class="tool" data-i18n="tool.export">
+          Export
+        </button>
         <button
           type="button"
           id="theme"
@@ -47,22 +55,22 @@
 
     <dialog id="import-dialog" class="dialog" aria-labelledby="import-title">
       <form id="import-form">
-        <h2 id="import-title">Import a statement</h2>
-        <p class="note">
-          The same thing <code>bms import</code> does, and just as repeatable:
-          a statement that overlaps one already loaded adds only what is new.
+        <h2 id="import-title" data-i18n="import.title">Import a statement</h2>
+        <p class="note" data-i18n="import.note">
+          The same thing <code>bms import</code> does, and just as repeatable: a
+          statement that overlaps one already loaded adds only what is new.
           Nothing can be asked here, so descriptions no rule covers arrive
           uncategorised and are listed below.
         </p>
         <div class="field">
-          <label for="import-source">Bank</label>
+          <label for="import-source" data-i18n="import.bank">Bank</label>
           <select id="import-source" required>
             <option value="sample">BankT — .csv</option>
             <option value="demo">BankA-Bank — .txt</option>
           </select>
         </div>
         <div class="field">
-          <label for="import-files">Statement files</label>
+          <label for="import-files" data-i18n="import.files">Statement files</label>
           <input
             type="file"
             id="import-files"
@@ -73,8 +81,10 @@
         </div>
         <div id="import-report" class="report" hidden></div>
         <div class="dialog-actions">
-          <button type="button" id="import-close" class="secondary outline">Close</button>
-          <button type="submit" id="import-run">Import</button>
+          <button type="button" id="import-close" class="secondary outline" data-i18n="close">
+            Close
+          </button>
+          <button type="submit" id="import-run" data-i18n="tool.import">Import</button>
         </div>
       </form>
     </dialog>
@@ -82,87 +92,116 @@
     <main>
       <form id="filters" class="filters" aria-label="Filters">
         <div class="field">
-          <label for="from">From</label>
+          <label for="from" data-i18n="filter.from">From</label>
           <input type="date" id="from" name="from" />
         </div>
         <div class="field">
-          <label for="to">To</label>
+          <label for="to" data-i18n="filter.to">To</label>
           <input type="date" id="to" name="to" />
         </div>
         <div class="field">
-          <label for="category">Category</label>
+          <label for="category" data-i18n="filter.category">Category</label>
           <select id="category" name="category">
-            <option value="">any</option>
+            <option value="" data-i18n="any">any</option>
           </select>
         </div>
         <div class="field">
-          <label for="currency">Currency</label>
+          <label for="currency" data-i18n="filter.currency">Currency</label>
           <select id="currency" name="currency">
-            <option value="">any</option>
+            <option value="" data-i18n="any">any</option>
           </select>
         </div>
         <div class="field">
-          <label for="source">Bank</label>
+          <label for="source" data-i18n="filter.bank">Bank</label>
           <select id="source" name="source">
-            <option value="">any</option>
+            <option value="" data-i18n="any">any</option>
           </select>
         </div>
         <div class="field">
-          <label for="kind">Direction</label>
+          <label for="kind" data-i18n="filter.direction">Direction</label>
           <select id="kind" name="kind">
-            <option value="">any</option>
-            <option value="expense">expense</option>
-            <option value="income">income</option>
+            <option value="" data-i18n="any">any</option>
+            <option value="expense" data-i18n="expense">expense</option>
+            <option value="income" data-i18n="income">income</option>
           </select>
         </div>
-        <div class="field field--wide">
-          <label for="exclude">
-            Exclude descriptions containing
-            <small>one per line, any match is left out</small>
-          </label>
-          <textarea
-            id="exclude"
-            name="exclude"
-            rows="2"
-            spellcheck="false"
-            placeholder="между своими счетами&#10;перевод"
-          ></textarea>
-        </div>
-        <div class="field field--check">
-          <label for="analytics">
-            <input type="checkbox" id="analytics" name="analytics_only" />
-            Spending only
-            <small>drop what the bank leaves out of its analytics</small>
-          </label>
-        </div>
+
+        <fieldset class="leave-out">
+          <legend data-i18n="filter.leaveOut">Leave out</legend>
+          <div class="field">
+            <label for="exclude-category">
+              <span data-i18n="filter.excludeCategories">Categories</span>
+              <small data-i18n="filter.excludeCategoriesHint">
+                pick one of yours; Enter adds it
+              </small>
+            </label>
+            <input
+              type="text"
+              id="exclude-category"
+              list="known-categories"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <ul class="chips" id="excluded-categories" aria-label="Excluded categories"></ul>
+          </div>
+          <div class="field">
+            <label for="exclude-description">
+              <span data-i18n="filter.excludeDescriptions">Descriptions containing</span>
+              <small data-i18n="filter.excludeDescriptionsHint">
+                any words you like; Enter adds one
+              </small>
+            </label>
+            <input
+              type="text"
+              id="exclude-description"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="между своими счетами"
+            />
+            <ul class="chips" id="excluded-descriptions" aria-label="Excluded descriptions"></ul>
+          </div>
+          <div class="field field--check">
+            <label for="analytics">
+              <input type="checkbox" id="analytics" name="analytics_only" />
+              <span data-i18n="filter.bankTransfers">Transfers the bank does not count</span>
+              <small data-i18n="filter.bankTransfersHint">
+                rows it leaves out of its own analytics, such as money moved
+                between your accounts
+              </small>
+            </label>
+          </div>
+        </fieldset>
+
         <div class="field field--actions">
-          <button type="submit">Apply</button>
+          <button type="submit" data-i18n="apply">Apply</button>
           <!-- Not id="reset": a form exposes its controls by id, and one
                called that hides `form.reset()` behind the button itself. -->
-          <button type="button" id="clear-filters" class="secondary outline">Reset</button>
+          <button type="button" id="clear-filters" class="secondary outline" data-i18n="reset">
+            Reset
+          </button>
         </div>
       </form>
 
       <section id="view-transactions" class="view" aria-label="Transactions">
         <div class="view-head">
-          <h1>Transactions</h1>
+          <h1 data-i18n="nav.ledger">Transactions</h1>
           <p class="count" id="transactions-count"></p>
         </div>
-        <p class="note">
-          Click a category to set the rule for that merchant. The decision is
-          about the description, not the one row, so it covers every
-          transaction that shares it and every import after this one.
+        <p class="note" data-i18n="ledger.note">
+          Click a category to decide it. A rule covers every transaction sharing
+          that description and every import after this one; pinning covers this
+          row only, and no rule touches it again.
         </p>
         <div class="scroller">
           <table>
             <thead>
               <tr>
-                <th scope="col">Date</th>
-                <th scope="col">Category</th>
-                <th scope="col">Description</th>
-                <th scope="col">Bank</th>
-                <th scope="col" class="right">Amount</th>
-                <th scope="col" class="right">Original</th>
+                <th scope="col" data-i18n="column.date">Date</th>
+                <th scope="col" data-i18n="column.category">Category</th>
+                <th scope="col" data-i18n="column.description">Description</th>
+                <th scope="col" data-i18n="column.bank">Bank</th>
+                <th scope="col" class="right" data-i18n="column.amount">Amount</th>
+                <th scope="col" class="right" data-i18n="column.original">Original</th>
               </tr>
             </thead>
             <tbody id="transactions-body"></tbody>
@@ -172,15 +211,33 @@
 
       <section id="view-report" class="view" hidden aria-label="Report">
         <div class="view-head">
-          <h1>Report</h1>
+          <h1 data-i18n="nav.report">Report</h1>
           <div class="group-by">
-            <button type="button" class="chip" data-group="category" aria-pressed="true">
+            <button
+              type="button"
+              class="chip"
+              data-group="category"
+              aria-pressed="true"
+              data-i18n="report.byCategory"
+            >
               by category
             </button>
-            <button type="button" class="chip" data-group="month" aria-pressed="false">
+            <button
+              type="button"
+              class="chip"
+              data-group="month"
+              aria-pressed="false"
+              data-i18n="report.byMonth"
+            >
               by month
             </button>
-            <button type="button" class="chip" data-group="source" aria-pressed="false">
+            <button
+              type="button"
+              class="chip"
+              data-group="source"
+              aria-pressed="false"
+              data-i18n="report.byBank"
+            >
               by bank
             </button>
           </div>
@@ -190,13 +247,13 @@
           <table>
             <thead>
               <tr>
-                <th scope="col" id="report-dimension">Category</th>
-                <th scope="col">Currency</th>
-                <th scope="col" class="right">Income</th>
-                <th scope="col" class="right">Expense</th>
-                <th scope="col" class="right">Net</th>
-                <th scope="col" class="right">Count</th>
-                <th scope="col" class="share">Share of spending</th>
+                <th scope="col" id="report-dimension" data-i18n="column.category">Category</th>
+                <th scope="col" data-i18n="column.currency">Currency</th>
+                <th scope="col" class="right" data-i18n="column.income">Income</th>
+                <th scope="col" class="right" data-i18n="column.expense">Expense</th>
+                <th scope="col" class="right" data-i18n="column.net">Net</th>
+                <th scope="col" class="right" data-i18n="column.count">Count</th>
+                <th scope="col" class="share" data-i18n="column.share">Share of spending</th>
               </tr>
             </thead>
             <tbody id="report-body"></tbody>
@@ -206,10 +263,10 @@
 
       <section id="view-rules" class="view" hidden aria-label="Rules">
         <div class="view-head">
-          <h1>Rules</h1>
+          <h1 data-i18n="nav.rules">Rules</h1>
           <p class="count" id="rules-count"></p>
         </div>
-        <p class="note">
+        <p class="note" data-i18n="rules.note">
           A rule decides what one merchant means, and outranks the label a bank
           puts on the row. A pattern covers many merchants at once: it is a
           regular expression, matched ignoring case, anywhere in the
@@ -217,7 +274,9 @@
         </p>
         <form id="rule-form" class="inline-form">
           <div class="field">
-            <label for="rule-description">Description or pattern</label>
+            <label for="rule-description" data-i18n="rules.description">
+              Description or pattern
+            </label>
             <input
               type="text"
               id="rule-description"
@@ -227,7 +286,7 @@
             />
           </div>
           <div class="field">
-            <label for="rule-category">Category</label>
+            <label for="rule-category" data-i18n="column.category">Category</label>
             <input
               type="text"
               id="rule-category"
@@ -239,21 +298,21 @@
           <div class="field field--check">
             <label for="rule-regex">
               <input type="checkbox" id="rule-regex" />
-              Pattern
+              <span data-i18n="rules.pattern">Pattern</span>
             </label>
           </div>
           <div class="field field--actions">
-            <button type="submit">Save rule</button>
+            <button type="submit" data-i18n="rules.save">Save rule</button>
           </div>
         </form>
         <div class="scroller">
           <table>
             <thead>
               <tr>
-                <th scope="col">Description</th>
-                <th scope="col">Category</th>
-                <th scope="col">Matches</th>
-                <th scope="col" class="right">Forget</th>
+                <th scope="col" data-i18n="column.description">Description</th>
+                <th scope="col" data-i18n="column.category">Category</th>
+                <th scope="col" data-i18n="column.matches">Matches</th>
+                <th scope="col" class="right" data-i18n="forget">Forget</th>
               </tr>
             </thead>
             <tbody id="rules-body"></tbody>
@@ -263,10 +322,10 @@
 
       <section id="view-categories" class="view" hidden aria-label="Categories">
         <div class="view-head">
-          <h1>Categories</h1>
+          <h1 data-i18n="nav.categories">Categories</h1>
           <p class="count" id="categories-count"></p>
         </div>
-        <p class="note">
+        <p class="note" data-i18n="categories.note">
           Renaming an approved category takes its labels, its rules and its
           transactions with it, and merges into the target if that is approved
           too. Renaming a bank label only points that label at a category.
@@ -274,7 +333,7 @@
         </p>
         <form id="rename-form" class="inline-form">
           <div class="field">
-            <label for="rename-from">Category or label</label>
+            <label for="rename-from" data-i18n="categories.from">Category or label</label>
             <input
               type="text"
               id="rename-from"
@@ -284,28 +343,28 @@
             />
           </div>
           <div class="field">
-            <label for="rename-to">Becomes</label>
+            <label for="rename-to" data-i18n="categories.to">Becomes</label>
             <input type="text" id="rename-to" required placeholder="Продукты" />
           </div>
           <div class="field field--actions">
-            <button type="submit">Rename</button>
+            <button type="submit" data-i18n="categories.rename">Rename</button>
           </div>
         </form>
         <div class="scroller">
           <table>
             <thead>
               <tr>
-                <th scope="col">Category</th>
-                <th scope="col" class="right">Transactions</th>
-                <th scope="col" class="right">Labels</th>
-                <th scope="col" class="right">Forget</th>
+                <th scope="col" data-i18n="column.category">Category</th>
+                <th scope="col" class="right" data-i18n="column.transactions">Transactions</th>
+                <th scope="col" class="right" data-i18n="column.labels">Labels</th>
+                <th scope="col" class="right" data-i18n="forget">Forget</th>
               </tr>
             </thead>
             <tbody id="categories-body"></tbody>
           </table>
         </div>
-        <h2 class="section">Waiting for review</h2>
-        <p class="note">
+        <h2 class="section" data-i18n="categories.waiting">Waiting for review</h2>
+        <p class="note" data-i18n="categories.waitingNote">
           Labels the banks supplied that no decision covers yet. Point one at a
           category above, or run <code>bms categories normalize</code>.
         </p>
@@ -313,9 +372,9 @@
           <table>
             <thead>
               <tr>
-                <th scope="col">Label</th>
-                <th scope="col">Also spelled</th>
-                <th scope="col" class="right">Transactions</th>
+                <th scope="col" data-i18n="column.label">Label</th>
+                <th scope="col" data-i18n="column.alsoSpelled">Also spelled</th>
+                <th scope="col" class="right" data-i18n="column.transactions">Transactions</th>
               </tr>
             </thead>
             <tbody id="unreviewed-body"></tbody>
@@ -323,6 +382,27 @@
         </div>
       </section>
     </main>
+
+    <!-- The category editor floats above the table rather than inside a cell:
+         editing in place would widen the column and shift every row under it.
+         `popover` puts it in the top layer, where the scrolling table cannot
+         clip it, and closes it on a click outside or on Escape. -->
+    <form id="category-editor" class="editor-pop" popover="auto" aria-label="Category">
+      <p class="editor-row"><span id="editor-description"></span></p>
+      <input
+        type="text"
+        id="editor-input"
+        list="known-categories"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <div class="editor-actions">
+        <button type="submit" id="editor-merchant" class="link"></button>
+        <button type="button" id="editor-only" class="link"></button>
+        <button type="button" id="editor-release" class="link" hidden></button>
+        <button type="button" id="editor-cancel" class="link"></button>
+      </div>
+    </form>
 
     <p id="status" class="status" role="status" aria-live="polite"></p>
     <datalist id="known-categories"></datalist>
