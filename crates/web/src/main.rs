@@ -24,6 +24,7 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use bms_adapters::SqliteStore;
 use clap::Parser;
+use time::UtcOffset;
 use tower_http::compression::CompressionLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
@@ -76,19 +77,36 @@ struct Cli {
     addr: SocketAddr,
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     init_tracing();
     let cli = Cli::parse();
+    // Read before the runtime exists: `time` will not read the time zone from
+    // a program that already has threads, and a backup is named for the hour
+    // a person took it.
+    let offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
     let store = SqliteStore::open(&cli.db)
         .with_context(|| format!("opening database `{}`", cli.db.display()))?;
+    let state = AppState::new(store, cli.db.clone(), offset);
 
-    let listener = tokio::net::TcpListener::bind(cli.addr)
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("starting the runtime")?
+        .block_on(serve(state, cli.addr))
+}
+
+/// Listen on `addr` until the terminal asks the server to stop.
+///
+/// # Errors
+///
+/// Returns an error if the address cannot be bound.
+async fn serve(state: AppState, addr: SocketAddr) -> Result<()> {
+    let listener = tokio::net::TcpListener::bind(addr)
         .await
-        .with_context(|| format!("listening on {}", cli.addr))?;
-    tracing::info!("bms is at http://{}", cli.addr);
+        .with_context(|| format!("listening on {addr}"))?;
+    tracing::info!("bms is at http://{addr}");
 
-    axum::serve(listener, router(AppState::new(store)))
+    axum::serve(listener, router(state))
         .with_graceful_shutdown(shutdown())
         .await
         .context("serving")
@@ -105,6 +123,8 @@ fn router(state: AppState) -> Router {
         .route("/api/summary", get(api::summary))
         .route("/api/transactions.csv", get(api::export))
         .route("/api/transactions/category", post(api::pin_category))
+        .route("/api/transactions/manual", post(api::add_transaction))
+        .route("/api/backup", post(api::backup))
         .route(
             "/api/import",
             post(api::import).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
@@ -188,7 +208,7 @@ mod tests {
         let store = SqliteStore::in_memory().expect("in-memory database opens");
         let currency = bms_domain::Currency::new("EUR").expect("EUR is a code");
         let transaction = Transaction::builder(
-            Source::CardBank,
+            Source::demo(),
             datetime!(2026-07-19 10:15:00),
             Money::from_minor_units(-2000, currency),
             "MARKETPAY*FRESH",
@@ -196,7 +216,11 @@ mod tests {
         .build();
         bms_app::TransactionRepository::save_all(&store, &[transaction])
             .expect("the batch is storable");
-        router(AppState::new(store))
+        router(AppState::new(
+            store,
+            PathBuf::from("bms.db"),
+            UtcOffset::UTC,
+        ))
     }
 
     /// Send one request and read the status and the body back.
@@ -384,9 +408,11 @@ NOI
 
     #[tokio::test]
     async fn an_import_without_a_bank_or_a_file_is_refused() {
+        // A bank nobody has a parser for is a perfectly good source for a row
+        // added by hand, and no use at all for a statement file.
         let (status, body) = call(served(), upload("horsebank", "x.txt", STATEMENT)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert!(body.contains("is not a bank"), "{body}");
+        assert!(body.contains("no parser registered"), "{body}");
 
         let empty = Request::builder()
             .method("POST")
@@ -516,6 +542,54 @@ NOI
         .await;
         let (_, body) = call(router, get("/api/transactions")).await;
         assert!(body.contains(r#""category":"Подписки""#), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_row_added_by_hand_lands_in_the_ledger() {
+        let router = served();
+
+        let (status, body) = call(
+            router.clone(),
+            post(
+                "/api/transactions/manual",
+                r#"{"date":"03/10/2026","source":"Наличные","description":"Рынок",
+                    "category":"Продукты","kind":"expense","amount":"12,50","currency":"EUR"}"#,
+            ),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let row: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(
+            row["amount"]["text"], "-12.50",
+            "the direction set the sign"
+        );
+        assert_eq!(
+            row["source"], "наличные",
+            "a bank nobody parses is still one"
+        );
+        assert_eq!(row["category"], "Продукты");
+
+        // It is a transaction like any other: listed, and filtered by its bank.
+        let (_, listed) = call(
+            router.clone(),
+            get("/api/transactions?source=%D0%BD%D0%B0%D0%BB%D0%B8%D1%87%D0%BD%D1%8B%D0%B5"),
+        )
+        .await;
+        assert!(listed.contains("Рынок"), "{listed}");
+
+        // And it is fingerprinted, so the same row twice is one row.
+        let (status, again) = call(
+            router,
+            post(
+                "/api/transactions/manual",
+                r#"{"date":"03/10/2026","source":"Наличные","description":"Рынок",
+                    "category":"Продукты","kind":"expense","amount":"12,50","currency":"EUR"}"#,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(again.contains("already stored"), "{again}");
     }
 
     #[tokio::test]

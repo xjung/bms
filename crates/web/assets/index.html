@@ -27,14 +27,14 @@
         <button type="button" class="tab" data-view="report" data-i18n="nav.report">
           Report
         </button>
-        <button type="button" class="tab" data-view="rules" data-i18n="nav.rules">
-          Rules
-        </button>
         <button type="button" class="tab" data-view="categories" data-i18n="nav.categories">
           Categories
         </button>
       </nav>
       <div class="tools">
+        <button type="button" id="backup" class="tool" data-i18n="tool.backup">
+          Backup DB
+        </button>
         <button type="button" id="open-import" class="tool" data-i18n="tool.import">
           Import
         </button>
@@ -57,10 +57,11 @@
       <form id="import-form">
         <h2 id="import-title" data-i18n="import.title">Import a statement</h2>
         <p class="note" data-i18n="import.note">
-          The same thing <code>bms import</code> does, and just as repeatable: a
-          statement that overlaps one already loaded adds only what is new.
-          Nothing can be asked here, so descriptions no rule covers arrive
-          uncategorised and are listed below.
+          The same thing <code>bms import</code> does. Import as often as you
+          like: a transaction already stored is not stored twice. Nobody can be
+          asked questions here, so descriptions no rule covers arrive without a
+          category — they are listed below, and you can give them one in the
+          ledger.
         </p>
         <div class="field">
           <label for="import-source" data-i18n="import.bank">Bank</label>
@@ -85,6 +86,94 @@
             Close
           </button>
           <button type="submit" id="import-run" data-i18n="tool.import">Import</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="entry-dialog" class="dialog" aria-labelledby="entry-title">
+      <form id="entry-form">
+        <h2 id="entry-title" data-i18n="entry.title">Add a transaction</h2>
+        <p class="note" data-i18n="entry.note">
+          For what no statement carries: cash, or a bank whose export this
+          program cannot read. The amount is always positive — whether it came
+          in or went out is the choice beside it.
+        </p>
+        <div class="entry-grid">
+          <div class="field">
+            <label for="entry-date" data-i18n="entry.date">Date</label>
+            <input type="date" id="entry-date" required />
+          </div>
+          <div class="field">
+            <label for="entry-source" data-i18n="entry.bank">Bank</label>
+            <input
+              type="text"
+              id="entry-source"
+              required
+              list="known-sources"
+              autocomplete="off"
+              placeholder="наличные"
+            />
+          </div>
+          <fieldset class="field segment-field">
+            <legend data-i18n="entry.direction">Direction</legend>
+            <div class="segments">
+              <label>
+                <input type="radio" name="entry-kind" value="expense" checked />
+                <span data-i18n="expense">expense</span>
+              </label>
+              <label>
+                <input type="radio" name="entry-kind" value="income" />
+                <span data-i18n="income">income</span>
+              </label>
+            </div>
+          </fieldset>
+          <div class="field">
+            <label for="entry-amount" data-i18n="entry.amount">Amount</label>
+            <input
+              type="text"
+              id="entry-amount"
+              required
+              inputmode="decimal"
+              autocomplete="off"
+              placeholder="12,50"
+            />
+          </div>
+          <div class="field">
+            <label for="entry-currency" data-i18n="entry.currency">Currency</label>
+            <input
+              type="text"
+              id="entry-currency"
+              required
+              list="known-currencies"
+              autocomplete="off"
+              placeholder="EUR"
+            />
+          </div>
+          <div class="field">
+            <label for="entry-category" data-i18n="column.category">Category</label>
+            <input
+              type="text"
+              id="entry-category"
+              list="known-categories"
+              autocomplete="off"
+            />
+          </div>
+          <div class="field field--wide">
+            <label for="entry-description" data-i18n="column.description">Description</label>
+            <input
+              type="text"
+              id="entry-description"
+              required
+              autocomplete="off"
+              placeholder="Рынок"
+            />
+          </div>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" id="entry-close" class="secondary outline" data-i18n="close">
+            Close
+          </button>
+          <button type="submit" id="entry-save" data-i18n="entry.save">Add</button>
         </div>
       </form>
     </dialog>
@@ -117,14 +206,23 @@
             <option value="" data-i18n="any">any</option>
           </select>
         </div>
-        <div class="field">
-          <label for="kind" data-i18n="filter.direction">Direction</label>
-          <select id="kind" name="kind">
-            <option value="" data-i18n="any">any</option>
-            <option value="expense" data-i18n="expense">expense</option>
-            <option value="income" data-i18n="income">income</option>
-          </select>
-        </div>
+        <fieldset class="field segment-field">
+          <legend data-i18n="filter.direction">Direction</legend>
+          <div class="segments">
+            <label>
+              <input type="radio" name="kind" value="" checked />
+              <span data-i18n="any">any</span>
+            </label>
+            <label>
+              <input type="radio" name="kind" value="expense" />
+              <span data-i18n="expense">expense</span>
+            </label>
+            <label>
+              <input type="radio" name="kind" value="income" />
+              <span data-i18n="income">income</span>
+            </label>
+          </div>
+        </fieldset>
 
         <fieldset class="leave-out">
           <legend data-i18n="filter.leaveOut">Leave out</legend>
@@ -160,16 +258,6 @@
             />
             <ul class="chips" id="excluded-descriptions" aria-label="Excluded descriptions"></ul>
           </div>
-          <div class="field field--check">
-            <label for="analytics">
-              <input type="checkbox" id="analytics" name="analytics_only" />
-              <span data-i18n="filter.bankTransfers">Transfers the bank does not count</span>
-              <small data-i18n="filter.bankTransfersHint">
-                rows it leaves out of its own analytics, such as money moved
-                between your accounts
-              </small>
-            </label>
-          </div>
         </fieldset>
 
         <div class="field field--actions">
@@ -185,12 +273,16 @@
       <section id="view-transactions" class="view" aria-label="Transactions">
         <div class="view-head">
           <h1 data-i18n="nav.ledger">Transactions</h1>
+          <button type="button" id="open-entry" class="primary" data-i18n="tool.add">
+            Add a transaction
+          </button>
           <p class="count" id="transactions-count"></p>
         </div>
         <p class="note" data-i18n="ledger.note">
-          Click a category to decide it. A rule covers every transaction sharing
-          that description and every import after this one; pinning covers this
-          row only, and no rule touches it again.
+          Click a category to change it. Saved as a rule, it changes every
+          transaction with the same description, and every one imported after
+          this. Saved for this row only, it changes this row — and no rule will
+          change it back.
         </p>
         <div class="scroller">
           <table>
@@ -261,75 +353,39 @@
         </div>
       </section>
 
-      <section id="view-rules" class="view" hidden aria-label="Rules">
-        <div class="view-head">
-          <h1 data-i18n="nav.rules">Rules</h1>
-          <p class="count" id="rules-count"></p>
-        </div>
-        <p class="note" data-i18n="rules.note">
-          A rule decides what one merchant means, and outranks the label a bank
-          puts on the row. A pattern covers many merchants at once: it is a
-          regular expression, matched ignoring case, anywhere in the
-          description — <code>Uber\*</code> catches every ride.
-        </p>
-        <form id="rule-form" class="inline-form">
-          <div class="field">
-            <label for="rule-description" data-i18n="rules.description">
-              Description or pattern
-            </label>
-            <input
-              type="text"
-              id="rule-description"
-              required
-              spellcheck="false"
-              placeholder="Uber\*.*"
-            />
-          </div>
-          <div class="field">
-            <label for="rule-category" data-i18n="column.category">Category</label>
-            <input
-              type="text"
-              id="rule-category"
-              required
-              list="known-categories"
-              placeholder="Такси"
-            />
-          </div>
-          <div class="field field--check">
-            <label for="rule-regex">
-              <input type="checkbox" id="rule-regex" />
-              <span data-i18n="rules.pattern">Pattern</span>
-            </label>
-          </div>
-          <div class="field field--actions">
-            <button type="submit" data-i18n="rules.save">Save rule</button>
-          </div>
-        </form>
-        <div class="scroller">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col" data-i18n="column.description">Description</th>
-                <th scope="col" data-i18n="column.category">Category</th>
-                <th scope="col" data-i18n="column.matches">Matches</th>
-                <th scope="col" class="right" data-i18n="forget">Forget</th>
-              </tr>
-            </thead>
-            <tbody id="rules-body"></tbody>
-          </table>
-        </div>
-      </section>
-
       <section id="view-categories" class="view" hidden aria-label="Categories">
         <div class="view-head">
           <h1 data-i18n="nav.categories">Categories</h1>
-          <p class="count" id="categories-count"></p>
+          <div class="group-by">
+            <button
+              type="button"
+              class="chip"
+              data-panel="vocabulary"
+              aria-pressed="true"
+              data-i18n="nav.categories"
+            >
+              Categories
+            </button>
+            <button
+              type="button"
+              class="chip"
+              data-panel="rules"
+              aria-pressed="false"
+              data-i18n="nav.rules"
+            >
+              Rules
+            </button>
+          </div>
         </div>
+
+        <div id="panel-vocabulary" class="panel">
+          <p class="count count--panel" id="categories-count"></p>
         <p class="note" data-i18n="categories.note">
-          Renaming an approved category takes its labels, its rules and its
-          transactions with it, and merges into the target if that is approved
-          too. Renaming a bank label only points that label at a category.
-          Nothing here deletes a transaction.
+          A category is your word for something, not the bank's. Rename one and
+          its transactions, its rules and the bank labels folded onto it all
+          follow; rename it to a category you already have and the two become
+          one. A bank's own label can be pointed at your category here too.
+          Nothing on this page deletes a transaction.
         </p>
         <form id="rename-form" class="inline-form">
           <div class="field">
@@ -365,8 +421,9 @@
         </div>
         <h2 class="section" data-i18n="categories.waiting">Waiting for review</h2>
         <p class="note" data-i18n="categories.waitingNote">
-          Labels the banks supplied that no decision covers yet. Point one at a
-          category above, or run <code>bms categories normalize</code>.
+          Labels the banks gave their own rows, which nothing has decided about
+          yet. Click one to put it in the box above and point it at a category
+          of yours.
         </p>
         <div class="scroller">
           <table>
@@ -379,6 +436,69 @@
             </thead>
             <tbody id="unreviewed-body"></tbody>
           </table>
+        </div>
+        </div>
+
+        <div id="panel-rules" class="panel" hidden>
+        <div class="view-head view-head--section">
+          <h2 class="section" data-i18n="nav.rules">Rules</h2>
+          <p class="count" id="rules-count"></p>
+        </div>
+        <p class="note" data-i18n="rules.note">
+          A rule says what one description means: every transaction with that
+          description goes to the category you choose, the ones already stored
+          and the ones imported later. A rule beats the category the bank put on
+          the row. A pattern does the same for many descriptions at once: it
+          looks for its text anywhere in a description, ignoring capitals, so
+          <code>Uber\*</code> catches every ride.
+        </p>
+        <form id="rule-form" class="inline-form">
+          <div class="field">
+            <label for="rule-description" data-i18n="rules.description">
+              Description or pattern
+            </label>
+            <input
+              type="text"
+              id="rule-description"
+              required
+              spellcheck="false"
+              placeholder="Uber\*.*"
+            />
+          </div>
+          <div class="field">
+            <label for="rule-category" data-i18n="column.category">Category</label>
+            <input
+              type="text"
+              id="rule-category"
+              required
+              list="known-categories"
+              placeholder="Такси"
+            />
+          </div>
+          <div class="field field--check">
+            <label for="rule-regex">
+              <input type="checkbox" id="rule-regex" />
+              <span data-i18n="rules.pattern">This is a pattern</span>
+            </label>
+          </div>
+          <div class="field field--actions">
+            <button type="submit" data-i18n="rules.save">Save rule</button>
+          </div>
+        </form>
+        <div class="scroller">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="column.description">Description</th>
+                <th scope="col" data-i18n="column.category">Category</th>
+                <th scope="col" data-i18n="column.matches">Matches</th>
+                <th scope="col" class="right" data-i18n="forget">Forget</th>
+              </tr>
+            </thead>
+            <tbody id="rules-body"></tbody>
+          </table>
+        </div>
+
         </div>
       </section>
     </main>
@@ -406,6 +526,8 @@
 
     <p id="status" class="status" role="status" aria-live="polite"></p>
     <datalist id="known-categories"></datalist>
+    <datalist id="known-sources"></datalist>
+    <datalist id="known-currencies"></datalist>
     <script src="/app.js" defer></script>
   </body>
 </html>

@@ -14,10 +14,10 @@ use axum::http::{HeaderValue, header};
 use axum::response::IntoResponse;
 use bms_adapters::{CardTextParser, WalletCsvParser};
 use bms_app::{
-    CategorizeTransactions, ImportReport, ImportStatements, ManageRules, ParserRegistry,
-    PinCategory, QueryTransactions, Removal, Renaming, ReviewCategories, SilentProgress,
-    SilentPrompt, SummaryDimension, SummaryQuery, SummaryReport, SummaryRow, TransactionQuery,
-    VocabularyReport,
+    AddTransaction, BackupDatabase, CategorizeTransactions, Entry, EntryError, ImportReport,
+    ImportStatements, ManageRules, ParserRegistry, PinCategory, QueryTransactions, Removal,
+    Renaming, ReviewCategories, SilentProgress, SilentPrompt, SummaryDimension, SummaryQuery,
+    SummaryReport, SummaryRow, TransactionQuery, VocabularyReport,
 };
 use bms_domain::{
     CategoryRule, Currency, Matching, Mcc, Money, Source, Transaction, TransactionKind, datetime,
@@ -415,8 +415,8 @@ impl From<&CategoryRule> for RuleView {
 /// What the filter controls can offer.
 #[derive(Debug, Serialize)]
 pub struct MetaView {
-    /// Banks this build can read.
-    sources: Vec<&'static str>,
+    /// Banks present in the database, and the ones this build can read.
+    sources: Vec<String>,
     /// Currencies present in the database.
     currencies: Vec<String>,
     /// Every label a filter could name: approved categories and the labels
@@ -450,8 +450,22 @@ pub async fn meta(State(state): State<AppState>) -> Result<Json<MetaView>, AppEr
                 .collect();
             categories.sort_unstable();
             categories.dedup();
+            // Grouping by bank names every source that is stored, which is
+            // how one typed by hand on a manual row reaches the filters.
+            let mut sources: Vec<String> = report
+                .rows
+                .iter()
+                .map(|row| row.group.clone())
+                .chain(
+                    Source::parsed()
+                        .iter()
+                        .map(|source| source.as_str().to_owned()),
+                )
+                .collect();
+            sources.sort_unstable();
+            sources.dedup();
             Ok(MetaView {
-                sources: vec![Source::BankT.as_str(), Source::CardBank.as_str()],
+                sources,
                 currencies: report
                     .totals
                     .iter()
@@ -1137,4 +1151,90 @@ impl From<&ImportReport> for ImportView {
                 .unwrap_or_default(),
         }
     }
+}
+
+/// Where a backup went.
+#[derive(Debug, Serialize)]
+pub struct BackupView {
+    /// The file that was written.
+    path: String,
+    /// Its name on its own, which is what the page shows.
+    name: String,
+}
+
+/// Copy the database beside itself, named for the minute it was taken.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if the copy cannot be written, which includes a backup
+/// of that minute already being there.
+pub async fn backup(State(state): State<AppState>) -> Result<Json<BackupView>, AppError> {
+    let directory = state.directory();
+    let now = state.now();
+    let written = state
+        .query(move |store| Ok(BackupDatabase::new(store).write(&directory, now)?))
+        .await?;
+    Ok(Json(BackupView {
+        name: written
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        path: written.display().to_string(),
+    }))
+}
+
+/// A transaction the page wants written by hand.
+#[derive(Debug, Deserialize)]
+pub struct EntryBody {
+    /// Date it happened, in any form a period bound may be written.
+    date: String,
+    /// Where it came from: a bank, a wallet, a cash box.
+    source: String,
+    /// What it was.
+    description: String,
+    /// The category it counts as, if one was named.
+    category: Option<String>,
+    /// `income` or `expense`.
+    kind: String,
+    /// How much, as a positive figure.
+    amount: String,
+    /// Currency of that figure.
+    currency: String,
+}
+
+/// Add a transaction no statement carries: cash, or a bank with no export.
+///
+/// # Errors
+///
+/// Returns [`AppError::Request`] if a field is blank or malformed, or if the
+/// same transaction is already stored.
+pub async fn add_transaction(
+    State(state): State<AppState>,
+    Json(body): Json<EntryBody>,
+) -> Result<Json<TransactionView>, AppError> {
+    let occurred_at = parse_bound(Some(&body.date), Time::MIDNIGHT)?
+        .ok_or_else(|| AppError::Request("a transaction needs a date".to_owned()))?;
+    let kind = TransactionKind::from_str(body.kind.trim())
+        .map_err(|error| AppError::Request(error.to_string()))?;
+    let entry = Entry {
+        occurred_at,
+        source: body.source,
+        description: body.description,
+        category: body.category,
+        kind,
+        amount: body.amount,
+        currency: body.currency,
+    };
+
+    let transaction = state
+        .query(move |store| {
+            AddTransaction::new(store, store)
+                .add(&entry)
+                .map_err(|error| match error {
+                    EntryError::Repository(failure) => AppError::Repository(failure),
+                    other => AppError::Request(other.to_string()),
+                })
+        })
+        .await?;
+    Ok(Json(TransactionView::from(&transaction)))
 }

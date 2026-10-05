@@ -25,32 +25,32 @@ const RU = {
   "nav.report": "Отчёт",
   "nav.rules": "Правила",
   "nav.categories": "Категории",
-  "tool.import": "Импорт",
-  "tool.export": "Экспорт",
-  any: "любая",
+  "tool.import": "Загрузить выписку",
+  "tool.export": "Выгрузить в CSV",
+  "tool.add": "Добавить операцию",
+  "tool.backup": "Копия базы",
+  any: "все",
   expense: "расход",
   income: "доход",
-  apply: "Применить",
+  apply: "Показать",
   reset: "Сбросить",
   close: "Закрыть",
-  forget: "Забыть",
-  "filter.from": "С",
-  "filter.to": "По",
+  forget: "Удалить",
+  "filter.from": "С даты",
+  "filter.to": "По дату",
   "filter.category": "Категория",
   "filter.currency": "Валюта",
   "filter.bank": "Банк",
-  "filter.direction": "Направление",
-  "filter.leaveOut": "Не учитывать",
+  "filter.direction": "Приход или расход",
+  "filter.leaveOut": "Не показывать",
   "filter.excludeCategories": "Категории",
-  "filter.excludeCategoriesHint": "выберите свою категорию, Enter добавит её",
-  "filter.excludeDescriptions": "Описания, содержащие",
-  "filter.excludeDescriptionsHint": "любые слова, Enter добавит одно",
-  "filter.bankTransfers": "Переводы, которые банк не учитывает",
-  "filter.bankTransfersHint":
-    "строки вне его собственной аналитики: например, переводы между своими счетами",
+  "filter.excludeCategoriesHint": "выберите свою категорию, Enter добавит",
+  "filter.excludeDescriptions": "Описания со словами",
+  "filter.excludeDescriptionsHint": "любое слово, Enter добавит",
   "ledger.note":
-    "Нажмите на категорию, чтобы решить, что это. Правило охватывает все операции с таким же " +
-    "описанием и все будущие импорты; закрепление — только эту строку, и правила её больше не трогают.",
+    "Нажмите на категорию, чтобы изменить её. Можно сохранить правилом — тогда категория " +
+    "изменится у всех операций с таким же описанием, и у новых при следующей загрузке. " +
+    "А можно изменить только эту строку: правила её больше не тронут.",
   "column.date": "Дата",
   "column.category": "Категория",
   "column.description": "Описание",
@@ -58,89 +58,104 @@ const RU = {
   "column.amount": "Сумма",
   "column.original": "В валюте операции",
   "column.currency": "Валюта",
-  "column.income": "Доход",
+  "column.income": "Приход",
   "column.expense": "Расход",
-  "column.net": "Итого",
+  "column.net": "Разница",
   "column.count": "Операций",
   "column.share": "Доля расходов",
-  "column.matches": "Совпадение",
+  "column.matches": "Как ищется",
+  "column.transactions": "Операций",
+  "column.labels": "Названий",
+  "column.label": "Название от банка",
+  "column.alsoSpelled": "Другие написания",
   "dimension.category": "Категория",
   "dimension.month": "Месяц",
   "dimension.source": "Банк",
+  "matching.literal": "по описанию",
+  "matching.pattern": "по шаблону",
   remove: "убрать",
-  "said.notACategory": "«{name}» — такой категории нет",
-  "matching.literal": "описание",
-  "matching.pattern": "шаблон",
-  "column.transactions": "Операций",
-  "column.labels": "Меток",
-  "column.label": "Метка",
-  "column.alsoSpelled": "Другие написания",
+  "said.notACategory": "категории «{name}» нет",
   "report.byCategory": "по категориям",
   "report.byMonth": "по месяцам",
   "report.byBank": "по банкам",
   "report.in": "приход",
   "report.out": "расход",
-  "report.rows": "строк",
+  "report.rows": "операций",
   "rules.note":
-    "Правило решает, что значит один продавец, и важнее метки, которую поставил банк. Шаблон " +
-    "охватывает сразу многих: это регулярное выражение, без учёта регистра, в любом месте описания — " +
-    "Uber\\* поймает каждую поездку.",
+    "Правило говорит, что значит одно описание: все операции с ним попадают в выбранную " +
+    "категорию — и уже загруженные, и будущие. Правило сильнее категории, которую поставил банк. " +
+    "Шаблон делает то же сразу для многих: он ищет совпадение внутри описания, не различая " +
+    "заглавные и строчные буквы. Например, Uber\\* поймает все поездки.",
   "rules.description": "Описание или шаблон",
-  "rules.pattern": "Шаблон",
+  "rules.pattern": "Это шаблон",
   "rules.save": "Сохранить правило",
   "categories.note":
-    "Переименование категории переносит её метки, правила и операции, а если такая категория уже " +
-    "есть — объединяет их. Переименование банковской метки лишь направляет её в категорию. Ни одна " +
-    "операция здесь не удаляется.",
-  "categories.from": "Категория или метка",
-  "categories.to": "Становится",
+    "Категория — ваше слово, а не банка. Переименуйте её, и вместе с ней переедут все её " +
+    "операции, правила и названия от банков; если такая категория уже есть, две сольются в одну. " +
+    "Названия от банков можно направлять в свои категории здесь же. Операции при этом не " +
+    "удаляются и не теряются.",
+  "categories.from": "Категория или название от банка",
+  "categories.to": "Новое название",
   "categories.rename": "Переименовать",
   "categories.waiting": "Ждут решения",
   "categories.waitingNote":
-    "Метки от банков, о которых ещё ничего не решено. Направьте метку в категорию выше или " +
-    "выполните bms categories normalize.",
-  "import.title": "Импорт выписки",
+    "Названия, которые поставили банки, и о них ещё ничего не решено. Нажмите на название, " +
+    "чтобы перенести его в свою категорию выше.",
+  "import.title": "Загрузка выписки",
   "import.note":
-    "То же, что делает bms import, и так же повторяемо: выписка, перекрывающая уже загруженную, " +
-    "добавит только новое. Спросить здесь не у кого, поэтому описания без правила попадут без " +
-    "категории и будут перечислены ниже.",
+    "То же, что делает команда bms import. Загружать можно сколько угодно раз: операции, " +
+    "которые уже есть, не задвоятся. Спросить здесь не у кого, поэтому описания без правила " +
+    "попадут без категории — они перечислены ниже, и категорию им можно поставить в списке " +
+    "операций.",
   "import.bank": "Банк",
   "import.files": "Файлы выписок",
-  "theme.system": "Тема: системная",
+  "entry.title": "Новая операция",
+  "entry.note":
+    "Для того, чего нет ни в одной выписке: наличные или банк, выписку которого программа не " +
+    "читает. Сумма всегда положительная — приход это или расход, выбирается рядом.",
+  "entry.date": "Дата",
+  "entry.bank": "Банк",
+  "entry.direction": "Приход или расход",
+  "entry.amount": "Сумма",
+  "entry.currency": "Валюта",
+  "entry.save": "Добавить",
+  "theme.system": "Тема: как в системе",
   "theme.light": "Тема: светлая",
   "theme.dark": "Тема: тёмная",
-  rows: "строк(и): {n}",
-  "rules.count": "правил(о): {n}",
-  "categories.count": "утверждено: {n}, ждут решения: {n2}",
-  "empty.rows": "под эти фильтры ничего не попало",
+  rows: "операций: {n}",
+  "rules.count": "правил: {n}",
+  "categories.count": "своих категорий: {n}, ждут решения: {n2}",
+  "empty.rows": "под эти условия ничего не попало",
   "empty.rules": "правил пока нет",
-  "empty.categories": "пока ничего не утверждено",
-  "empty.unreviewed": "все метки решены",
+  "empty.categories": "своих категорий пока нет",
+  "empty.unreviewed": "все названия разобраны",
   unreviewed: "без категории",
-  "pinned.title": "категория закреплена за этой строкой",
-  "editor.forMerchant": "для «{name}»",
-  "editor.thisRow": "только эта строка",
-  "editor.release": "снять закрепление",
+  "byHand.title": "категория изменена вручную — правила её не трогают",
+  "editor.forMerchant": "определено правилом для «{name}»",
+  "editor.thisRow": "только эту строку",
+  "editor.release": "вернуть по правилу",
   "editor.cancel": "отмена",
-  "editor.open": "решить категорию для «{name}»",
-  "said.rule": "«{name}» → {category}, обновлено операций: {n}",
-  "said.pinned": "эта строка теперь {category}; правила её не тронут",
-  "said.released": "закрепление снято, решают правила",
-  "said.forgot": "правило «{name}» забыто",
-  "said.exporting": "выгружаю строки, попавшие под фильтры",
+  "editor.open": "изменить категорию у «{name}»",
+  "said.rule": "правило «{name}» → {category}; изменено операций: {n}",
+  "said.byHand": "строка изменена вручную: теперь {category}; правила её не тронут",
+  "said.released": "правила снова решают за эту строку",
+  "said.forgot": "правило «{name}» удалено",
+  "said.exporting": "выгружаю то, что показано",
   "said.imported": "загружено новых операций: {n}, уже были: {n2}",
-  "said.renamed": "«{from}» → {to}, обновлено операций: {n}",
-  "said.merged": "«{from}» объединено с {to}, обновлено операций: {n}",
-  "said.label": "«{from}» считается как {to}, обновлено операций: {n}",
+  "said.backed": "копия базы сохранена: {name}",
+  "said.added": "добавлено: {name} ({amount})",
+  "said.renamed": "«{from}» теперь {to}; изменено операций: {n}",
+  "said.merged": "«{from}» объединено с «{to}»; изменено операций: {n}",
+  "said.label": "«{from}» теперь считается категорией «{to}»; изменено операций: {n}",
   "said.removedCategory":
-    "{name} удалена: меток без решения — {n}, затронуто операций — {n2}",
-  "said.removedAlias": "метка «{from}» больше не считается как {to}",
-  "said.unknown": "ничего не найдено по имени «{name}»",
+    "категория «{name}» удалена: названий без решения — {n}, затронуто операций — {n2}",
+  "said.removedAlias": "«{from}» больше не считается категорией «{to}»",
+  "said.unknown": "ничего не нашлось по названию «{name}»",
   "report.result": "итог",
   "report.files": "файлы",
   "report.skipped": "пропущенные записи",
   "report.unresolved": "описания без категории",
-  "report.unreviewed": "метки банка, ждущие решения",
+  "report.unreviewed": "названия от банков, ждущие решения",
   "report.parsed": "{name}: прочитано {n}, пропущено {n2}",
 };
 
@@ -176,6 +191,8 @@ function translate() {
 const state = {
   view: "transactions",
   groupBy: "category",
+  /* Which half of the categories view is showing. */
+  panel: "vocabulary",
   /* Every category name the database knows, for the fields that offer them. */
   known: [],
 };
@@ -259,14 +276,11 @@ function filterQuery() {
   excluded.descriptions.take();
 
   const params = new URLSearchParams();
-  // A checkbox would arrive as "on", which is not something a boolean parses,
-  // so it is set by hand below.
   for (const [name, value] of new FormData($("filters")).entries()) {
     const text = String(value).trim();
-    if (!text || name === "analytics_only") {
-      continue;
+    if (text) {
+      params.set(name, text);
     }
-    params.set(name, text);
   }
   // The chips are the page's own state, not form controls; the server reads
   // both lists as lines.
@@ -275,9 +289,6 @@ function filterQuery() {
   }
   if (excluded.descriptions.values.length) {
     params.set("exclude", excluded.descriptions.values.join("\n"));
-  }
-  if ($("analytics").checked) {
-    params.set("analytics_only", "true");
   }
   return params;
 }
@@ -421,7 +432,7 @@ function categoryCell(row) {
 function categoryButton(row) {
   const classes = ["tag"];
   if (!row.category) classes.push("tag--none");
-  if (row.pinned) classes.push("tag--pinned");
+  if (row.pinned) classes.push("tag--by-hand");
   const button = element(
     "button",
     classes.join(" "),
@@ -429,8 +440,8 @@ function categoryButton(row) {
   );
   button.type = "button";
   button.title = row.pinned
-    ? t("pinned.title", "this row keeps this category by hand")
-    : t("editor.open", `decide the category for "${row.description}"`, {
+    ? t("byHand.title", "changed by hand — no rule will change it back")
+    : t("editor.open", `change the category of "${row.description}"`, {
         name: row.description,
       });
   button.addEventListener("click", () => openEditor(row, button));
@@ -442,14 +453,16 @@ function openEditor(row, anchor) {
   editing.row = row;
 
   $("editor-description").textContent = row.description;
-  $("editor-merchant").textContent = t("editor.forMerchant", `for "${row.description}"`, {
-    name: row.description,
-  });
-  $("editor-only").textContent = t("editor.thisRow", "only this row");
+  $("editor-merchant").textContent = t(
+    "editor.forMerchant",
+    `as a rule for "${row.description}"`,
+    { name: row.description },
+  );
+  $("editor-only").textContent = t("editor.thisRow", "for this row only");
   $("editor-cancel").textContent = t("editor.cancel", "cancel");
   const release = $("editor-release");
   release.hidden = !row.pinned;
-  release.textContent = t("editor.release", "release");
+  release.textContent = t("editor.release", "back to the rules");
 
   const input = $("editor-input");
   input.value = row.category || "";
@@ -539,9 +552,11 @@ function saveCategory(pin) {
         category,
       });
       say(
-        t("said.pinned", `this row is ${pinned.category}; no rule will move it`, {
-          category: pinned.category,
-        }),
+        t(
+          "said.byHand",
+          `this row is ${pinned.category}, changed by hand; no rule will change it back`,
+          { category: pinned.category },
+        ),
       );
     } else {
       const change = await send("/api/rules", {
@@ -578,7 +593,7 @@ function initEditor() {
     closeEditor();
     guard(async () => {
       await send("/api/transactions/category", { fingerprint: row.fingerprint });
-      say(t("said.released", "released; the rules decide this row again"));
+      say(t("said.released", "the rules decide this row again"));
       await loadTransactions();
     });
   });
@@ -882,6 +897,54 @@ function initImportExport() {
   });
 }
 
+/* ---------- adding a row by hand, and keeping a copy ---------- */
+
+function initEntry() {
+  $("backup").addEventListener("click", () =>
+    guard(async () => {
+      const written = await send("/api/backup", {});
+      say(t("said.backed", `saved ${written.name}`, { name: written.name }));
+    }),
+  );
+
+  const dialog = $("entry-dialog");
+  $("open-entry").addEventListener("click", () => {
+    if (!$("entry-date").value) {
+      // Today is the likeliest answer, and the only one worth filling in.
+      $("entry-date").value = new Date().toISOString().slice(0, 10);
+    }
+    dialog.showModal();
+  });
+  $("entry-close").addEventListener("click", () => dialog.close());
+
+  $("entry-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    guard(async () => {
+      const row = await send("/api/transactions/manual", {
+        date: $("entry-date").value,
+        source: $("entry-source").value,
+        description: $("entry-description").value,
+        category: $("entry-category").value,
+        kind: document.querySelector('input[name="entry-kind"]:checked').value,
+        amount: $("entry-amount").value,
+        currency: $("entry-currency").value,
+      });
+      say(
+        t("said.added", `added ${row.description}: ${row.amount.text} ${row.amount.currency}`, {
+          name: row.description,
+          amount: `${row.amount.text} ${row.amount.currency}`,
+        }),
+      );
+      // The bank and the currency are usually the same for a run of these, so
+      // only what changes row to row is cleared.
+      $("entry-description").value = "";
+      $("entry-amount").value = "";
+      $("entry-amount").focus();
+      await Promise.all([refreshMeta(), LOADERS[state.view]()]);
+    });
+  });
+}
+
 /* ---------- sentences the page writes for itself ---------- */
 
 /*
@@ -923,11 +986,31 @@ function removalSaid(answer) {
 
 /* ---------- views ---------- */
 
+/* ---------- the two halves of the categories view ---------- */
+
+/*
+ * Categories and rules are one subject — a rule is a sentence about a category
+ * — but two long tables one after the other read as a wall. They share a view
+ * and take turns in it.
+ */
+function showPanel(panel) {
+  state.panel = panel;
+  for (const tab of document.querySelectorAll("[data-panel]")) {
+    tab.setAttribute("aria-pressed", String(tab.dataset.panel === panel));
+  }
+  for (const name of ["vocabulary", "rules"]) {
+    $(`panel-${name}`).hidden = name !== panel;
+  }
+}
+
 const LOADERS = {
   transactions: loadTransactions,
   report: loadReport,
-  rules: loadRules,
-  categories: loadCategories,
+  // Rules decide what a category means, so they are part of that view rather
+  // than a section of their own.
+  categories: async () => {
+    await Promise.all([loadCategories(), loadRules()]);
+  },
 };
 
 async function guard(work) {
@@ -977,9 +1060,11 @@ async function refreshMeta() {
   options($("currency"), meta.currencies);
   options($("source"), meta.sources);
   state.known = meta.categories;
-  $("known-categories").replaceChildren(
-    ...meta.categories.map((name) => new Option(name, name)),
-  );
+  const offer = (id, values) =>
+    $(id).replaceChildren(...values.map((value) => new Option(value, value)));
+  offer("known-categories", meta.categories);
+  offer("known-sources", meta.sources);
+  offer("known-currencies", meta.currencies);
 }
 
 function initForms() {
@@ -1004,14 +1089,18 @@ function initForms() {
 
   window.addEventListener("popstate", () => show(opened()));
 
-  for (const chip of document.querySelectorAll(".chip")) {
+  for (const chip of document.querySelectorAll("[data-group]")) {
     chip.addEventListener("click", () => {
       state.groupBy = chip.dataset.group;
-      for (const other of document.querySelectorAll(".chip")) {
+      for (const other of document.querySelectorAll("[data-group]")) {
         other.setAttribute("aria-pressed", String(other === chip));
       }
       guard(loadReport);
     });
+  }
+
+  for (const tab of document.querySelectorAll("[data-panel]")) {
+    tab.addEventListener("click", () => showPanel(tab.dataset.panel));
   }
 
   $("rule-form").addEventListener("submit", (event) => {
@@ -1058,6 +1147,11 @@ function initForms() {
 // The view the address bar asks for, or the ledger itself.
 function opened() {
   const view = location.hash.slice(1);
+  if (view === "rules") {
+    // Where the rules used to live, before they joined the categories.
+    showPanel("rules");
+    return "categories";
+  }
   return Object.hasOwn(LOADERS, view) ? view : "transactions";
 }
 
@@ -1065,6 +1159,7 @@ translate();
 initTheme();
 initExclusions();
 initForms();
+initEntry();
 initEditor();
 initImportExport();
 guard(refreshMeta);

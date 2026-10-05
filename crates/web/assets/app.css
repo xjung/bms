@@ -22,6 +22,7 @@
   --ledger-ink: #1c1a17;
   --ledger-muted: #6d675e;
   --ledger-bar: rgba(161, 97, 31, 0.22);
+  --ledger-mark: #f2c14e;
 
   --pico-font-family: var(--font-body);
   --pico-font-size: 100%;
@@ -42,6 +43,7 @@
     --ledger-ink: #ece7df;
     --ledger-muted: #9a938a;
     --ledger-bar: rgba(217, 154, 78, 0.2);
+    --ledger-mark: #f0c05a;
   }
 }
 
@@ -55,6 +57,7 @@
   --ledger-ink: #ece7df;
   --ledger-muted: #9a938a;
   --ledger-bar: rgba(217, 154, 78, 0.2);
+  --ledger-mark: #f0c05a;
 }
 
 /* A grid or a flex row beats the user agent's `display: none`, and the page
@@ -238,6 +241,32 @@ body {
   border-color: var(--ledger-accent);
 }
 
+/* The entry form asks seven small questions, so they share rows. */
+.entry-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.7rem 0.8rem;
+}
+
+.entry-grid .field--wide {
+  grid-column: 1 / -1;
+}
+
+.entry-grid .field {
+  margin: 0;
+}
+
+/* A section heading inside a view, with its own count beside it. */
+.view-head--section {
+  margin-top: 2.2rem;
+  margin-bottom: 0.4rem;
+}
+
+.view-head--section .section {
+  margin: 0;
+  margin-right: auto;
+}
+
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
@@ -339,6 +368,10 @@ h2.section {
   font-size: 0.8rem;
   color: var(--ledger-muted);
   margin: 0;
+}
+
+.count--panel {
+  margin-bottom: 0.7rem;
 }
 
 .note {
@@ -474,6 +507,27 @@ h2.section {
   border-color: var(--ledger-accent);
 }
 
+/* The one action a reader comes to the ledger to take. */
+button.primary {
+  width: auto;
+  margin: 0;
+  padding: 0.35rem 0.9rem;
+  font-family: var(--font-display);
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: #231a08;
+  background: var(--ledger-mark);
+  border: 1px solid var(--ledger-mark);
+  border-radius: 1.2rem;
+}
+
+button.primary:hover,
+button.primary:focus-visible {
+  color: #231a08;
+  background: color-mix(in srgb, var(--ledger-mark) 85%, white);
+  border-color: color-mix(in srgb, var(--ledger-mark) 85%, white);
+}
+
 /* ---------- tables ---------- */
 
 .scroller {
@@ -583,14 +637,14 @@ button.tag:focus-visible {
   color: var(--ledger-accent);
 }
 
-/* A pinned row wears its category with a mark: the decision is the row's. */
-.tag--pinned {
+/* A row changed by hand wears a mark: the decision is the row's own. */
+.tag--by-hand {
   border-style: solid;
   border-color: color-mix(in srgb, var(--ledger-accent) 60%, transparent);
   color: var(--ledger-accent);
 }
 
-.tag--pinned::before {
+.tag--by-hand::before {
   content: "•";
   margin-right: 0.25em;
 }
@@ -615,6 +669,96 @@ button.tag:focus-visible {
   letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--ledger-muted);
+}
+
+/* ---------- a two or three way choice, shown as one control ---------- */
+
+.segment-field {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.segment-field legend {
+  padding: 0;
+  margin-bottom: 0.3rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ledger-muted);
+}
+
+.segments {
+  display: flex;
+  border: 1px solid var(--ledger-line);
+  border-radius: 1.2rem;
+  overflow: hidden;
+  background: var(--ledger-surface);
+}
+
+/* These labels are segments, not field captions: the panel's own label rule
+   would set them in small uppercase letters. */
+.segments label {
+  flex: 1 1 0;
+  display: block;
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: inherit;
+}
+
+/* The radio still holds the state and the keyboard; only its look is ours. */
+.segments input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.segments span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.1rem;
+  padding: 0.2rem 0.5rem;
+  font-size: 0.8rem;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--ledger-muted);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.segments label:hover span {
+  color: var(--ledger-ink);
+}
+
+.segments input:checked + span {
+  color: #fff;
+  background: var(--ledger-muted);
+}
+
+.segments input[value="expense"]:checked + span {
+  background: var(--ledger-expense);
+}
+
+.segments input[value="income"]:checked + span {
+  background: var(--ledger-income);
+}
+
+.segments input:focus-visible + span {
+  outline: 2px solid var(--ledger-accent);
+  outline-offset: -3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .segments span {
+    transition: none;
+  }
 }
 
 /* ---------- the categories left out, as chips ---------- */
@@ -668,7 +812,7 @@ button.tag:focus-visible {
   display: none;
   position: fixed;
   z-index: 40;
-  width: min(22rem, 92vw);
+  width: min(24rem, 92vw);
   /* A window shorter than the form scrolls it rather than cutting it off. */
   max-height: calc(100vh - 1rem);
   overflow-y: auto;
@@ -712,8 +856,11 @@ button.tag:focus-visible {
   font-size: 0.8rem;
 }
 
+/* The rule is the usual answer, so it gets a line of its own; the rarer
+   choices share the one below it. */
 .editor-actions .link[type="submit"] {
-  margin-right: auto;
+  flex-basis: 100%;
+  text-align: left;
   color: var(--ledger-accent);
   font-weight: 500;
 }
