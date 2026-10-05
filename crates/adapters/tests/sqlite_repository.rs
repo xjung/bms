@@ -963,6 +963,97 @@ fn a_pinned_row_is_the_rules_exception_but_follows_a_rename() {
 }
 
 #[test]
+fn a_row_written_by_hand_is_found_replaced_and_removed() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let imported = described(datetime!(2026-07-19 10:15:00), "Магазин 21", Some("Продукты"));
+    let by_hand = Transaction::builder(
+        Source::new("наличные").expect("a filled name"),
+        datetime!(2026-10-03 0:00:00),
+        Money::from_minor_units(-1250, currency("EUR")),
+        "Рынок",
+    )
+    .category(Some("Продукты".to_owned()))
+    .manual(true)
+    .build();
+    repository
+        .save_all(&[imported.clone(), by_hand.clone()])
+        .expect("the batch is storable");
+
+    // Both flags survive the round trip, which is what tells the page which
+    // rows it may offer to change.
+    let found = repository
+        .find(by_hand.fingerprint())
+        .expect("readable")
+        .expect("it was just stored");
+    assert!(found.is_manual());
+    assert!(
+        !repository
+            .find(imported.fingerprint())
+            .expect("readable")
+            .expect("it was just stored")
+            .is_manual()
+    );
+
+    // A correction is a new identity in the old row's place.
+    let corrected = Transaction::builder(
+        Source::new("наличные").expect("a filled name"),
+        datetime!(2026-10-03 0:00:00),
+        Money::from_minor_units(-12_500, currency("EUR")),
+        "Рынок",
+    )
+    .category(Some("Продукты".to_owned()))
+    .pinned(true)
+    .manual(true)
+    .build();
+    assert!(
+        repository
+            .replace(by_hand.fingerprint(), &corrected)
+            .expect("the row is there to replace")
+    );
+    let stored = repository
+        .list(&TransactionQuery::default())
+        .expect("listing works");
+    assert_eq!(stored.len(), 2, "replaced, not added");
+    assert_eq!(stored[0], corrected, "pinned and manual both came back");
+    assert!(
+        repository
+            .find(by_hand.fingerprint())
+            .expect("readable")
+            .is_none()
+    );
+
+    // A correction onto a row that already exists is refused, and refusing it
+    // leaves the row it was asked to replace exactly where it was.
+    let collision = repository
+        .replace(corrected.fingerprint(), &imported)
+        .expect_err("that identity belongs to the imported row");
+    assert!(collision.to_string().contains("already stored"));
+    assert_eq!(
+        repository
+            .list(&TransactionQuery::default())
+            .expect("listing works"),
+        stored
+    );
+
+    assert!(
+        repository
+            .remove_transaction(corrected.fingerprint())
+            .expect("the row is there to remove")
+    );
+    assert!(
+        !repository
+            .remove_transaction(corrected.fingerprint())
+            .expect("removing it twice removes nothing")
+    );
+    assert_eq!(
+        repository
+            .list(&TransactionQuery::default())
+            .expect("listing works"),
+        vec![imported]
+    );
+}
+
+#[test]
 fn a_category_can_be_left_out_of_a_listing() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
     let transactions = [

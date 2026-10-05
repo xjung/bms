@@ -9,15 +9,15 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use axum::Json;
-use axum::extract::{Multipart, Query, State};
+use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{HeaderValue, header};
 use axum::response::IntoResponse;
 use bms_adapters::{CardTextParser, WalletCsvParser};
 use bms_app::{
-    AddTransaction, BackupDatabase, CategorizeTransactions, Entry, EntryError, ImportReport,
-    ImportStatements, ManageRules, ParserRegistry, PinCategory, QueryTransactions, Removal,
-    Renaming, ReviewCategories, SilentProgress, SilentPrompt, SummaryDimension, SummaryQuery,
-    SummaryReport, SummaryRow, TransactionQuery, VocabularyReport,
+    AddTransaction, BackupDatabase, CategorizeTransactions, DescriptionUsage, EditTransaction,
+    Entry, EntryError, ImportReport, ImportStatements, ManageRules, ParserRegistry, PinCategory,
+    QueryTransactions, Removal, Renaming, ReviewCategories, SilentProgress, SilentPrompt,
+    SummaryDimension, SummaryQuery, SummaryReport, SummaryRow, TransactionQuery, VocabularyReport,
 };
 use bms_domain::{
     CategoryRule, Currency, Matching, Mcc, Money, Source, Transaction, TransactionKind, datetime,
@@ -230,6 +230,9 @@ pub struct TransactionView {
     fingerprint: String,
     /// Whether its category was set on the row by hand.
     pinned: bool,
+    /// Whether a person typed the row rather than a bank exporting it, which
+    /// is what decides whether the page may offer to change or remove it.
+    manual: bool,
     /// When the operation was performed.
     occurred_at: String,
     /// When it reached the account, when that differs.
@@ -265,6 +268,7 @@ impl From<&Transaction> for TransactionView {
         Self {
             fingerprint: transaction.fingerprint().to_hex(),
             pinned: transaction.is_pinned(),
+            manual: transaction.is_manual(),
             occurred_at: datetime::format(transaction.occurred_at()),
             booked_at: transaction.booked_at().map(datetime::format),
             source: transaction.source().as_str().to_owned(),
@@ -543,6 +547,60 @@ pub async fn categories(State(state): State<AppState>) -> Result<Json<Vocabulary
         .query(|store| Ok(ReviewCategories::new(store, store, store, &SilentPrompt).report()?))
         .await?;
     Ok(Json(VocabularyView::from(&report)))
+}
+
+/// One description carrying a label, and what it adds up to.
+#[derive(Debug, Serialize)]
+pub struct DescriptionView {
+    /// The description as stored.
+    description: String,
+    /// Transactions carrying it.
+    transactions: u64,
+    /// Money in and money out, per currency, kept apart so a pair of
+    /// offsetting transfers does not read as nothing.
+    totals: Vec<MoneyView>,
+}
+
+impl From<&DescriptionUsage> for DescriptionView {
+    fn from(usage: &DescriptionUsage) -> Self {
+        Self {
+            description: usage.description.clone(),
+            transactions: usage.transactions,
+            totals: usage.totals.iter().copied().map(MoneyView::from).collect(),
+        }
+    }
+}
+
+/// Which label's descriptions are wanted.
+#[derive(Debug, Deserialize)]
+pub struct LabelParams {
+    /// The bank label, as `UnreviewedView::label` gave it.
+    label: String,
+}
+
+/// The descriptions behind one label, most used first.
+///
+/// This is the question `bms categories normalize` asks when a label means
+/// several things, and the only thing the review walk needs that listing a
+/// vocabulary does not already give it: show these, and each answer becomes a
+/// rule through `POST /api/rules`.
+///
+/// # Errors
+///
+/// Returns [`AppError::Request`] if no label was named, and [`AppError`] if
+/// the database cannot be read.
+pub async fn descriptions(
+    State(state): State<AppState>,
+    Query(params): Query<LabelParams>,
+) -> Result<Json<Vec<DescriptionView>>, AppError> {
+    let label = filled(Some(&params.label))
+        .ok_or_else(|| AppError::Request("no label was named".to_owned()))?;
+    let usage = state
+        .query(move |store| {
+            Ok(ReviewCategories::new(store, store, store, &SilentPrompt).descriptions(&label)?)
+        })
+        .await?;
+    Ok(Json(usage.iter().map(DescriptionView::from).collect()))
 }
 
 /// A rename asked for by the page.
@@ -1202,6 +1260,42 @@ pub struct EntryBody {
     currency: String,
 }
 
+impl EntryBody {
+    /// The entry this body describes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::Request`] if the date is not a date or the
+    /// direction is neither income nor expense. Everything else a field can be
+    /// wrong about belongs to the use case, which says so in its own words.
+    fn into_entry(self) -> Result<Entry, AppError> {
+        Ok(Entry {
+            occurred_at: parse_bound(Some(&self.date), Time::MIDNIGHT)?
+                .ok_or_else(|| AppError::Request("a transaction needs a date".to_owned()))?,
+            kind: TransactionKind::from_str(self.kind.trim())
+                .map_err(|error| AppError::Request(error.to_string()))?,
+            source: self.source,
+            description: self.description,
+            category: self.category,
+            amount: self.amount,
+            currency: self.currency,
+        })
+    }
+}
+
+/// How a failure to write a row by hand reaches the browser.
+///
+/// A fingerprint the page offered and the database no longer holds is a stale
+/// listing rather than a bad request, so it answers 404; everything else is
+/// either the typist's doing or the database's.
+fn entry_failed(error: EntryError) -> AppError {
+    match error {
+        EntryError::Repository(failure) => AppError::Repository(failure),
+        unknown @ EntryError::Unknown(_) => AppError::Missing(unknown.to_string()),
+        other => AppError::Request(other.to_string()),
+    }
+}
+
 /// Add a transaction no statement carries: cash, or a bank with no export.
 ///
 /// # Errors
@@ -1212,28 +1306,63 @@ pub async fn add_transaction(
     State(state): State<AppState>,
     Json(body): Json<EntryBody>,
 ) -> Result<Json<TransactionView>, AppError> {
-    let occurred_at = parse_bound(Some(&body.date), Time::MIDNIGHT)?
-        .ok_or_else(|| AppError::Request("a transaction needs a date".to_owned()))?;
-    let kind = TransactionKind::from_str(body.kind.trim())
-        .map_err(|error| AppError::Request(error.to_string()))?;
-    let entry = Entry {
-        occurred_at,
-        source: body.source,
-        description: body.description,
-        category: body.category,
-        kind,
-        amount: body.amount,
-        currency: body.currency,
-    };
-
+    let entry = body.into_entry()?;
     let transaction = state
         .query(move |store| {
             AddTransaction::new(store, store)
                 .add(&entry)
-                .map_err(|error| match error {
-                    EntryError::Repository(failure) => AppError::Repository(failure),
-                    other => AppError::Request(other.to_string()),
-                })
+                .map_err(entry_failed)
+        })
+        .await?;
+    Ok(Json(TransactionView::from(&transaction)))
+}
+
+/// Correct a transaction that was added by hand.
+///
+/// Only those: a row from a statement is the bank's record of it, and the
+/// answer says so rather than quietly rewriting history the next import would
+/// undo. Every field can change, so the row's fingerprint changes with it —
+/// what comes back is the row as it is now, and the page must use the new
+/// fingerprint from then on.
+///
+/// # Errors
+///
+/// Returns [`AppError::Missing`] if nothing is stored under that fingerprint,
+/// [`AppError::Request`] if the row came from a statement, if a field is
+/// unusable, or if the correction would collide with another stored row.
+pub async fn edit_transaction(
+    State(state): State<AppState>,
+    Path(fingerprint): Path<String>,
+    Json(body): Json<EntryBody>,
+) -> Result<Json<TransactionView>, AppError> {
+    let entry = body.into_entry()?;
+    let transaction = state
+        .query(move |store| {
+            EditTransaction::new(store, store)
+                .change(&fingerprint, &entry)
+                .map_err(entry_failed)
+        })
+        .await?;
+    Ok(Json(TransactionView::from(&transaction)))
+}
+
+/// Take a transaction that was added by hand out of the ledger.
+///
+/// Answers with the row that is gone, so the page can name it.
+///
+/// # Errors
+///
+/// Returns [`AppError::Missing`] if nothing is stored under that fingerprint
+/// and [`AppError::Request`] if the row came from a statement.
+pub async fn remove_transaction(
+    State(state): State<AppState>,
+    Path(fingerprint): Path<String>,
+) -> Result<Json<TransactionView>, AppError> {
+    let transaction = state
+        .query(move |store| {
+            EditTransaction::new(store, store)
+                .remove(&fingerprint)
+                .map_err(entry_failed)
         })
         .await?;
     Ok(Json(TransactionView::from(&transaction)))

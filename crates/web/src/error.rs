@@ -13,6 +13,9 @@ pub enum AppError {
     /// The request itself does not make sense.
     #[error("{0}")]
     Request(String),
+    /// The request named something that is not stored.
+    #[error("{0}")]
+    Missing(String),
     /// Storage failed, or holds a row the domain cannot read.
     #[error(transparent)]
     Repository(#[from] RepositoryError),
@@ -32,9 +35,12 @@ impl AppError {
     ///
     /// A blank category, a pattern that does not compile or a fingerprint that
     /// is not one are the browser's fault, not the database's, and are
-    /// answered as such so the page can show the message beside the field.
+    /// answered as such so the page can show the message beside the field. A
+    /// row the page offered to edit and the database no longer holds is
+    /// neither: the page is simply looking at a stale listing.
     const fn status(&self) -> StatusCode {
         match self {
+            Self::Missing(_) => StatusCode::NOT_FOUND,
             Self::Request(_)
             | Self::Categorization(
                 CategorizationError::Invalid(_) | CategorizationError::Transaction(_),

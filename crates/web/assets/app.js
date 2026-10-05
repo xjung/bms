@@ -50,7 +50,9 @@ const RU = {
   "ledger.note":
     "Нажмите на категорию, чтобы изменить её. Можно сохранить правилом — тогда категория " +
     "изменится у всех операций с таким же описанием, и у новых при следующей загрузке. " +
-    "А можно изменить только эту строку: правила её больше не тронут.",
+    "А можно изменить только эту строку: правила её больше не тронут. Строку, добавленную " +
+    "вручную, можно ещё и исправить или удалить; строку из выписки — нет, при следующей " +
+    "загрузке той же выписки она всё равно вернулась бы.",
   "column.date": "Дата",
   "column.category": "Категория",
   "column.description": "Описание",
@@ -67,6 +69,7 @@ const RU = {
   "column.transactions": "Операций",
   "column.labels": "Названий",
   "column.label": "Название от банка",
+  "column.edit": "Правка",
   "column.alsoSpelled": "Другие написания",
   "dimension.category": "Категория",
   "dimension.month": "Месяц",
@@ -74,6 +77,7 @@ const RU = {
   "matching.literal": "по описанию",
   "matching.pattern": "по шаблону",
   remove: "убрать",
+  edit: "исправить",
   "said.notACategory": "категории «{name}» нет",
   "report.byCategory": "по категориям",
   "report.byMonth": "по месяцам",
@@ -99,8 +103,8 @@ const RU = {
   "categories.rename": "Переименовать",
   "categories.waiting": "Ждут решения",
   "categories.waitingNote":
-    "Названия, которые поставили банки, и о них ещё ничего не решено. Нажмите на название, " +
-    "чтобы перенести его в свою категорию выше.",
+    "Названия, которые поставили банки, и о них ещё ничего не решено. Разберите их по одному " +
+    "кнопкой выше или нажмите на название, чтобы перенести его в свою категорию.",
   "import.title": "Загрузка выписки",
   "import.note":
     "То же, что делает команда bms import. Загружать можно сколько угодно раз: операции, " +
@@ -119,6 +123,44 @@ const RU = {
   "entry.amount": "Сумма",
   "entry.currency": "Валюта",
   "entry.save": "Добавить",
+  "entry.delete": "Удалить",
+  "entry.changeTitle": "Исправить операцию",
+  "entry.changeNote":
+    "Это ваша запись, поэтому её можно исправить целиком или удалить. Сумма всегда " +
+    "положительная — приход это или расход, выбирается рядом. Строки из выписок так изменить " +
+    "нельзя: там записано то, что видит банк, и при следующей загрузке выписки прежняя строка " +
+    "вернулась бы обратно.",
+  "entry.saveChange": "Сохранить",
+  "entry.editTitle": "исправить или удалить эту строку",
+  "entry.confirm": "Удалить «{name}» ({amount})? Вернуть не получится.",
+  "review.title": "Разбор названий от банков",
+  "review.note":
+    "Банк ставит на каждую операцию своё название. Здесь вы один раз говорите, что оно для вас " +
+    "значит: оставить его своей категорией, перенести в ту, что уже есть, или — если под одним " +
+    "названием собрано разное — пройтись по описаниям по одному. Ответ запоминается, и при " +
+    "следующей загрузке выписки спрашивать будет уже нечего.",
+  "review.category": "Ваша категория",
+  "review.hint": "своя или новая — как вы сами это называете",
+  "review.save": "Сохранить",
+  "review.split": "Здесь собрано разное",
+  "review.skip": "Пропустить",
+  "review.keep": "Оставить «{name}»",
+  "review.start": "Разобрать названия",
+  "review.progress": "название {n} из {n2}",
+  "review.facts": "операций: {n}",
+  "review.alsoSpelled": "ещё пишется: {name}",
+  "review.splitting": "«{name}»: описание {n} из {n2}",
+  "review.ruleCategory": "Категория для этого описания",
+  "review.ruleHint": "это станет правилом: все операции с таким описанием попадут в неё",
+  "review.saveRule": "Сохранить правило",
+  "review.leaveRest": "Остальное оставить",
+  "review.tally": "оставлено {n}, перенесено {n2}, правил {n3}, пропущено {n4}",
+  "said.typeACategory": "сначала впишите категорию",
+  "said.allReviewed": "все названия от банков уже разобраны",
+  "said.reviewed": "разобрано: оставлено {n}, перенесено {n2}, правил {n3}, пропущено {n4}",
+  "said.nothingReviewed": "ничего не изменилось",
+  "said.changed": "исправлено: {name} ({amount})",
+  "said.removedRow": "удалено: {name} ({amount})",
   "theme.system": "Тема: как в системе",
   "theme.light": "Тема: светлая",
   "theme.dark": "Тема: тёмная",
@@ -632,7 +674,7 @@ async function loadTransactions() {
   $("transactions-count").textContent = t("rows", `${rows.length} row(s)`, {
     n: rows.length,
   });
-  fill($("transactions-body"), rows, 6, t("empty.rows", "nothing matched these filters"), (row) => {
+  fill($("transactions-body"), rows, 7, t("empty.rows", "nothing matched these filters"), (row) => {
     const tr = element("tr");
     const when = element("td", "stamp", row.occurred_at.slice(0, 16));
     if (row.booked_at) {
@@ -651,6 +693,7 @@ async function loadTransactions() {
     );
     tr.append(
       row.original ? moneyCell(row.original, false) : element("td", "num", "—"),
+      editCell(row),
     );
     return tr;
   });
@@ -846,6 +889,17 @@ function importReport(report) {
   section(t("report.skipped", "records skipped"), report.files.flatMap((file) => file.skipped));
   section(t("report.unresolved", "descriptions with no category yet"), report.unresolved);
   section(t("report.unreviewed", "bank labels waiting for review"), report.unreviewed);
+  if (report.unreviewed.length) {
+    // Right after an import is when a person knows what the labels mean, so
+    // the walk is offered here — offered, not started.
+    const start = element("button", "primary", t("review.start", "Sort these out"));
+    start.type = "button";
+    start.addEventListener("click", () => {
+      $("import-dialog").close();
+      startReview();
+    });
+    box.append(start);
+  }
   box.hidden = false;
 }
 
@@ -897,7 +951,95 @@ function initImportExport() {
   });
 }
 
-/* ---------- adding a row by hand, and keeping a copy ---------- */
+/* ---------- adding, correcting and removing a row by hand ---------- */
+
+/*
+ * One form in two moods. Adding and correcting ask the same seven questions, so
+ * they are the same dialog: what changes is the title, the note, the word on the
+ * button and whether Delete is there.
+ *
+ * Only a row somebody typed is offered either. A row from a statement is the
+ * bank's record of what happened; correcting it would change its fingerprint,
+ * and the next import of that statement would write the original back as a
+ * second row. The server refuses it as well — the page not offering it is the
+ * courtesy, not the guard.
+ */
+
+const entry = {
+  /* The row being corrected, or nothing while a row is being added. */
+  editing: null,
+  /* The words the markup came with, already translated, for adding. */
+  adding: {},
+};
+
+/* The ledger's last cell: a way in for a row that is ours to change. */
+function editCell(row) {
+  const cell = element("td", "right");
+  if (!row.manual) {
+    return cell;
+  }
+  const edit = element("button", "link", t("edit", "edit"));
+  edit.type = "button";
+  edit.title = t("entry.editTitle", "correct or remove this row");
+  edit.addEventListener("click", () => openEntry(row));
+  cell.append(edit);
+  return cell;
+}
+
+/* Show the form: filled in from `row`, or empty for a new transaction. */
+function openEntry(row) {
+  entry.editing = row;
+  $("entry-title").textContent = row
+    ? t("entry.changeTitle", "Correct a transaction")
+    : entry.adding.title;
+  $("entry-note").textContent = row
+    ? t(
+        "entry.changeNote",
+        "This row is yours, so all of it can be corrected — or removed. The amount is always" +
+          " positive; whether it came in or went out is the choice beside it. A row from a" +
+          " statement cannot be changed this way: it is what the bank recorded, and importing" +
+          " that statement again would bring the old row back.",
+      )
+    : entry.adding.note;
+  $("entry-save").textContent = row ? t("entry.saveChange", "Save") : entry.adding.save;
+  $("entry-delete").hidden = !row;
+
+  if (row) {
+    $("entry-date").value = row.occurred_at.slice(0, 10);
+    $("entry-source").value = row.source;
+    $("entry-description").value = row.description;
+    $("entry-category").value = row.category || "";
+    // The form asks for a positive figure; the direction carries the sign.
+    $("entry-amount").value = row.amount.text.replace("-", "");
+    $("entry-currency").value = row.amount.currency;
+    for (const choice of document.querySelectorAll('#entry-form input[name="entry-kind"]')) {
+      choice.checked = choice.value === row.kind;
+    }
+  } else if (!$("entry-date").value) {
+    // Today is the likeliest answer, and the only one worth filling in.
+    $("entry-date").value = new Date().toISOString().slice(0, 10);
+  }
+  $("entry-dialog").showModal();
+}
+
+/* What the form holds, in the shape both the add and the edit route read. */
+function typedEntry() {
+  return {
+    date: $("entry-date").value,
+    source: $("entry-source").value,
+    description: $("entry-description").value,
+    category: $("entry-category").value,
+    kind: document.querySelector('#entry-form input[name="entry-kind"]:checked').value,
+    amount: $("entry-amount").value,
+    currency: $("entry-currency").value,
+  };
+}
+
+/* What a row is called in a sentence about it. */
+const named = (row) => ({
+  name: row.description,
+  amount: `${row.amount.text} ${row.amount.currency}`,
+});
 
 function initEntry() {
   $("backup").addEventListener("click", () =>
@@ -908,38 +1050,323 @@ function initEntry() {
   );
 
   const dialog = $("entry-dialog");
-  $("open-entry").addEventListener("click", () => {
-    if (!$("entry-date").value) {
-      // Today is the likeliest answer, and the only one worth filling in.
-      $("entry-date").value = new Date().toISOString().slice(0, 10);
-    }
-    dialog.showModal();
-  });
+  entry.adding = {
+    title: $("entry-title").textContent,
+    note: $("entry-note").textContent,
+    save: $("entry-save").textContent,
+  };
+  $("open-entry").addEventListener("click", () => openEntry(null));
   $("entry-close").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => {
+    if (entry.editing) {
+      // The next row added should not arrive wearing the corrected one's
+      // description and amount; the bank and the currency are kept on purpose.
+      $("entry-description").value = "";
+      $("entry-amount").value = "";
+      entry.editing = null;
+    }
+  });
+
+  $("entry-delete").addEventListener("click", () => {
+    const row = entry.editing;
+    const words = named(row);
+    if (
+      !window.confirm(
+        t("entry.confirm", `Remove "${words.name}" (${words.amount})? This cannot be undone.`, words),
+      )
+    ) {
+      return;
+    }
+    guard(async () => {
+      const gone = await api(`/api/transactions/${row.fingerprint}`, { method: "DELETE" });
+      dialog.close();
+      say(t("said.removedRow", `removed ${words.name} (${words.amount})`, named(gone)));
+      await Promise.all([refreshMeta(), LOADERS[state.view]()]);
+    });
+  });
 
   $("entry-form").addEventListener("submit", (event) => {
     event.preventDefault();
+    const row = entry.editing;
     guard(async () => {
-      const row = await send("/api/transactions/manual", {
-        date: $("entry-date").value,
-        source: $("entry-source").value,
-        description: $("entry-description").value,
-        category: $("entry-category").value,
-        kind: document.querySelector('input[name="entry-kind"]:checked').value,
-        amount: $("entry-amount").value,
-        currency: $("entry-currency").value,
-      });
-      say(
-        t("said.added", `added ${row.description}: ${row.amount.text} ${row.amount.currency}`, {
-          name: row.description,
-          amount: `${row.amount.text} ${row.amount.currency}`,
-        }),
-      );
-      // The bank and the currency are usually the same for a run of these, so
-      // only what changes row to row is cleared.
-      $("entry-description").value = "";
-      $("entry-amount").value = "";
-      $("entry-amount").focus();
+      if (row) {
+        const changed = await api(`/api/transactions/${row.fingerprint}`, {
+          method: "PUT",
+          body: JSON.stringify(typedEntry()),
+        });
+        dialog.close();
+        say(
+          t(
+            "said.changed",
+            `changed ${changed.description}: ${changed.amount.text} ${changed.amount.currency}`,
+            named(changed),
+          ),
+        );
+      } else {
+        const added = await send("/api/transactions/manual", typedEntry());
+        say(
+          t(
+            "said.added",
+            `added ${added.description}: ${added.amount.text} ${added.amount.currency}`,
+            named(added),
+          ),
+        );
+        // The bank and the currency are usually the same for a run of these, so
+        // only what changes row to row is cleared.
+        $("entry-description").value = "";
+        $("entry-amount").value = "";
+        $("entry-amount").focus();
+      }
+      await Promise.all([refreshMeta(), LOADERS[state.view]()]);
+    });
+  });
+}
+
+/* ---------- sorting out the banks' labels ---------- */
+
+/*
+ * The walk `bms categories normalize` runs at a terminal, asked one label at a
+ * time. One at a time rather than a page of boxes because the decision is per
+ * label and a wall of fields is a form nobody finishes — and because a label
+ * that means several things needs a second round of questions, which a table
+ * has nowhere to put.
+ *
+ * Nothing new is asked of the server for it. Keeping a label and moving it into
+ * a category are both `POST /api/categories/rename` — keeping is the label
+ * pointed at itself — and a split asks `/api/descriptions` what is under the
+ * label, then writes one rule per answer, exactly as the command line does. So
+ * the two can never disagree about what an answer meant.
+ */
+
+const review = {
+  /* Labels still to ask about, as `/api/categories` reported them. */
+  queue: [],
+  /* Which of them is on screen. */
+  at: 0,
+  /* The descriptions under the label being split, when one is being split. */
+  descriptions: [],
+  /* Which of those is on screen. */
+  into: 0,
+  /* Whether the questions are still going, so closing reports once. */
+  running: false,
+  /* What the walk decided, for the line it leaves behind. */
+  tally: { kept: 0, moved: 0, rules: 0, skipped: 0 },
+};
+
+/* Whether the question on screen is about a description rather than a label. */
+const splitting = () => review.descriptions.length > 0;
+
+function startReview() {
+  guard(async () => {
+    const report = await api("/api/categories");
+    if (!report.unreviewed.length) {
+      say(t("said.allReviewed", "every bank label is already decided"));
+      return;
+    }
+    review.queue = report.unreviewed;
+    review.at = 0;
+    review.descriptions = [];
+    review.into = 0;
+    review.running = true;
+    review.tally = { kept: 0, moved: 0, rules: 0, skipped: 0 };
+    $("review-dialog").showModal();
+    askLabel();
+  });
+}
+
+/* Ask what one bank label means, or finish when none are left. */
+function askLabel() {
+  review.descriptions = [];
+  review.into = 0;
+  const group = review.queue[review.at];
+  if (!group) {
+    $("review-dialog").close();
+    return;
+  }
+
+  $("review-progress").textContent = t(
+    "review.progress",
+    `label ${review.at + 1} of ${review.queue.length}`,
+    { n: review.at + 1, n2: review.queue.length },
+  );
+  $("review-subject").textContent = group.label;
+  const facts = [t("review.facts", `${group.transactions} transaction(s)`, { n: group.transactions })];
+  const others = group.spellings.slice(1);
+  if (others.length) {
+    facts.push(t("review.alsoSpelled", `also spelled ${others.join(", ")}`, { name: others.join(", ") }));
+  }
+  $("review-facts").textContent = facts.join(" · ");
+
+  $("review-prompt").textContent = t("review.category", "Your category");
+  $("review-hint").textContent = t(
+    "review.hint",
+    "one of yours, or a new name — whatever you would call it",
+  );
+  $("review-save").textContent = t("review.save", "Save");
+  const keep = $("review-keep");
+  keep.hidden = false;
+  keep.textContent = t("review.keep", `Keep "${group.label}"`, { name: group.label });
+  $("review-split").textContent = t("review.split", "It means several things");
+  $("review-skip").textContent = t("review.skip", "Skip");
+  ask("");
+}
+
+/* Ask what one description under the label being split means. */
+function askDescription() {
+  const label = review.queue[review.at];
+  const entry = review.descriptions[review.into];
+  if (!entry) {
+    // The rows nobody decided about keep the label, so it is offered again
+    // next time: the same thing the command line leaves behind.
+    review.at += 1;
+    askLabel();
+    return;
+  }
+
+  $("review-progress").textContent = t(
+    "review.splitting",
+    `"${label.label}": description ${review.into + 1} of ${review.descriptions.length}`,
+    { name: label.label, n: review.into + 1, n2: review.descriptions.length },
+  );
+  $("review-subject").textContent = entry.description;
+  $("review-facts").textContent = [
+    t("review.facts", `${entry.transactions} transaction(s)`, { n: entry.transactions }),
+    ...entry.totals.map((money) => `${money.text} ${money.currency}`),
+  ].join(" · ");
+
+  $("review-prompt").textContent = t("review.ruleCategory", "Category for this description");
+  $("review-hint").textContent = t(
+    "review.ruleHint",
+    "this becomes a rule: every row with this description goes there",
+  );
+  $("review-save").textContent = t("review.saveRule", "Save the rule");
+  $("review-keep").hidden = true;
+  $("review-split").textContent = t("review.leaveRest", "Leave the rest");
+  $("review-skip").textContent = t("review.skip", "Skip");
+  ask("");
+}
+
+/* Put the box in front of the reader with `value` in it. */
+function ask(value) {
+  const box = $("review-category");
+  box.value = value;
+  box.focus();
+  box.select();
+  $("review-tally").textContent = t(
+    "review.tally",
+    `kept ${review.tally.kept}, moved ${review.tally.moved},` +
+      ` ${review.tally.rules} rule(s), skipped ${review.tally.skipped}`,
+    {
+      n: review.tally.kept,
+      n2: review.tally.moved,
+      n3: review.tally.rules,
+      n4: review.tally.skipped,
+    },
+  );
+}
+
+/* Point the label on screen at `category`, which may be a name of its own. */
+function decide(category) {
+  const group = review.queue[review.at];
+  guard(async () => {
+    const answer = await send("/api/categories/rename", { from: group.label, to: category });
+    if (answer.to.toLowerCase() === group.label.toLowerCase()) {
+      review.tally.kept += 1;
+    } else {
+      review.tally.moved += 1;
+    }
+    review.at += 1;
+    askLabel();
+    await refreshMeta();
+  });
+}
+
+/* Write the rule the description on screen asks for. */
+function ruleFor(category) {
+  const entry = review.descriptions[review.into];
+  guard(async () => {
+    await send("/api/rules", { description: entry.description, category });
+    review.tally.rules += 1;
+    review.into += 1;
+    askDescription();
+    await refreshMeta();
+  });
+}
+
+function initReview() {
+  $("start-review").addEventListener("click", startReview);
+
+  $("review-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const category = $("review-category").value.trim();
+    if (!category) {
+      say(t("said.typeACategory", "type a category first"), true);
+      $("review-category").focus();
+      return;
+    }
+    if (splitting()) {
+      ruleFor(category);
+    } else {
+      decide(category);
+    }
+  });
+
+  // Keeping a label is pointing it at itself: it becomes a category of the
+  // reader's own, and its other spellings are rewritten onto this one.
+  $("review-keep").addEventListener("click", () => decide(review.queue[review.at].label));
+
+  $("review-split").addEventListener("click", () => {
+    if (splitting()) {
+      // Done with this label; whatever is left keeps it.
+      review.at += 1;
+      askLabel();
+      return;
+    }
+    const group = review.queue[review.at];
+    guard(async () => {
+      const usage = await api(`/api/descriptions?label=${encodeURIComponent(group.label)}`);
+      review.descriptions = usage;
+      review.into = 0;
+      if (!usage.length) {
+        say(t("said.allReviewed", "every bank label is already decided"));
+        review.at += 1;
+        askLabel();
+        return;
+      }
+      askDescription();
+    });
+  });
+
+  $("review-skip").addEventListener("click", () => {
+    if (splitting()) {
+      review.into += 1;
+      askDescription();
+      return;
+    }
+    review.tally.skipped += 1;
+    review.at += 1;
+    askLabel();
+  });
+
+  $("review-close").addEventListener("click", () => $("review-dialog").close());
+
+  // Escape closes the dialog too, so the report hangs off the close itself.
+  $("review-dialog").addEventListener("close", () => {
+    if (!review.running) {
+      return;
+    }
+    review.running = false;
+    const { kept, moved, rules, skipped } = review.tally;
+    say(
+      kept + moved + rules === 0
+        ? t("said.nothingReviewed", "nothing was decided")
+        : t(
+            "said.reviewed",
+            `kept ${kept}, moved ${moved}, ${rules} rule(s) written, skipped ${skipped}`,
+            { n: kept, n2: moved, n3: rules, n4: skipped },
+          ),
+    );
+    guard(async () => {
       await Promise.all([refreshMeta(), LOADERS[state.view]()]);
     });
   });
@@ -1161,6 +1588,7 @@ initExclusions();
 initForms();
 initEntry();
 initEditor();
+initReview();
 initImportExport();
 guard(refreshMeta);
 show(opened());

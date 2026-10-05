@@ -270,6 +270,7 @@ pub struct Transaction {
     city: Option<String>,
     include_in_analytics: bool,
     pinned: bool,
+    manual: bool,
 }
 
 impl Transaction {
@@ -303,6 +304,7 @@ impl Transaction {
             city: None,
             include_in_analytics: true,
             pinned: false,
+            manual: false,
         }
     }
 
@@ -424,6 +426,17 @@ impl Transaction {
         self.pinned = pinned;
     }
 
+    /// Whether a person typed this transaction rather than a bank exporting it.
+    ///
+    /// It is the one thing that decides whether a row may be changed or taken
+    /// out again: a row typed by hand can hold a typo and nothing else knows
+    /// what it should have said, while a row that came from a statement is the
+    /// bank's record of it, and the next import would write it back anyway.
+    #[must_use]
+    pub const fn is_manual(&self) -> bool {
+        self.manual
+    }
+
     /// Direction of the flow, derived from the amount's sign.
     ///
     /// A zero amount (for example a `0.00` deposit capitalisation) counts as
@@ -456,6 +469,7 @@ pub struct TransactionBuilder {
     city: Option<String>,
     include_in_analytics: bool,
     pinned: bool,
+    manual: bool,
 }
 
 impl TransactionBuilder {
@@ -532,6 +546,18 @@ impl TransactionBuilder {
         self
     }
 
+    /// Set whether a person typed this transaction instead of a bank.
+    ///
+    /// Deliberately outside the [`Fingerprint`]: the same amount on the same
+    /// day from the same account is the same transaction however it was
+    /// written down, and a field added to the hash would invalidate every
+    /// fingerprint already stored.
+    #[must_use]
+    pub const fn manual(mut self, manual: bool) -> Self {
+        self.manual = manual;
+        self
+    }
+
     /// Finish the transaction, computing its [`Fingerprint`].
     #[must_use]
     pub fn build(self) -> Transaction {
@@ -552,6 +578,7 @@ impl TransactionBuilder {
             city: self.city,
             include_in_analytics: self.include_in_analytics,
             pinned: self.pinned,
+            manual: self.manual,
         }
     }
 
@@ -678,6 +705,19 @@ mod tests {
         );
         transaction.set_category(None);
         assert_eq!(transaction.category(), None);
+    }
+
+    #[test]
+    fn how_a_row_was_written_down_is_not_part_of_its_identity() {
+        let imported = builder().build();
+        let by_hand = builder().manual(true).pinned(true).build();
+
+        assert!(!imported.is_manual(), "a parsed statement is not hand work");
+        assert!(by_hand.is_manual());
+        // The same money on the same day from the same account is the same
+        // transaction however it was written down, so importing a statement
+        // that covers a row typed by hand still recognises it as a duplicate.
+        assert_eq!(imported.fingerprint(), by_hand.fingerprint());
     }
 
     #[test]

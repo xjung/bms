@@ -22,7 +22,9 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, Row, params, params_from_iter};
 
 /// Migrations in order; the applied count is kept in `PRAGMA user_version`.
-const MIGRATIONS: [&str; 5] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5];
+const MIGRATIONS: [&str; 6] = [
+    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6,
+];
 
 /// Connection level settings.
 ///
@@ -120,21 +122,40 @@ ALTER TABLE category_rules_v4 RENAME TO category_rules;";
 const SCHEMA_V5: &str = "\
 ALTER TABLE transactions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;";
 
+/// Marks the rows a person typed rather than a bank exported.
+///
+/// Only those can be changed or taken out again: a row from a statement is the
+/// bank's record of what happened, and the next import would write it back.
+///
+/// Rows written before this migration say nothing about where they came from,
+/// but their bank does: `bms import` refuses a bank it cannot read, so a row
+/// naming any other is one somebody typed. The converse does not hold — a
+/// hand-written row may well name `sample` — and that is the right way round to
+/// be wrong: it leaves a row uneditable rather than offering to rewrite a
+/// statement.
+const SCHEMA_V6: &str = "\
+ALTER TABLE transactions ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;
+UPDATE transactions SET manual = 1 WHERE source NOT IN ('sample', 'demo');";
+
 /// Insert that silently ignores a transaction already stored.
+/// A row written by an import carries neither flag; one put back by
+/// [`SqliteStore::replace`] keeps both, which is how an edited row stays
+/// editable and stays pinned.
 const INSERT: &str = "\
 INSERT OR IGNORE INTO transactions (
     fingerprint, source, account, card, occurred_at, booked_at, amount_minor, currency,
     original_amount_minor, original_currency, description, operation_type, category, mcc, city,
-    include_in_analytics, imported_at
+    include_in_analytics, pinned, manual, imported_at
 ) VALUES (
-    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, datetime('now')
+    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+    datetime('now')
 )";
 
 /// Columns read back, in the order [`transaction_from_row`] expects.
 const SELECT: &str = "\
 SELECT source, account, card, occurred_at, booked_at, amount_minor, currency,
        original_amount_minor, original_currency, description, category, mcc, city,
-       include_in_analytics, operation_type, pinned
+       include_in_analytics, operation_type, pinned, manual
 FROM transactions";
 
 /// Label used for transactions the bank left uncategorised.
@@ -255,6 +276,9 @@ UPDATE transactions SET category = ?1, pinned = 1 WHERE fingerprint = ?2";
 const RELEASE_CATEGORY: &str = "\
 UPDATE transactions SET pinned = 0 WHERE fingerprint = ?1 AND pinned = 1";
 
+/// Forget one transaction entirely.
+const DELETE_TRANSACTION: &str = "DELETE FROM transactions WHERE fingerprint = ?1";
+
 /// Every stored rule, descriptions before patterns.
 const SELECT_RULES: &str = "\
 SELECT description, category, is_pattern FROM category_rules
@@ -348,32 +372,7 @@ impl TransactionRepository for SqliteStore {
         {
             let mut statement = batch.prepare_cached(INSERT).map_err(backend)?;
             for transaction in transactions {
-                let amount = transaction.amount();
-                let original = transaction.original_amount();
-                // Bound here so the `&str` below borrows a local rather than a
-                // temporary that would not outlive the argument list.
-                let currency = amount.currency();
-                let original_currency = original.map(Money::currency);
-                inserted += statement
-                    .execute(params![
-                        transaction.fingerprint().to_hex(),
-                        transaction.source().as_str(),
-                        transaction.account(),
-                        transaction.card(),
-                        datetime::format(transaction.occurred_at()),
-                        transaction.booked_at().map(datetime::format),
-                        amount.minor_units(),
-                        currency.as_str(),
-                        original.map(Money::minor_units),
-                        original_currency.as_ref().map(Currency::as_str),
-                        transaction.description(),
-                        transaction.operation_type(),
-                        transaction.category(),
-                        transaction.mcc().map(Mcc::get),
-                        transaction.city(),
-                        transaction.include_in_analytics(),
-                    ])
-                    .map_err(backend)?;
+                inserted += insert(&mut statement, transaction)?;
             }
         }
         batch.commit().map_err(backend)?;
@@ -573,6 +572,59 @@ impl TransactionRepository for SqliteStore {
             .execute(params![fingerprint.to_hex()])
             .map_err(backend)?;
         Ok(changed > 0)
+    }
+
+    fn find(&self, fingerprint: &Fingerprint) -> Result<Option<Transaction>, RepositoryError> {
+        let connection = self.lock()?;
+        let mut statement = connection
+            .prepare_cached(&format!("{SELECT} WHERE fingerprint = ?1"))
+            .map_err(backend)?;
+        let mut rows = statement
+            .query(params![fingerprint.to_hex()])
+            .map_err(backend)?;
+        rows.next()
+            .map_err(backend)?
+            .map(transaction_from_row)
+            .transpose()
+    }
+
+    fn replace(
+        &self,
+        previous: &Fingerprint,
+        transaction: &Transaction,
+    ) -> Result<bool, RepositoryError> {
+        let mut connection = self.lock()?;
+        // One SQLite transaction: an edit is a delete and an insert, and a
+        // ledger that lost the old row without gaining the new one would be
+        // worse than one that refused the edit.
+        let batch = connection.transaction().map_err(backend)?;
+        let removed = batch
+            .execute(DELETE_TRANSACTION, params![previous.to_hex()])
+            .map_err(backend)?;
+        let written = {
+            let mut statement = batch.prepare_cached(INSERT).map_err(backend)?;
+            insert(&mut statement, transaction)?
+        };
+        if written == 0 {
+            // `INSERT OR IGNORE` passed over a row that is already there, so
+            // the edit would have merged two transactions into one. Dropping
+            // the batch unwritten puts the old row back.
+            return Err(RepositoryError::Backend(
+                "another transaction is already stored with those details".to_owned(),
+            ));
+        }
+        batch.commit().map_err(backend)?;
+        Ok(removed > 0)
+    }
+
+    fn remove_transaction(&self, fingerprint: &Fingerprint) -> Result<bool, RepositoryError> {
+        let connection = self.lock()?;
+        let removed = connection
+            .prepare_cached(DELETE_TRANSACTION)
+            .map_err(backend)?
+            .execute(params![fingerprint.to_hex()])
+            .map_err(backend)?;
+        Ok(removed > 0)
     }
 }
 
@@ -866,6 +918,48 @@ fn filter_clause(query: &TransactionQuery) -> (String, Vec<Value>) {
 ///
 /// Returns [`RepositoryError::Corrupt`] if a column holds a value the domain
 /// rejects, and [`RepositoryError::Backend`] if a column cannot be read.
+/// Bind one transaction onto a prepared [`INSERT`] and run it.
+///
+/// Shared by storing a batch and by putting an edited row back, so the two can
+/// never drift apart over which columns a transaction is made of.
+///
+/// # Errors
+///
+/// Returns [`RepositoryError::Backend`] if SQLite rejects the write.
+fn insert(
+    statement: &mut rusqlite::CachedStatement<'_>,
+    transaction: &Transaction,
+) -> Result<usize, RepositoryError> {
+    let amount = transaction.amount();
+    let original = transaction.original_amount();
+    // Bound here so the `&str` below borrows a local rather than a temporary
+    // that would not outlive the argument list.
+    let currency = amount.currency();
+    let original_currency = original.map(Money::currency);
+    statement
+        .execute(params![
+            transaction.fingerprint().to_hex(),
+            transaction.source().as_str(),
+            transaction.account(),
+            transaction.card(),
+            datetime::format(transaction.occurred_at()),
+            transaction.booked_at().map(datetime::format),
+            amount.minor_units(),
+            currency.as_str(),
+            original.map(Money::minor_units),
+            original_currency.as_ref().map(Currency::as_str),
+            transaction.description(),
+            transaction.operation_type(),
+            transaction.category(),
+            transaction.mcc().map(Mcc::get),
+            transaction.city(),
+            transaction.include_in_analytics(),
+            transaction.is_pinned(),
+            transaction.is_manual(),
+        ])
+        .map_err(backend)
+}
+
 fn transaction_from_row(row: &Row<'_>) -> Result<Transaction, RepositoryError> {
     let source: String = row.get(0).map_err(backend)?;
     let occurred_at: String = row.get(3).map_err(backend)?;
@@ -902,6 +996,7 @@ fn transaction_from_row(row: &Row<'_>) -> Result<Transaction, RepositoryError> {
     .original_amount(original)
     .operation_type(row.get(14).map_err(backend)?)
     .pinned(row.get(15).map_err(backend)?)
+    .manual(row.get(16).map_err(backend)?)
     .category(row.get(10).map_err(backend)?)
     .mcc(mcc.map(Mcc::new).transpose().map_err(corrupt)?)
     .city(row.get(12).map_err(backend)?)
@@ -1119,6 +1214,43 @@ mod tests {
                 .expect("the vocabulary table exists"),
             0
         );
+    }
+
+    #[test]
+    fn a_row_from_a_bank_nobody_parses_was_written_by_hand() {
+        // A database as the release before the flag wrote it.
+        let connection = Connection::open_in_memory().expect("in-memory database opens");
+        register_label_key(&connection).expect("the function registers");
+        let before: String = MIGRATIONS[..5].concat();
+        connection
+            .execute_batch(&format!("BEGIN; {before} PRAGMA user_version = 5; COMMIT;"))
+            .expect("the previous schema applies");
+        connection
+            .execute_batch(
+                "INSERT INTO transactions (
+                     fingerprint, source, occurred_at, amount_minor, currency, description,
+                     include_in_analytics, imported_at
+                 ) VALUES
+                     ('abc', 'demo', '2026-07-19 00:18:36', -2000, 'EUR', 'MARKETPAY', 1, 'now'),
+                     ('def', 'наличные', '2026-10-03 00:00:00', -1250, 'EUR', 'Рынок', 1, 'now');",
+            )
+            .expect("both rows insert");
+
+        migrate(&connection).expect("the upgrade applies");
+
+        let flagged = |fingerprint: &str| -> bool {
+            connection
+                .query_row(
+                    "SELECT manual FROM transactions WHERE fingerprint = ?1",
+                    params![fingerprint],
+                    |row| row.get::<_, bool>(0),
+                )
+                .expect("the row is still readable")
+        };
+        // `bms import` refuses a bank it cannot read, so nothing but a person
+        // can have written the second row.
+        assert!(!flagged("abc"), "a parsed bank's row is the bank's record");
+        assert!(flagged("def"), "and this one can only have been typed");
     }
 
     #[test]

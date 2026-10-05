@@ -22,7 +22,7 @@ pub use import::{
     FileReport, ImportError, ImportReport, ImportStatements, ParserRegistry, StatementError,
     StatementSummary,
 };
-pub use maintain::{AddTransaction, BackupDatabase, Entry, EntryError};
+pub use maintain::{AddTransaction, BackupDatabase, EditTransaction, Entry, EntryError};
 pub use ports::{
     BackupRepository, CategoryAnswer, CategoryPrompt, CategoryRequest, CategoryRuleRepository,
     CategoryUsage, CategoryVocabularyRepository, DescriptionUsage, LabelDecision, LabelReview,

@@ -267,6 +267,95 @@ body {
   margin-right: auto;
 }
 
+/* ---------- the review walk ---------- */
+
+/* Where in the queue the reader is. One label at a time only works if it says
+   how many are left: a walk with no end in sight is one nobody starts. */
+.review-progress {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ledger-muted);
+  margin: 0 0 0.3rem;
+}
+
+/* The label, or the description, the question is about. */
+.review-subject {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+  padding: 0.6rem 0.8rem;
+  margin-bottom: 0.9rem;
+  background: var(--ledger-surface);
+  border: 1px solid var(--ledger-line);
+  border-left: 3px solid var(--ledger-accent);
+  border-radius: 0.4rem;
+}
+
+.review-subject strong {
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+#review-facts {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--ledger-muted);
+  text-align: right;
+}
+
+/* The answers. The one that writes something is first and solid; the ones that
+   move on are quieter, because moving on is not a decision. */
+.review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.2rem;
+}
+
+.review-actions button {
+  width: auto;
+  margin: 0;
+  padding: 0.35rem 0.85rem;
+  font-size: 0.84rem;
+  background: var(--ledger-accent);
+  border: 1px solid var(--ledger-accent);
+  color: #fff;
+}
+
+.review-actions button.secondary {
+  background: transparent;
+  color: var(--ledger-ink);
+  border-color: var(--ledger-line);
+}
+
+.review-actions button.outline {
+  color: var(--ledger-muted);
+  border-color: var(--ledger-line);
+}
+
+.review-actions button:hover,
+.review-actions button:focus-visible {
+  border-color: var(--ledger-accent);
+  color: var(--ledger-accent);
+  background: transparent;
+}
+
+.review-actions button[type="submit"]:hover,
+.review-actions button[type="submit"]:focus-visible {
+  color: #fff;
+  background: color-mix(in srgb, var(--ledger-accent) 85%, black);
+}
+
+#review-tally {
+  margin-right: auto;
+  align-self: center;
+}
+
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
@@ -287,6 +376,20 @@ body {
   background: transparent;
   color: var(--ledger-muted);
   border-color: var(--ledger-line);
+}
+
+.dialog-actions button.danger {
+  margin-right: auto;
+  background: transparent;
+  color: var(--ledger-expense);
+  border-color: color-mix(in srgb, var(--ledger-expense) 45%, transparent);
+}
+
+.dialog-actions button.danger:hover,
+.dialog-actions button.danger:focus-visible {
+  color: #fff;
+  background: var(--ledger-expense);
+  border-color: var(--ledger-expense);
 }
 
 .dialog-actions button[disabled] {

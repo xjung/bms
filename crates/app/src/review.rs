@@ -15,8 +15,8 @@ use bms_domain::{Category, CategoryAlias, CategoryRule, Vocabulary, label_key};
 use crate::categorize::CategorizationError;
 use crate::ports::{
     CategoryAnswer, CategoryPrompt, CategoryRequest, CategoryRuleRepository, CategoryUsage,
-    CategoryVocabularyRepository, LabelDecision, LabelReview, PromptError, RepositoryError,
-    RequestContext, TransactionRepository,
+    CategoryVocabularyRepository, DescriptionUsage, LabelDecision, LabelReview, PromptError,
+    RepositoryError, RequestContext, TransactionRepository,
 };
 
 /// One category label, with every spelling of it in use.
@@ -215,6 +215,19 @@ impl<'a> ReviewCategories<'a> {
             categories: entries,
             unreviewed: group(&usage, &vocabulary),
         })
+    }
+
+    /// The distinct descriptions carrying `label`, most used first.
+    ///
+    /// What [`Self::run`] drills into when a label means several things, and
+    /// what a page needs to ask the same questions without a terminal: one
+    /// request per label, then one rule per answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] if the transactions cannot be read.
+    pub fn descriptions(&self, label: &str) -> Result<Vec<DescriptionUsage>, RepositoryError> {
+        self.transactions.description_usage(label)
     }
 
     /// Walk every unreviewed label, asking what it means.

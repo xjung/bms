@@ -324,6 +324,44 @@ pub trait TransactionRepository: Send + Sync {
     /// Returns [`RepositoryError`] on backend failure.
     fn release_category(&self, fingerprint: &Fingerprint) -> Result<bool, RepositoryError>;
 
+    /// The transaction stored under `fingerprint`, if one is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure or a corrupt row.
+    fn find(&self, fingerprint: &Fingerprint) -> Result<Option<Transaction>, RepositoryError>;
+
+    /// Put `transaction` in the place of the row stored under `previous`,
+    /// reporting whether that row was there.
+    ///
+    /// Editing a transaction changes what it is, and so changes its
+    /// [`Fingerprint`]: there is no update that keeps the same identity. The
+    /// two halves must be applied together, or a failure would leave the
+    /// ledger with neither row. Implementations must refuse to overwrite a
+    /// different transaction that already carries the new identity, and must
+    /// leave nothing behind when they refuse.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure, which includes another
+    /// row already holding the new fingerprint.
+    fn replace(
+        &self,
+        previous: &Fingerprint,
+        transaction: &Transaction,
+    ) -> Result<bool, RepositoryError>;
+
+    /// Delete the transaction stored under `fingerprint`, reporting whether
+    /// one was there.
+    ///
+    /// Named apart from [`CategoryRuleRepository::remove`], which forgets a
+    /// rule, because one store implements both.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure.
+    fn remove_transaction(&self, fingerprint: &Fingerprint) -> Result<bool, RepositoryError>;
+
     /// Apply `alias` to transactions already stored, returning how many
     /// changed.
     ///

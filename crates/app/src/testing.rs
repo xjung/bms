@@ -201,6 +201,45 @@ impl TransactionRepository for FakeTransactionRepository {
         Ok(released)
     }
 
+    fn find(&self, fingerprint: &Fingerprint) -> Result<Option<Transaction>, RepositoryError> {
+        Ok(lock(&self.stored)
+            .iter()
+            .find(|stored| stored.fingerprint() == fingerprint)
+            .cloned())
+    }
+
+    fn replace(
+        &self,
+        previous: &Fingerprint,
+        transaction: &Transaction,
+    ) -> Result<bool, RepositoryError> {
+        let mut stored = lock(&self.stored);
+        let Some(at) = stored
+            .iter()
+            .position(|kept| kept.fingerprint() == previous)
+        else {
+            return Ok(false);
+        };
+        if stored
+            .iter()
+            .enumerate()
+            .any(|(index, kept)| index != at && kept.fingerprint() == transaction.fingerprint())
+        {
+            return Err(RepositoryError::Backend(
+                "another transaction already carries that identity".to_owned(),
+            ));
+        }
+        stored[at] = transaction.clone();
+        Ok(true)
+    }
+
+    fn remove_transaction(&self, fingerprint: &Fingerprint) -> Result<bool, RepositoryError> {
+        let mut stored = lock(&self.stored);
+        let before = stored.len();
+        stored.retain(|kept| kept.fingerprint() != fingerprint);
+        Ok(stored.len() < before)
+    }
+
     fn relabel(&self, alias: &CategoryAlias) -> Result<usize, RepositoryError> {
         let key = alias.key();
         Ok(self.rewrite(

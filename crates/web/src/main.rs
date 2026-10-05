@@ -21,7 +21,7 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::IntoResponse;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use bms_adapters::SqliteStore;
 use clap::Parser;
 use time::UtcOffset;
@@ -124,12 +124,17 @@ fn router(state: AppState) -> Router {
         .route("/api/transactions.csv", get(api::export))
         .route("/api/transactions/category", post(api::pin_category))
         .route("/api/transactions/manual", post(api::add_transaction))
+        .route(
+            "/api/transactions/{fingerprint}",
+            put(api::edit_transaction).delete(api::remove_transaction),
+        )
         .route("/api/backup", post(api::backup))
         .route(
             "/api/import",
             post(api::import).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
         )
         .route("/api/categories", get(api::categories))
+        .route("/api/descriptions", get(api::descriptions))
         .route("/api/categories/rename", post(api::rename_category))
         .route("/api/categories/remove", post(api::remove_category))
         .route("/api/rules", get(api::rules).post(api::set_rule))
@@ -246,12 +251,47 @@ mod tests {
 
     /// A POST of `payload` to `uri`.
     fn post(uri: &str, payload: &str) -> Request<Body> {
+        sent("POST", uri, payload)
+    }
+
+    /// A PUT of `payload` to `uri`.
+    fn put(uri: &str, payload: &str) -> Request<Body> {
+        sent("PUT", uri, payload)
+    }
+
+    /// A DELETE of `uri`.
+    fn delete(uri: &str) -> Request<Body> {
         Request::builder()
-            .method("POST")
+            .method("DELETE")
+            .uri(uri)
+            .body(Body::empty())
+            .expect("the request is well formed")
+    }
+
+    /// A request carrying a JSON body.
+    fn sent(method: &str, uri: &str, payload: &str) -> Request<Body> {
+        Request::builder()
+            .method(method)
             .uri(uri)
             .header("content-type", "application/json")
             .body(Body::from(payload.to_owned()))
             .expect("the request is well formed")
+    }
+
+    /// The row added by hand that the editing tests work on.
+    const BY_HAND: &str = r#"{"date":"03/10/2026","source":"Наличные","description":"Рынок",
+        "category":"Продукты","kind":"expense","amount":"12,50","currency":"EUR"}"#;
+
+    /// Add [`BY_HAND`] and answer with its fingerprint.
+    async fn written_by_hand(router: &Router) -> String {
+        let (status, body) = call(router.clone(), post("/api/transactions/manual", BY_HAND)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let row: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(row["manual"], true, "the page needs to know it may edit it");
+        row["fingerprint"]
+            .as_str()
+            .expect("a fingerprint")
+            .to_owned()
     }
 
     #[tokio::test]
@@ -590,6 +630,153 @@ NOI
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(again.contains("already stored"), "{again}");
+    }
+
+    #[tokio::test]
+    async fn a_row_added_by_hand_can_be_corrected_and_taken_out_again() {
+        let router = served();
+        let fingerprint = written_by_hand(&router).await;
+
+        let (status, body) = call(
+            router.clone(),
+            put(
+                &format!("/api/transactions/{fingerprint}"),
+                r#"{"date":"03/10/2026","source":"Наличные","description":"Рынок, зелень",
+                    "category":"Продукты","kind":"expense","amount":"125,00","currency":"EUR"}"#,
+            ),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let corrected: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(corrected["amount"]["text"], "-125.00");
+        assert_eq!(corrected["description"], "Рынок, зелень");
+        assert_eq!(corrected["manual"], true);
+        let now = corrected["fingerprint"].as_str().expect("a fingerprint");
+        assert_ne!(now, fingerprint, "a correction changes what the row is");
+
+        // The ledger holds the correction and nothing else.
+        let (_, listed) = call(router.clone(), get("/api/transactions")).await;
+        assert!(listed.contains("Рынок, зелень"), "{listed}");
+        assert_eq!(listed.matches("Рынок").count(), 1, "{listed}");
+
+        // The old fingerprint names nothing now, which is a stale page rather
+        // than a bad request.
+        let (status, body) = call(
+            router.clone(),
+            delete(&format!("/api/transactions/{fingerprint}")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+        let (status, body) =
+            call(router.clone(), delete(&format!("/api/transactions/{now}"))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains("Рынок, зелень"), "it names what is gone");
+        let (_, listed) = call(router, get("/api/transactions")).await;
+        assert!(!listed.contains("Рынок"), "{listed}");
+    }
+
+    #[tokio::test]
+    async fn a_row_a_bank_exported_is_not_editable() {
+        let router = served();
+        let (_, body) = call(router.clone(), get("/api/transactions")).await;
+        let rows: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(rows[0]["manual"], false);
+        let imported = rows[0]["fingerprint"].as_str().expect("a fingerprint");
+
+        let (changed, said) = call(
+            router.clone(),
+            put(&format!("/api/transactions/{imported}"), BY_HAND),
+        )
+        .await;
+        let (removed, _) = call(
+            router.clone(),
+            delete(&format!("/api/transactions/{imported}")),
+        )
+        .await;
+
+        assert_eq!(changed, StatusCode::BAD_REQUEST);
+        assert_eq!(removed, StatusCode::BAD_REQUEST);
+        assert!(said.contains("came from a statement"), "{said}");
+        // And it is still there.
+        let (_, listed) = call(router, get("/api/transactions")).await;
+        assert!(listed.contains("MARKETPAY"), "{listed}");
+    }
+
+    #[tokio::test]
+    async fn correcting_a_row_into_one_that_exists_is_refused() {
+        let router = served();
+        let first = written_by_hand(&router).await;
+        call(
+            router.clone(),
+            post(
+                "/api/transactions/manual",
+                r#"{"date":"03/10/2026","source":"Наличные","description":"Кофе",
+                    "kind":"expense","amount":"3,00","currency":"EUR"}"#,
+            ),
+        )
+        .await;
+
+        let (status, body) = call(
+            router.clone(),
+            put(
+                &format!("/api/transactions/{first}"),
+                r#"{"date":"03/10/2026","source":"Наличные","description":"Кофе",
+                    "kind":"expense","amount":"3,00","currency":"EUR"}"#,
+            ),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.contains("already stored"), "{body}");
+        // Neither row was lost in the refusing.
+        let (_, listed) = call(router, get("/api/transactions")).await;
+        assert!(
+            listed.contains("Рынок") && listed.contains("Кофе"),
+            "{listed}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_descriptions_behind_a_label_are_what_a_split_asks_about() {
+        let router = served();
+        // Two rows carrying one bank label, as a statement would leave them.
+        for (description, amount) in [("Ольга П.", "20,00"), ("Между своими счетами", "5,00")]
+        {
+            call(
+                router.clone(),
+                post(
+                    "/api/transactions/manual",
+                    &format!(
+                        r#"{{"date":"03/10/2026","source":"demo","description":"{description}",
+                            "category":"Переводы","kind":"income","amount":"{amount}",
+                            "currency":"EUR"}}"#
+                    ),
+                ),
+            )
+            .await;
+        }
+
+        let (status, body) = call(
+            router,
+            get("/api/descriptions?label=%D0%BF%D0%B5%D1%80%D0%B5%D0%B2%D0%BE%D0%B4%D1%8B"),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let usage: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        let descriptions: Vec<&str> = usage
+            .as_array()
+            .expect("an array")
+            .iter()
+            .map(|entry| entry["description"].as_str().expect("a description"))
+            .collect();
+        assert_eq!(descriptions.len(), 2, "{body}");
+        assert!(descriptions.contains(&"Ольга П."), "{body}");
+        // The label is folded, so the spelling the page shows finds the rows.
+        assert_eq!(usage[0]["totals"][0]["currency"], "EUR");
+        assert!(usage[0]["transactions"].as_u64().is_some());
     }
 
     #[tokio::test]
