@@ -248,7 +248,7 @@ mod tests {
 
     fn transaction() -> Transaction {
         Transaction::builder(
-            Source::CardBank,
+            Source::demo(),
             datetime!(2026-07-19 10:15:00),
             Money::from_minor_units(-2000, currency("EUR")),
             "MARKETPAY*FRESH",

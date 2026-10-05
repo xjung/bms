@@ -126,11 +126,11 @@ impl ParserRegistry {
 
     /// The parser for `source`, if one is registered.
     #[must_use]
-    pub fn get(&self, source: Source) -> Option<&dyn StatementParser> {
-        // Linear search over a handful of parsers beats hashing a two-variant key.
+    pub fn get(&self, source: &Source) -> Option<&dyn StatementParser> {
+        // Linear search over a handful of parsers beats hashing a short key.
         self.parsers
             .iter()
-            .find(|parser| parser.source() == source)
+            .find(|parser| &parser.source() == source)
             .map(Box::as_ref)
     }
 }
@@ -198,8 +198,8 @@ impl<'a> ImportStatements<'a> {
         }
         let parser = self
             .parsers
-            .get(source)
-            .ok_or(ImportError::MissingParser(source))?;
+            .get(&source)
+            .ok_or_else(|| ImportError::MissingParser(source.clone()))?;
 
         self.progress
             .start(paths.len() as u64, &format!("parsing {source} statements"));
@@ -306,7 +306,7 @@ mod tests {
 
     impl StatementParser for StubParser {
         fn source(&self) -> Source {
-            self.0
+            self.0.clone()
         }
 
         fn parse(&self, bytes: &[u8]) -> Result<ParsedStatement, ParseError> {
@@ -318,7 +318,7 @@ mod tests {
                 .iter()
                 .map(|byte| {
                     Transaction::builder(
-                        self.0,
+                        self.0.clone(),
                         datetime!(2026-07-18 9:52:26),
                         Money::from_minor_units(i64::from(*byte), currency),
                         format!("row {byte}"),
@@ -334,7 +334,7 @@ mod tests {
     }
 
     fn registry() -> ParserRegistry {
-        ParserRegistry::new().with(Box::new(StubParser(Source::BankT)))
+        ParserRegistry::new().with(Box::new(StubParser(Source::sample())))
     }
 
     #[test]
@@ -349,7 +349,7 @@ mod tests {
 
         let report = import
             .execute(
-                Source::BankT,
+                Source::sample(),
                 &[PathBuf::from("a.csv"), PathBuf::from("b.csv")],
             )
             .expect("stubs succeed");
@@ -370,10 +370,10 @@ mod tests {
         let import = ImportStatements::new(&reader, &parsers, &repository, &SilentProgress);
 
         let first = import
-            .execute(Source::BankT, &[PathBuf::from("a.csv")])
+            .execute(Source::sample(), &[PathBuf::from("a.csv")])
             .expect("first run");
         let second = import
-            .execute(Source::BankT, &[PathBuf::from("a.csv")])
+            .execute(Source::sample(), &[PathBuf::from("a.csv")])
             .expect("second run");
 
         assert_eq!((first.inserted, first.duplicates), (2, 0));
@@ -392,7 +392,7 @@ mod tests {
 
         let report = import
             .execute(
-                Source::BankT,
+                Source::sample(),
                 &[
                     PathBuf::from("good.csv"),
                     PathBuf::from("bad.csv"),
@@ -418,12 +418,12 @@ mod tests {
         let import = ImportStatements::new(&reader, &parsers, &repository, &SilentProgress);
 
         assert!(matches!(
-            import.execute(Source::BankT, &[]),
+            import.execute(Source::sample(), &[]),
             Err(ImportError::NoInput)
         ));
         assert!(matches!(
-            import.execute(Source::CardBank, &[PathBuf::from("a.txt")]),
-            Err(ImportError::MissingParser(Source::CardBank))
+            import.execute(Source::demo(), &[PathBuf::from("a.txt")]),
+            Err(ImportError::MissingParser(source)) if source == Source::demo()
         ));
     }
 
@@ -444,7 +444,7 @@ mod tests {
             .with_categories(&categorize);
 
         let report = import
-            .execute(Source::BankT, &[PathBuf::from("a.csv")])
+            .execute(Source::sample(), &[PathBuf::from("a.csv")])
             .expect("stubs succeed");
 
         let categories = report.categories.expect("the categoriser ran");

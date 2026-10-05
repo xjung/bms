@@ -9,9 +9,9 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use bms_app::{
-    CategoryRuleRepository, CategoryUsage, CategoryVocabularyRepository, DescriptionUsage,
-    RepositoryError, SaveOutcome, SummaryDimension, SummaryQuery, SummaryRow, TransactionQuery,
-    TransactionRepository,
+    BackupRepository, CategoryRuleRepository, CategoryUsage, CategoryVocabularyRepository,
+    DescriptionUsage, RepositoryError, SaveOutcome, SummaryDimension, SummaryQuery, SummaryRow,
+    TransactionQuery, TransactionRepository,
 };
 use bms_domain::{
     Category, CategoryAlias, CategoryRule, Currency, Fingerprint, Matching, Mcc, Money, Pattern,
@@ -224,6 +224,13 @@ INSERT INTO category_aliases (label_key, label, name_key, decided_at)
 VALUES (?1, ?2, ?3, datetime('now'))
 ON CONFLICT (label_key) DO UPDATE
 SET label = ?2, name_key = ?3, decided_at = datetime('now')";
+
+/// Write the whole database to another file.
+///
+/// `VACUUM INTO` rather than a file copy: it runs inside a read transaction,
+/// so the copy is consistent even while the page is being used, it folds the
+/// write-ahead log in, and it refuses to overwrite an existing file.
+const BACKUP: &str = "VACUUM INTO ?1";
 
 /// Apply a rule to stored transactions, leaving rows that already match alone.
 ///
@@ -569,6 +576,16 @@ impl TransactionRepository for SqliteStore {
     }
 }
 
+impl BackupRepository for SqliteStore {
+    fn backup(&self, path: &Path) -> Result<(), RepositoryError> {
+        let connection = self.lock()?;
+        connection
+            .execute(BACKUP, params![path.to_string_lossy()])
+            .map_err(backend)?;
+        Ok(())
+    }
+}
+
 impl CategoryVocabularyRepository for SqliteStore {
     fn categories(&self) -> Result<Vec<Category>, RepositoryError> {
         let connection = self.lock()?;
@@ -786,7 +803,7 @@ fn filter_clause(query: &TransactionQuery) -> (String, Vec<Value>) {
         clauses.push("occurred_at <= ?".to_owned());
         values.push(Value::Text(datetime::format(to)));
     }
-    if let Some(source) = query.source {
+    if let Some(source) = &query.source {
         clauses.push("source = ?".to_owned());
         values.push(Value::Text(source.as_str().to_owned()));
     }

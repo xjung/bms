@@ -7,6 +7,7 @@
 
 pub mod categorize;
 pub mod import;
+pub mod maintain;
 pub mod ports;
 pub mod query;
 pub mod review;
@@ -21,12 +22,14 @@ pub use import::{
     FileReport, ImportError, ImportReport, ImportStatements, ParserRegistry, StatementError,
     StatementSummary,
 };
+pub use maintain::{AddTransaction, BackupDatabase, Entry, EntryError};
 pub use ports::{
-    CategoryAnswer, CategoryPrompt, CategoryRequest, CategoryRuleRepository, CategoryUsage,
-    CategoryVocabularyRepository, DescriptionUsage, LabelDecision, LabelReview, ParseError,
-    ParsedStatement, ProgressReporter, PromptError, ReaderError, RepositoryError, RequestContext,
-    SaveOutcome, SilentProgress, SilentPrompt, SkippedRecord, StatementParser, StatementReader,
-    SummaryDimension, SummaryQuery, SummaryRow, TransactionQuery, TransactionRepository,
+    BackupRepository, CategoryAnswer, CategoryPrompt, CategoryRequest, CategoryRuleRepository,
+    CategoryUsage, CategoryVocabularyRepository, DescriptionUsage, LabelDecision, LabelReview,
+    ParseError, ParsedStatement, ProgressReporter, PromptError, ReaderError, RepositoryError,
+    RequestContext, SaveOutcome, SilentProgress, SilentPrompt, SkippedRecord, StatementParser,
+    StatementReader, SummaryDimension, SummaryQuery, SummaryRow, TransactionQuery,
+    TransactionRepository,
 };
 pub use query::{QueryTransactions, SummaryReport};
 pub use review::{

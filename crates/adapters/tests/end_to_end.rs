@@ -180,10 +180,10 @@ fn import_samples(database: &Path) -> (usize, usize) {
     let import = ImportStatements::new(&reader, &parsers, &repository, &SilentProgress);
 
     let sample = import
-        .execute(Source::BankT, &[example("sample_statement.csv")])
+        .execute(Source::sample(), &[example("sample_statement.csv")])
         .expect("the BankT sample imports");
     let demo = import
-        .execute(Source::CardBank, &[example("BankA-Bank.txt")])
+        .execute(Source::demo(), &[example("BankA-Bank.txt")])
         .expect("the BankA-Bank sample imports");
 
     assert!(sample.is_complete() && demo.is_complete());
@@ -211,7 +211,7 @@ fn importing_the_samples_twice_stores_them_once() {
         .expect("listing works");
     assert_eq!(stored.len(), 148);
     // Newest first, across both banks.
-    assert_eq!(stored[0].source(), Source::CardBank);
+    assert_eq!(stored[0].source(), &Source::demo());
     assert_eq!(stored[0].amount().to_string(), "-0.67 EUR");
     assert_eq!(stored[147].amount().to_string(), "0.00 EUR");
 }
@@ -337,7 +337,7 @@ fn import_sample(database: &Path, prompt: &dyn CategoryPrompt) -> bms_app::Impor
     let categorize = CategorizeTransactions::new(&repository, &repository, &repository, prompt);
     ImportStatements::new(&reader, &parsers, &repository, &SilentProgress)
         .with_categories(&categorize)
-        .execute(Source::BankT, &[example("sample_statement.csv")])
+        .execute(Source::sample(), &[example("sample_statement.csv")])
         .expect("the BankT sample imports")
 }
 
@@ -349,7 +349,7 @@ fn import_demo(database: &TempDatabase, prompt: &dyn CategoryPrompt) -> bms_app:
     let categorize = CategorizeTransactions::new(&repository, &repository, &repository, prompt);
     ImportStatements::new(&reader, &parsers, &repository, &SilentProgress)
         .with_categories(&categorize)
-        .execute(Source::CardBank, &[database.statement()])
+        .execute(Source::demo(), &[database.statement()])
         .expect("the statement imports")
 }
 
@@ -589,7 +589,7 @@ fn reviewing_the_sample_labels_settles_them_for_good() {
     assert!(
         stored
             .iter()
-            .filter(|row| row.source() == Source::CardBank)
+            .filter(|row| row.source() == &Source::demo())
             .all(|row| row.category().is_none()),
         "the BankA rows are still uncategorised, having never been asked about"
     );

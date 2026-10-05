@@ -25,6 +25,10 @@ cargo build --release
 ./target/release/bms categories rename Супермаркеты Продукты   # a label, or a category
 ./target/release/bms categories remove Продукты                # or one label of it
 
+# Keep a copy before anything clever
+./target/release/bms backup                  # bms_YYYYMMDD_HHMM.sqlite, beside the database
+./target/release/bms backup --into ~/backups
+
 # Rules: what a particular merchant means
 ./target/release/bms rules list
 ./target/release/bms rules set "MARKETPAY*FRESH" Путешествия
@@ -92,6 +96,10 @@ currency.
 
 Timestamps are wall-clock, stored as `YYYY-MM-DD HH:MM:SS` text, which sorts
 chronologically and lets SQLite range-filter and group by month directly.
+
+A bank is any short label, not a fixed list: `sample` and `demo` are the two with
+a parser, and a row added by hand can come from `наличные` or a bank this
+program cannot read, and still be filtered and grouped like the rest.
 
 Four tables: `transactions`, `category_rules` (description or pattern to
 category), `categories` (the approved vocabulary) and `category_aliases` (bank
@@ -298,33 +306,61 @@ cargo build --release && ./target/release/bms-web --db bms.db
 `--db` defaults to `./bms.db` and is created if it is missing, so a mistyped
 path serves an empty page rather than an error.
 
-**Import** and **Export** sit in the corner. Import asks which bank the file
+**Backup DB**, **Import** and **Export** sit in the corner; Backup DB runs the
+same copy `bms backup` does and names the file after the minute it was taken.
+
+**Add a transaction** sits over the ledger, where the rows are, and opens a
+small form for what no statement carries — cash, or a bank with no export:
+date, bank, direction, amount (always positive; the direction decides the
+sign), currency, category and description. The row is fingerprinted like any
+other, so adding it twice adds it once. Import asks which bank the file
 came from and runs the same use case `bms import` does, reporting what it
 stored, what it skipped and which descriptions nobody has decided about yet —
 it cannot ask, so it reports. Export writes the rows the current filters
 select to a `;`-separated CSV with a byte order mark, which is what a
 spreadsheet in a comma-decimal locale opens without being argued with.
 
-Four views, one filter panel:
+Three views, one filter panel:
 
-* **Transactions** — the ledger, newest first.
+* **Transactions** — the ledger, newest first, with **Add a transaction** over
+  it.
 * **Report** — the same rows grouped by category, month or bank, with a total
   per currency and a bar for each group's share of the spending.
-* **Rules** — the category map: add a description or a pattern, forget one,
-  see which is which.
-* **Categories** — approved categories with what they cost and how many labels
-  fold onto them, the labels still waiting for review, and the same rename that
-  `bms categories rename` performs.
+* **Categories** — two halves of one subject, a tab each: the categories
+  themselves, with what they cost, how many labels fold onto them and which
+  labels are still waiting for a decision; and the rules that decide them,
+  since a rule is a sentence about a category rather than a subject of its
+  own.
 
-Clicking a category in the ledger edits it in place. What it writes is the
-rule for that *description*, which is the same decision the import question and
-`bms rules set` write: it moves every transaction sharing the description and
-every import after it, and the reply says how many rows moved. A category
-belongs to a merchant here, not to a row.
+Clicking a category in the ledger opens a small editor floating above the row —
+above, rather than inside the cell, so no column changes width and the table
+under it stays where the reader left it. A click anywhere else, or Escape,
+closes it. It offers the two things that can be meant by editing a category:
 
-The filters are period, category, currency, bank, direction, the bank's own
-"leave this out of analytics" flag, and a list of descriptions to exclude — one
-per line, a row matching any of them is left out. The period boxes are the
+* **for "«description»"** writes the rule for that description — the same
+  decision the import question and `bms rules set` write. It moves every
+  transaction sharing the description and every import after it.
+* **only this row** pins the category to that one transaction. No rule touches
+  it again; renaming the category still moves it, because that is the same
+  category under a new name rather than a new decision. A pinned row wears a
+  dot, and the editor offers to release it.
+
+A category belongs to a merchant here, not to a row — pinning is the deliberate
+exception, and it exists for the case no rule can get right: the same
+counterparty, the same wording, money returned one week and paid for a service
+the next.
+
+The filters are period, category, currency, bank and direction — the last as a
+switch, since any, expense and income are all of them — and a **leave out**
+panel of two exclusions: categories, and descriptions containing any of a list
+of words. (The bank's own "not in my analytics" flag is still a filter on the
+command line, `--analytics-only`; the exclusions cover it on the page.)
+
+The first two are lists of chips: type a value, Enter adds it, `×` takes it off
+again, and anything still in the box when you press Apply is added rather than
+dropped. Categories only accept a name the database knows — so an exclusion
+always excludes something — while descriptions accept any words, since that is
+what "contains" means. The period boxes are the
 browser's own date control, so they read and write dates in whatever order the
 reader's system prefers; the API behind them also accepts `dd.mm.yyyy` and
 `dd/mm/yyyy`, the way the command line does. That last one is what keeps a
@@ -338,6 +374,11 @@ report about spending from being a report about money moved:
 Filters apply to both the ledger and the report, so a period narrowed in one is
 narrowed in the other. The view lives in the address (`#report`), so reloading
 and the back button land where you were.
+
+The page is in Russian when the browser asks for Russian, and in English
+otherwise. Only the page speaks both: what the server says about a malformed
+request stays English, because it is a diagnostic about the request rather than
+prose for a reader.
 
 Light, dark and system themes; the toggle in the corner cycles them and
 remembers the choice in the browser. The page is Pico CSS with a stylesheet of
@@ -445,7 +486,7 @@ silently wrong:
 ## Development
 
 ```sh
-cargo test --workspace          # 192 tests: unit, sample-file and end-to-end
+cargo test --workspace          # 207 tests: unit, sample-file and end-to-end
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 cargo doc --workspace --no-deps

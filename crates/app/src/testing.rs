@@ -55,7 +55,7 @@ pub fn dated_transaction(
 ) -> Transaction {
     let currency = Currency::new("EUR").expect("EUR is a valid code");
     Transaction::builder(
-        Source::CardBank,
+        Source::demo(),
         occurred_at,
         Money::from_minor_units(-2000, currency),
         description,

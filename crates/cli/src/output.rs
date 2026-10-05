@@ -518,7 +518,7 @@ mod tests {
     #[test]
     fn transactions_gain_an_original_column_only_when_needed() {
         let plain = Transaction::builder(
-            Source::BankT,
+            Source::sample(),
             datetime!(2026-08-11 18:45:00),
             Money::from_minor_units(-62_492, currency("RUB")),
             "Магазин 21",
@@ -526,7 +526,7 @@ mod tests {
         .category(Some("Супермаркеты".to_owned()))
         .build();
         let foreign = Transaction::builder(
-            Source::CardBank,
+            Source::demo(),
             datetime!(2026-07-19 10:15:00),
             Money::from_minor_units(-2000, currency("EUR")),
             "MARKETPAY",

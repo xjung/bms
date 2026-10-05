@@ -60,6 +60,16 @@ pub enum Command {
     /// Inspect and edit the description to category rules.
     #[command(subcommand)]
     Rules(RulesCommand),
+    /// Copy the database to `bms_YYYYMMDD_HHMM.sqlite`.
+    Backup(BackupArgs),
+}
+
+/// Arguments of `bms backup`.
+#[derive(Debug, Args)]
+pub struct BackupArgs {
+    /// Directory to write the copy into; the database's own by default.
+    #[arg(long, value_name = "DIR")]
+    pub into: Option<PathBuf>,
 }
 
 /// Operations on the approved category vocabulary.
@@ -120,9 +130,9 @@ pub enum RulesCommand {
 /// Arguments of `bms import`.
 #[derive(Debug, Args)]
 pub struct ImportArgs {
-    /// Bank that produced the files.
-    #[arg(short, long, value_enum)]
-    pub source: SourceArg,
+    /// Bank that produced the files: `sample` or `demo`.
+    #[arg(short, long, value_name = "BANK", value_parser = parse_source)]
+    pub source: Source,
 
     /// Statement files: `.csv` for BankT, `.txt` for BankA-Bank.
     #[arg(required = true, value_name = "FILE")]
@@ -170,9 +180,9 @@ pub struct FilterArgs {
     #[arg(long, value_name = "DATE", value_parser = parse_end)]
     pub to: Option<PrimitiveDateTime>,
 
-    /// Only transactions from this bank.
-    #[arg(long, value_enum)]
-    pub source: Option<SourceArg>,
+    /// Only transactions from this bank, including one named by hand.
+    #[arg(long, value_name = "BANK", value_parser = parse_source)]
+    pub source: Option<Source>,
 
     /// Only transactions with this category, matched ignoring case.
     #[arg(long, value_name = "NAME")]
@@ -208,7 +218,7 @@ impl FilterArgs {
         TransactionQuery {
             from: self.from,
             to: self.to,
-            source: self.source.map(Source::from),
+            source: self.source.clone(),
             category: self.category.clone(),
             currency: self.currency,
             kind: self.kind.map(TransactionKind::from),
@@ -216,24 +226,6 @@ impl FilterArgs {
             exclude_descriptions: self.excluded.clone(),
             analytics_only: self.analytics_only,
             limit,
-        }
-    }
-}
-
-/// Bank selector, mirroring [`Source`] as a command line value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum SourceArg {
-    /// BankT `.csv` export.
-    Sample,
-    /// BankA-Bank `.txt` export.
-    BankA,
-}
-
-impl From<SourceArg> for Source {
-    fn from(value: SourceArg) -> Self {
-        match value {
-            SourceArg::Sample => Self::BankT,
-            SourceArg::BankA => Self::CardBank,
         }
     }
 }
@@ -275,6 +267,18 @@ impl From<GroupByArg> for SummaryDimension {
             GroupByArg::Source => Self::Source,
         }
     }
+}
+
+/// Parse the name of a bank.
+///
+/// Any label is a source: `bms import` refuses one it has no parser for, but a
+/// filter may well name a bank whose rows were added by hand.
+///
+/// # Errors
+///
+/// Returns a message if `text` is blank.
+fn parse_source(text: &str) -> Result<Source, String> {
+    Source::new(text).map_err(|error| error.to_string())
 }
 
 /// Parse a currency code.
@@ -410,7 +414,7 @@ mod tests {
 
         assert_eq!(query.from, Some(datetime!(2026-07-01 0:00:00)));
         assert_eq!(query.to, Some(datetime!(2026-07-31 23:59:59)));
-        assert_eq!(query.source, Some(Source::CardBank));
+        assert_eq!(query.source, Some(Source::demo()));
         assert_eq!(query.category.as_deref(), Some("Супермаркеты"));
         assert_eq!(
             query.currency.map(|code| code.to_string()),
@@ -504,6 +508,6 @@ mod tests {
             panic!("expected the import command")
         };
         assert_eq!(args.files.len(), 2);
-        assert_eq!(Source::from(args.source), Source::BankT);
+        assert_eq!(args.source, Source::sample());
     }
 }

@@ -359,6 +359,21 @@ pub struct DescriptionUsage {
     pub totals: Vec<Money>,
 }
 
+/// Persistence port for copying the database somewhere safe.
+pub trait BackupRepository: Send + Sync {
+    /// Write a consistent copy of the whole database to `path`.
+    ///
+    /// Implementations must not overwrite a file that is already there, and
+    /// must produce a copy that can be opened on its own — copying the file
+    /// behind the program's back would miss whatever is still in the
+    /// write-ahead log.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] if the copy cannot be written.
+    fn backup(&self, path: &Path) -> Result<(), RepositoryError>;
+}
+
 /// Persistence port for the approved category vocabulary.
 pub trait CategoryVocabularyRepository: Send + Sync {
     /// Every approved category, ordered by name.

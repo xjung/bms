@@ -6,6 +6,7 @@ use std::str::FromStr;
 use thiserror::Error;
 use time::PrimitiveDateTime;
 
+use crate::category::label_key;
 use crate::datetime;
 use crate::money::Money;
 
@@ -29,26 +30,81 @@ pub enum TransactionError {
     InvalidFingerprint(String),
 }
 
-/// The bank whose statement a transaction came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Source {
-    /// BankT (WalletT) `.csv` export.
-    BankT,
-    /// BankA-Bank `.txt` export.
-    CardBank,
-}
+/// Where a transaction came from.
+///
+/// The two banks with a parser are not the only answer: a row added by hand
+/// may come from a wallet, a cash box or a bank this program cannot read yet,
+/// and refusing to name it would push that fact into the description where no
+/// filter could find it. So a source is any short label, folded the way every
+/// other label in this program is, with the parsers' own names as constants.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Source(String);
 
 impl Source {
-    /// Every supported source, for CLI help and exhaustive iteration.
-    pub const ALL: [Self; 2] = [Self::BankT, Self::CardBank];
+    /// BankT (WalletT) `.csv` exports.
+    pub const WALLET: &'static str = "sample";
+
+    /// BankA-Bank `.txt` exports.
+    pub const BankA: &'static str = "demo";
+
+    /// The banks this build can parse, for CLI help and the page's filters.
+    #[must_use]
+    pub fn parsed() -> [Self; 2] {
+        [Self::sample(), Self::demo()]
+    }
+
+    /// BankT.
+    #[must_use]
+    pub fn sample() -> Self {
+        Self(Self::WALLET.to_owned())
+    }
+
+    /// BankA-Bank.
+    #[must_use]
+    pub fn demo() -> Self {
+        Self(Self::BankA.to_owned())
+    }
+
+    /// Name a source.
+    ///
+    /// Spellings a person is likely to type for either parsed bank fold onto
+    /// its constant, so `WalletT` and `sample` are one source rather than two.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransactionError::UnknownSource`] if `label` is blank.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use bms_domain::Source;
+    /// assert_eq!(Source::new("WalletT")?, Source::sample());
+    /// assert_eq!(Source::new(" Wallet ")?.as_str(), "wallet");
+    /// assert!(Source::new("  ").is_err());
+    /// # Ok::<(), bms_domain::TransactionError>(())
+    /// ```
+    pub fn new(label: &str) -> Result<Self, TransactionError> {
+        let folded = label_key(label);
+        if folded.is_empty() {
+            return Err(TransactionError::UnknownSource(label.to_owned()));
+        }
+        Ok(Self(match folded.as_str() {
+            "sample" | "wallet-t" => Self::WALLET.to_owned(),
+            "demo-bank" | "demobank" => Self::BankA.to_owned(),
+            _ => folded,
+        }))
+    }
 
     /// The stable identifier used on the command line and in the database.
     #[must_use]
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Self::BankT => "sample",
-            Self::CardBank => "demo",
-        }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Whether this is a bank the program has a parser for.
+    #[must_use]
+    pub fn is_parsed(&self) -> bool {
+        matches!(self.0.as_str(), Self::WALLET | Self::BankA)
     }
 }
 
@@ -62,12 +118,7 @@ impl FromStr for Source {
     type Err = TransactionError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        // Accept the spellings a user is likely to type for either bank.
-        match value.trim().to_ascii_lowercase().as_str() {
-            "sample" | "sample" | "wallet-t" => Ok(Self::BankT),
-            "demo" | "demo-bank" | "demobank" => Ok(Self::CardBank),
-            _ => Err(TransactionError::UnknownSource(value.to_owned())),
-        }
+        Self::new(value)
     }
 }
 
@@ -261,10 +312,10 @@ impl Transaction {
         &self.fingerprint
     }
 
-    /// Bank the line came from.
+    /// Where the line came from.
     #[must_use]
-    pub const fn source(&self) -> Source {
-        self.source
+    pub fn source(&self) -> &Source {
+        &self.source
     }
 
     /// Account name, when the statement names one.
@@ -543,7 +594,7 @@ mod tests {
     fn builder() -> TransactionBuilder {
         let eur = Currency::new("EUR").expect("valid code");
         Transaction::builder(
-            Source::CardBank,
+            Source::demo(),
             datetime!(2026-07-18 9:52:26),
             Money::from_minor_units(5000, eur),
             "BankA-BANK P2P",
@@ -555,7 +606,7 @@ mod tests {
         let eur = Currency::new("EUR").expect("valid code");
         assert_eq!(builder().build().kind(), TransactionKind::Income);
         let expense = Transaction::builder(
-            Source::BankT,
+            Source::sample(),
             datetime!(2026-08-11 18:45:00),
             Money::from_minor_units(-62_492, eur),
             "Monetka",
@@ -631,9 +682,17 @@ mod tests {
 
     #[test]
     fn sources_parse_from_user_spellings() {
-        assert_eq!("BankT".parse::<Source>(), Ok(Source::BankT));
-        assert_eq!("  demo ".parse::<Source>(), Ok(Source::CardBank));
-        assert!("bank-s".parse::<Source>().is_err());
+        assert_eq!("BankT".parse::<Source>(), Ok(Source::sample()));
+        assert_eq!("  demo ".parse::<Source>(), Ok(Source::demo()));
+        assert!(Source::sample().is_parsed() && Source::demo().is_parsed());
+
+        // A bank with no parser is still a source: a row added by hand has to
+        // be able to say where it came from.
+        let other = "  Банкбанк ".parse::<Source>().expect("a filled name");
+        assert_eq!(other.as_str(), "банк-с");
+        assert!(!other.is_parsed());
+        assert_eq!("Cash".parse::<Source>(), "  cash  ".parse::<Source>());
+        assert!("   ".parse::<Source>().is_err());
     }
 
     #[test]

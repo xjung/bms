@@ -10,20 +10,23 @@ mod output;
 mod progress;
 mod prompt;
 
+use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use bms_adapters::{CardTextParser, FileStatementReader, SqliteStore, WalletCsvParser};
 use bms_app::{
-    CategorizeTransactions, CategoryPrompt, ImportStatements, ManageRules, ParserRegistry,
-    QueryTransactions, ReviewCategories, SilentPrompt, SummaryQuery, TransactionRepository,
+    BackupDatabase, CategorizeTransactions, CategoryPrompt, ImportStatements, ManageRules,
+    ParserRegistry, QueryTransactions, ReviewCategories, SilentPrompt, SummaryQuery,
+    TransactionRepository,
 };
 use bms_domain::Matching;
 use clap::Parser;
+use time::OffsetDateTime;
 use tracing_subscriber::EnvFilter;
 
 use crate::cli::{
-    CategoriesCommand, Cli, Command, ImportArgs, ListArgs, RulesCommand, SummaryArgs,
+    BackupArgs, CategoriesCommand, Cli, Command, ImportArgs, ListArgs, RulesCommand, SummaryArgs,
 };
 use crate::progress::TerminalProgress;
 use crate::prompt::TerminalCategoryPrompt;
@@ -64,6 +67,7 @@ fn run() -> Result<bool> {
         Command::Summary(args) => summary(&store, args).map(|()| true),
         Command::Categories(command) => categories(&store, command).map(|()| true),
         Command::Rules(command) => rules(&store, command).map(|()| true),
+        Command::Backup(args) => backup(&store, &cli.db, args).map(|()| true),
     }
 }
 
@@ -92,7 +96,7 @@ fn import(store: &SqliteStore, args: ImportArgs) -> Result<bool> {
 
     let report = ImportStatements::new(&reader, &parsers, store, &progress)
         .with_categories(&categorize)
-        .execute(args.source.into(), &args.files)
+        .execute(args.source, &args.files)
         .context("importing statements")?;
 
     output::print_import(&report);
@@ -194,6 +198,25 @@ fn rules(store: &SqliteStore, command: RulesCommand) -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// Copy the database beside itself, or into the directory asked for.
+///
+/// # Errors
+///
+/// Returns an error if the copy cannot be written, which includes a backup of
+/// that minute already existing.
+fn backup(store: &SqliteStore, database: &Path, args: BackupArgs) -> Result<()> {
+    let directory = args
+        .into
+        .unwrap_or_else(|| database.parent().unwrap_or(Path::new(".")).to_owned());
+    // Local time, because a backup is named for the moment a person took it.
+    let now = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
+    let written = BackupDatabase::new(store)
+        .write(&directory, now)
+        .with_context(|| format!("writing a backup into `{}`", directory.display()))?;
+    println!("{}", written.display());
     Ok(())
 }
 

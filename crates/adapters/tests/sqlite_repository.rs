@@ -2,8 +2,8 @@
 
 use bms_adapters::SqliteStore;
 use bms_app::{
-    CategoryRuleRepository, CategoryVocabularyRepository, SummaryDimension, SummaryQuery,
-    TransactionQuery, TransactionRepository,
+    BackupRepository, CategoryRuleRepository, CategoryVocabularyRepository, SummaryDimension,
+    SummaryQuery, TransactionQuery, TransactionRepository,
 };
 use bms_domain::{
     Category, CategoryAlias, CategoryRule, Currency, Matching, Mcc, Money, Source, Transaction,
@@ -25,7 +25,7 @@ fn transaction(
     category: &str,
 ) -> Transaction {
     Transaction::builder(
-        Source::BankT,
+        Source::sample(),
         occurred_at,
         Money::from_minor_units(minor_units, currency(code)),
         format!("row {minor_units} {category}"),
@@ -56,7 +56,7 @@ fn described(
     category: Option<&str>,
 ) -> Transaction {
     Transaction::builder(
-        Source::CardBank,
+        Source::demo(),
         occurred_at,
         Money::from_minor_units(-2000, currency("EUR")),
         description,
@@ -83,7 +83,7 @@ fn populated() -> SqliteStore {
             "Супермаркеты",
         ),
         Transaction::builder(
-            Source::CardBank,
+            Source::demo(),
             datetime!(2026-08-15 10:00:00),
             Money::from_minor_units(-2000, currency("EUR")),
             "MARKETPAY*FRESH",
@@ -104,7 +104,7 @@ fn populated() -> SqliteStore {
 fn stores_and_restores_every_field() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
     let original = Transaction::builder(
-        Source::CardBank,
+        Source::demo(),
         datetime!(2026-07-19 10:15:00),
         Money::from_minor_units(-2000, currency("EUR")),
         "MARKETPAY*FRESH",
@@ -182,7 +182,7 @@ fn filters_by_period_source_kind_and_analytics() {
 
     let demo = repository
         .list(&TransactionQuery {
-            source: Some(Source::CardBank),
+            source: Some(Source::demo()),
             ..TransactionQuery::default()
         })
         .expect("listing works");
@@ -285,7 +285,7 @@ fn summarises_by_month_and_source() {
 fn labels_uncategorised_transactions() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
     let bare = Transaction::builder(
-        Source::BankT,
+        Source::sample(),
         datetime!(2026-07-05 10:00:00),
         Money::from_minor_units(-100, currency("RUB")),
         "no category",
@@ -384,7 +384,7 @@ fn reports_the_descriptions_behind_one_label() {
     let rubles = currency("RUB");
     let transfers = [
         Transaction::builder(
-            Source::BankT,
+            Source::sample(),
             datetime!(2026-09-08 12:50:11),
             Money::from_minor_units(4_000_000, rubles),
             "Между своими счетами",
@@ -392,7 +392,7 @@ fn reports_the_descriptions_behind_one_label() {
         .category(Some("Переводы".to_owned()))
         .build(),
         Transaction::builder(
-            Source::BankT,
+            Source::sample(),
             datetime!(2026-09-08 12:40:10),
             Money::from_minor_units(-4_000_000, rubles),
             "Между своими счетами",
@@ -987,4 +987,32 @@ fn a_category_can_be_left_out_of_a_listing() {
         ["MARKETPAY", "Магазин 21"],
         "folded on both sides, and an uncategorised row is not excluded"
     );
+}
+
+#[test]
+fn a_backup_is_a_database_of_its_own() {
+    let repository = populated();
+    let path = std::env::temp_dir().join(format!("bms-backup-{}.sqlite", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+
+    repository.backup(&path).expect("the copy is writable");
+
+    // Openable on its own, holding what the original held.
+    let copy = SqliteStore::open(&path).expect("the copy is a database");
+    assert_eq!(
+        copy.list(&TransactionQuery::default())
+            .expect("listing works")
+            .len(),
+        4
+    );
+    // A second backup of the same name is refused rather than overwriting one.
+    let error = repository
+        .backup(&path)
+        .expect_err("a backup never replaces a backup");
+    assert!(error.to_string().contains("exists"), "{error}");
+
+    drop(copy);
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
 }
