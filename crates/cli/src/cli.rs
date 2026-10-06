@@ -180,17 +180,19 @@ pub struct FilterArgs {
     #[arg(long, value_name = "DATE", value_parser = parse_end)]
     pub to: Option<PrimitiveDateTime>,
 
-    /// Only transactions from this bank, including one named by hand.
+    /// Only transactions from this bank, including one named by hand;
+    /// repeatable, and a row from any of them is kept.
     #[arg(long, value_name = "BANK", value_parser = parse_source)]
-    pub source: Option<Source>,
+    pub source: Vec<Source>,
 
-    /// Only transactions with this category, matched ignoring case.
+    /// Only transactions with this category, matched ignoring case;
+    /// repeatable.
     #[arg(long, value_name = "NAME")]
-    pub category: Option<String>,
+    pub category: Vec<String>,
 
-    /// Only transactions in this currency, e.g. `EUR`.
+    /// Only transactions in this currency, e.g. `EUR`; repeatable.
     #[arg(long, value_name = "CODE", value_parser = parse_currency)]
-    pub currency: Option<Currency>,
+    pub currency: Vec<Currency>,
 
     /// Only income, or only expenses.
     #[arg(long, value_enum)]
@@ -218,9 +220,9 @@ impl FilterArgs {
         TransactionQuery {
             from: self.from,
             to: self.to,
-            source: self.source.clone(),
-            category: self.category.clone(),
-            currency: self.currency,
+            sources: self.source.clone(),
+            categories: self.category.clone(),
+            currencies: self.currency.clone(),
             kind: self.kind.map(TransactionKind::from),
             exclude_categories: self.excluded_categories.clone(),
             exclude_descriptions: self.excluded.clone(),
@@ -414,11 +416,15 @@ mod tests {
 
         assert_eq!(query.from, Some(datetime!(2026-07-01 0:00:00)));
         assert_eq!(query.to, Some(datetime!(2026-07-31 23:59:59)));
-        assert_eq!(query.source, Some(Source::demo()));
-        assert_eq!(query.category.as_deref(), Some("Супермаркеты"));
+        assert_eq!(query.sources, vec![Source::demo()]);
+        assert_eq!(query.categories, vec!["Супермаркеты".to_owned()]);
         assert_eq!(
-            query.currency.map(|code| code.to_string()),
-            Some("RUB".to_owned())
+            query
+                .currencies
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            ["RUB"]
         );
         assert_eq!(query.kind, Some(TransactionKind::Expense));
         assert_eq!(

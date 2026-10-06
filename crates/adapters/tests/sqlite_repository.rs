@@ -182,7 +182,7 @@ fn filters_by_period_source_kind_and_analytics() {
 
     let demo = repository
         .list(&TransactionQuery {
-            source: Some(Source::demo()),
+            sources: vec![Source::demo()],
             ..TransactionQuery::default()
         })
         .expect("listing works");
@@ -212,12 +212,51 @@ fn filters_by_category_ignoring_cyrillic_case() {
 
     let rows = repository
         .list(&TransactionQuery {
-            category: Some("СУПЕРМАРКЕТЫ".to_owned()),
+            categories: vec!["СУПЕРМАРКЕТЫ".to_owned()],
             ..TransactionQuery::default()
         })
         .expect("listing works");
 
     assert_eq!(rows.len(), 2);
+}
+
+#[test]
+fn several_values_in_one_filter_read_as_any_of_them() {
+    let repository = populated();
+
+    let either = repository
+        .list(&TransactionQuery {
+            categories: vec!["супермаркеты".to_owned(), "Безналичная оплата".to_owned()],
+            ..TransactionQuery::default()
+        })
+        .expect("listing works");
+    assert_eq!(
+        either.len(),
+        3,
+        "two categories, and every spelling of them"
+    );
+
+    // The lists are combined with "and": any of these categories, in any of
+    // these currencies.
+    let narrowed = repository
+        .list(&TransactionQuery {
+            categories: vec!["супермаркеты".to_owned(), "Безналичная оплата".to_owned()],
+            currencies: vec![currency("EUR")],
+            ..TransactionQuery::default()
+        })
+        .expect("listing works");
+    assert!(narrowed.len() < either.len());
+    assert_eq!(narrowed.len(), 1);
+    assert_eq!(narrowed[0].amount().currency(), currency("EUR"));
+
+    // An empty list is no filter at all, not an impossible one.
+    assert_eq!(
+        repository
+            .list(&TransactionQuery::default())
+            .expect("listing works")
+            .len(),
+        4
+    );
 }
 
 #[test]
@@ -231,19 +270,18 @@ fn summarises_by_category_keeping_currencies_apart() {
         })
         .expect("summary works");
 
-    // Ordered by expense, largest first.
-    assert_eq!(rows[0].group, "Супермаркеты");
-    assert_eq!(rows[0].expense_minor, 150_000);
-    assert_eq!(rows[0].income_minor, 0);
-    assert_eq!(rows[0].count, 2);
-    assert_eq!(rows[0].currency.as_str(), "RUB");
+    // One currency at a time, and within it the largest expense first: the
+    // euro rows come before the rouble ones, and nothing is ever compared
+    // across the two.
+    let codes: Vec<&str> = rows.iter().map(|row| row.currency.as_str()).collect();
+    assert_eq!(codes, ["EUR", "RUB", "RUB"]);
+    assert_eq!(rows[0].group, "Безналичная оплата");
+    assert_eq!(rows[0].expense_minor, 2000);
 
-    let euro = rows
-        .iter()
-        .find(|row| row.currency.as_str() == "EUR")
-        .expect("euro row exists");
-    assert_eq!(euro.group, "Безналичная оплата");
-    assert_eq!(euro.expense_minor, 2000);
+    assert_eq!(rows[1].group, "Супермаркеты");
+    assert_eq!(rows[1].expense_minor, 150_000);
+    assert_eq!(rows[1].income_minor, 0);
+    assert_eq!(rows[1].count, 2);
 
     let salary = rows
         .iter()
@@ -277,8 +315,10 @@ fn summarises_by_month_and_source() {
             group_by: SummaryDimension::Source,
         })
         .expect("summary works");
+    // Currencies first, so the lone euro row leads whatever it was spent on.
     let labels: Vec<&str> = sources.iter().map(|row| row.group.as_str()).collect();
-    assert_eq!(labels, ["sample", "demo"]);
+    assert_eq!(labels, ["demo", "sample"]);
+    assert_eq!(sources[0].currency.as_str(), "EUR");
 }
 
 #[test]
@@ -864,7 +904,7 @@ fn filters_by_currency_and_leaves_out_named_descriptions() {
         .expect("the batch is storable");
 
     let euro = TransactionQuery {
-        currency: Some(currency("EUR")),
+        currencies: vec![currency("EUR")],
         ..TransactionQuery::default()
     };
     assert_eq!(

@@ -410,12 +410,14 @@ impl TransactionRepository for SqliteStore {
             SummaryDimension::Month => "substr(occurred_at, 1, 7)".to_owned(),
             SummaryDimension::Source => "source".to_owned(),
         };
-        // Months read chronologically; the other dimensions are most useful
-        // ordered by how much was spent.
+        // Currencies are never added together, so a summary is really one
+        // summary per currency: they are kept apart first and sorted within.
+        // Months read chronologically there; the other dimensions are most
+        // useful ordered by how much was spent.
         let order = match query.group_by {
-            SummaryDimension::Month => "\"group\"",
+            SummaryDimension::Month => "currency, \"group\"",
             SummaryDimension::Category | SummaryDimension::Source => {
-                "expense_minor DESC, \"group\""
+                "currency, expense_minor DESC, \"group\""
             }
         };
         let sql = format!(
@@ -427,7 +429,7 @@ impl TransactionRepository for SqliteStore {
                     COUNT(*) AS count
              FROM transactions{filter}
              GROUP BY \"group\", currency
-             ORDER BY {order}, currency"
+             ORDER BY {order}"
         );
 
         let connection = self.lock()?;
@@ -843,6 +845,17 @@ struct RawSummaryRow {
 /// Build the shared `WHERE` clause of listings and summaries.
 ///
 /// Returns the clause (empty when unfiltered) and its bind values in order.
+/// `column IN (?, ?, …)` for `count` values, or nothing when there are none.
+///
+/// An empty list is not an impossible filter: it is no filter at all, which is
+/// what "any" means on every one of these.
+fn any_of(column: &str, count: usize) -> Option<String> {
+    (count > 0).then(|| {
+        let holes = vec!["?"; count].join(", ");
+        format!("{column} IN ({holes})")
+    })
+}
+
 fn filter_clause(query: &TransactionQuery) -> (String, Vec<Value>) {
     let mut clauses: Vec<String> = Vec::new();
     let mut values: Vec<Value> = Vec::new();
@@ -855,13 +868,23 @@ fn filter_clause(query: &TransactionQuery) -> (String, Vec<Value>) {
         clauses.push("occurred_at <= ?".to_owned());
         values.push(Value::Text(datetime::format(to)));
     }
-    if let Some(source) = &query.source {
-        clauses.push("source = ?".to_owned());
-        values.push(Value::Text(source.as_str().to_owned()));
+    if let Some(clause) = any_of("source", query.sources.len()) {
+        clauses.push(clause);
+        values.extend(
+            query
+                .sources
+                .iter()
+                .map(|source| Value::Text(source.as_str().to_owned())),
+        );
     }
-    if let Some(currency) = query.currency {
-        clauses.push("currency = ?".to_owned());
-        values.push(Value::Text(currency.as_str().to_owned()));
+    if let Some(clause) = any_of("currency", query.currencies.len()) {
+        clauses.push(clause);
+        values.extend(
+            query
+                .currencies
+                .iter()
+                .map(|currency| Value::Text(currency.as_str().to_owned())),
+        );
     }
     for excluded in query
         .exclude_categories
@@ -886,9 +909,12 @@ fn filter_clause(query: &TransactionQuery) -> (String, Vec<Value>) {
         clauses.push(format!("{LABEL_KEY}(description) NOT LIKE '%' || ? || '%'"));
         values.push(Value::Text(excluded));
     }
-    if let Some(category) = &query.category {
-        clauses.push(format!("{LABEL_KEY}(category) = {LABEL_KEY}(?)"));
-        values.push(Value::Text(category.clone()));
+    if !query.categories.is_empty() {
+        // Folded on both sides, so a filter picked from the page's list finds
+        // every spelling of it that a bank ever wrote.
+        let holes = vec![format!("{LABEL_KEY}(?)"); query.categories.len()].join(", ");
+        clauses.push(format!("{LABEL_KEY}(category) IN ({holes})"));
+        values.extend(query.categories.iter().cloned().map(Value::Text));
     }
     if let Some(kind) = query.kind {
         clauses.push(

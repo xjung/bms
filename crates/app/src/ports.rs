@@ -148,12 +148,17 @@ pub struct TransactionQuery {
     pub from: Option<PrimitiveDateTime>,
     /// Latest operation timestamp to include, inclusive.
     pub to: Option<PrimitiveDateTime>,
-    /// Restrict to one bank.
-    pub source: Option<Source>,
-    /// Restrict to one category label, matched case insensitively.
-    pub category: Option<String>,
-    /// Restrict to one currency of the account amount.
-    pub currency: Option<Currency>,
+    /// Restrict to any of these banks; an empty list means every bank.
+    ///
+    /// A list rather than one value because "groceries or restaurants, in
+    /// euros or dong" is a question a person actually asks. Every list here
+    /// reads as "any of these", and the lists are combined with "and".
+    pub sources: Vec<Source>,
+    /// Restrict to any of these category labels, matched through
+    /// [`bms_domain::label_key`].
+    pub categories: Vec<String>,
+    /// Restrict to any of these currencies of the account amount.
+    pub currencies: Vec<Currency>,
     /// Restrict to income or expense.
     pub kind: Option<TransactionKind>,
     /// Drop rows whose category is any of these, matched through
