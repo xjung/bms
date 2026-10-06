@@ -30,6 +30,9 @@
         <button type="button" class="tab" data-view="categories" data-i18n="nav.categories">
           Categories
         </button>
+        <button type="button" class="tab" data-view="about" data-i18n="nav.about">
+          About
+        </button>
       </nav>
       <div class="tools">
         <button type="button" id="backup" class="tool" data-i18n="tool.backup">
@@ -39,7 +42,7 @@
           Import
         </button>
         <button type="button" id="download" class="tool" data-i18n="tool.export">
-          Export
+          Export in CSV
         </button>
         <button
           type="button"
@@ -57,11 +60,7 @@
       <form id="import-form">
         <h2 id="import-title" data-i18n="import.title">Import a statement</h2>
         <p class="note" data-i18n="import.note">
-          The same thing <code>bms import</code> does. Import as often as you
-          like: a transaction already stored is not stored twice. Nobody can be
-          asked questions here, so descriptions no rule covers arrive without a
-          category — they are listed below, and you can give them one in the
-          ledger.
+          Importing the same file twice is safe.
         </p>
         <div class="field">
           <label for="import-source" data-i18n="import.bank">Bank</label>
@@ -97,11 +96,7 @@
       <form id="review-form">
         <h2 id="review-title" data-i18n="review.title">Sort out the banks' labels</h2>
         <p class="note" data-i18n="review.note">
-          Every bank puts its own label on a row. Here you say once what each of
-          them means to you: keep it as a category of your own, move it into one
-          you already have, or — when one label covers several unrelated things
-          — go through its descriptions one at a time. Every answer is
-          remembered, so the next import needs no answer at all.
+          Say once what each bank label means to you; the answer is remembered.
         </p>
         <p class="review-progress" id="review-progress"></p>
         <div class="review-subject">
@@ -146,9 +141,7 @@
       <form id="entry-form">
         <h2 id="entry-title" data-i18n="entry.title">Add a transaction</h2>
         <p class="note" id="entry-note" data-i18n="entry.note">
-          For what no statement carries: cash, or a bank whose export this
-          program cannot read. The amount is always positive — whether it came
-          in or went out is the choice beside it.
+          The amount is always positive; the direction decides the sign.
         </p>
         <div class="entry-grid">
           <div class="field">
@@ -239,30 +232,61 @@
     <main>
       <form id="filters" class="filters" aria-label="Filters">
         <div class="field">
-          <label for="from" data-i18n="filter.from">From</label>
-          <input type="date" id="from" name="from" />
+          <label for="period" data-i18n="filter.period">Period</label>
+          <!-- The bounds themselves, so the form still carries them and Reset
+               still clears them; the button above is only how they are read
+               and picked. -->
+          <input type="hidden" id="from" name="from" />
+          <input type="hidden" id="to" name="to" />
+          <button type="button" id="period" class="period-box"></button>
         </div>
         <div class="field">
-          <label for="to" data-i18n="filter.to">To</label>
-          <input type="date" id="to" name="to" />
+          <label for="pick-category" data-i18n="filter.category">Category</label>
+          <div class="picker">
+            <input
+              type="text"
+              id="pick-category"
+              role="combobox"
+              aria-expanded="false"
+              aria-controls="options-category"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <ul class="options" id="options-category" role="listbox" hidden></ul>
+          </div>
+          <ul class="chips" id="chips-category" aria-label="Chosen categories"></ul>
         </div>
         <div class="field">
-          <label for="category" data-i18n="filter.category">Category</label>
-          <select id="category" name="category">
-            <option value="" data-i18n="any">any</option>
-          </select>
+          <label for="pick-currency" data-i18n="filter.currency">Currency</label>
+          <div class="picker">
+            <input
+              type="text"
+              id="pick-currency"
+              role="combobox"
+              aria-expanded="false"
+              aria-controls="options-currency"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <ul class="options" id="options-currency" role="listbox" hidden></ul>
+          </div>
+          <ul class="chips" id="chips-currency" aria-label="Chosen currencies"></ul>
         </div>
         <div class="field">
-          <label for="currency" data-i18n="filter.currency">Currency</label>
-          <select id="currency" name="currency">
-            <option value="" data-i18n="any">any</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="source" data-i18n="filter.bank">Bank</label>
-          <select id="source" name="source">
-            <option value="" data-i18n="any">any</option>
-          </select>
+          <label for="pick-source" data-i18n="filter.bank">Bank</label>
+          <div class="picker">
+            <input
+              type="text"
+              id="pick-source"
+              role="combobox"
+              aria-expanded="false"
+              aria-controls="options-source"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <ul class="options" id="options-source" role="listbox" hidden></ul>
+          </div>
+          <ul class="chips" id="chips-source" aria-label="Chosen banks"></ul>
         </div>
         <fieldset class="field segment-field">
           <legend data-i18n="filter.direction">Direction</legend>
@@ -285,27 +309,26 @@
         <fieldset class="leave-out">
           <legend data-i18n="filter.leaveOut">Leave out</legend>
           <div class="field">
-            <label for="exclude-category">
-              <span data-i18n="filter.excludeCategories">Categories</span>
-              <small data-i18n="filter.excludeCategoriesHint">
-                pick one of yours; Enter adds it
-              </small>
+            <label for="pick-exclude-category" data-i18n="filter.excludeCategories">
+              Categories
             </label>
-            <input
-              type="text"
-              id="exclude-category"
-              list="known-categories"
-              autocomplete="off"
-              spellcheck="false"
-            />
-            <ul class="chips" id="excluded-categories" aria-label="Excluded categories"></ul>
+            <div class="picker">
+              <input
+                type="text"
+                id="pick-exclude-category"
+                role="combobox"
+                aria-expanded="false"
+                aria-controls="options-exclude-category"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <ul class="options" id="options-exclude-category" role="listbox" hidden></ul>
+            </div>
+            <ul class="chips" id="chips-exclude-category" aria-label="Excluded categories"></ul>
           </div>
           <div class="field">
             <label for="exclude-description">
               <span data-i18n="filter.excludeDescriptions">Descriptions containing</span>
-              <small data-i18n="filter.excludeDescriptionsHint">
-                any words you like; Enter adds one
-              </small>
             </label>
             <input
               type="text"
@@ -318,14 +341,14 @@
           </div>
         </fieldset>
 
-        <div class="field field--actions">
-          <button type="submit" data-i18n="apply">Apply</button>
-          <!-- Not id="reset": a form exposes its controls by id, and one
-               called that hides `form.reset()` behind the button itself. -->
-          <button type="button" id="clear-filters" class="secondary outline" data-i18n="reset">
-            Reset
-          </button>
-        </div>
+        <!-- No Apply: everything you click takes effect at once, and what you
+             type takes effect on Enter or when you leave the box. Reset is the
+             only thing left to press, so it sits out of the way in the corner.
+             Not id="reset": a form exposes its controls by id, and one called
+             that would hide `form.reset()` behind the button itself. -->
+        <button type="button" id="clear-filters" class="filters-reset" data-i18n="reset">
+          Reset
+        </button>
       </form>
 
       <section id="view-transactions" class="view" aria-label="Transactions">
@@ -337,12 +360,7 @@
           <p class="count" id="transactions-count"></p>
         </div>
         <p class="note" data-i18n="ledger.note">
-          Click a category to change it. Saved as a rule, it changes every
-          transaction with the same description, and every one imported after
-          this. Saved for this row only, it changes this row — and no rule will
-          change it back. A row you added by hand can also be corrected or
-          removed outright; a row from a statement cannot, because the next
-          import of that statement would simply write it back.
+          Click a category to change it.
         </p>
         <div class="scroller">
           <table>
@@ -401,7 +419,6 @@
             <thead>
               <tr>
                 <th scope="col" id="report-dimension" data-i18n="column.category">Category</th>
-                <th scope="col" data-i18n="column.currency">Currency</th>
                 <th scope="col" class="right" data-i18n="column.income">Income</th>
                 <th scope="col" class="right" data-i18n="column.expense">Expense</th>
                 <th scope="col" class="right" data-i18n="column.net">Net</th>
@@ -442,11 +459,7 @@
         <div id="panel-vocabulary" class="panel">
           <p class="count count--panel" id="categories-count"></p>
         <p class="note" data-i18n="categories.note">
-          A category is your word for something, not the bank's. Rename one and
-          its transactions, its rules and the bank labels folded onto it all
-          follow; rename it to a category you already have and the two become
-          one. A bank's own label can be pointed at your category here too.
-          Nothing on this page deletes a transaction.
+          Renaming a category onto one you already have merges the two.
         </p>
         <form id="rename-form" class="inline-form">
           <div class="field">
@@ -487,9 +500,7 @@
           </button>
         </div>
         <p class="note" data-i18n="categories.waitingNote">
-          Labels the banks gave their own rows, which nothing has decided about
-          yet. Sort them out one at a time with the button above, or click one to
-          put it in the box and point it at a category of yours.
+          Click a label to put it in the box above.
         </p>
         <div class="scroller">
           <table>
@@ -511,12 +522,7 @@
           <p class="count" id="rules-count"></p>
         </div>
         <p class="note" data-i18n="rules.note">
-          A rule says what one description means: every transaction with that
-          description goes to the category you choose, the ones already stored
-          and the ones imported later. A rule beats the category the bank put on
-          the row. A pattern does the same for many descriptions at once: it
-          looks for its text anywhere in a description, ignoring capitals, so
-          <code>Uber\*</code> catches every ride.
+          A rule decides the category for one description, now and in future.
         </p>
         <form id="rule-form" class="inline-form">
           <div class="field">
@@ -545,6 +551,9 @@
             <label for="rule-regex">
               <input type="checkbox" id="rule-regex" />
               <span data-i18n="rules.pattern">This is a pattern</span>
+              <small data-i18n="rules.patternHint">
+                found anywhere in a description, capitals ignored
+              </small>
             </label>
           </div>
           <div class="field field--actions">
@@ -567,7 +576,150 @@
 
         </div>
       </section>
+
+      <!-- Everything the forms used to explain in grey paragraphs, as short
+           questions a reader would actually ask. Each answer is two or three
+           sentences: the page is the manual, this is the footnotes. -->
+      <section id="view-about" class="view" hidden aria-label="About">
+        <div class="view-head">
+          <h1 data-i18n="nav.about">About</h1>
+        </div>
+        <div class="faq">
+          <details>
+            <summary data-i18n="faq.what">What does this program do?</summary>
+            <p data-i18n="faq.whatA">
+              It keeps your bank statements in one file on this computer, sorts
+              them into categories you choose, and adds them up. Nothing is sent
+              anywhere.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.in">How do transactions get in?</summary>
+            <p data-i18n="faq.inA">
+              Import a statement your bank exported, or add a row by hand for
+              what no statement carries — cash, say. Importing the same file
+              twice is safe: a transaction already stored is not stored again.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.category">What is a category?</summary>
+            <p data-i18n="faq.categoryA">
+              Your word for a kind of spending. Banks put their own labels on
+              rows; a category is what you decide those labels mean. Renaming
+              one takes its transactions with it, and renaming it to a category
+              you already have merges the two.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.rule">What is a rule?</summary>
+            <p data-i18n="faq.ruleA">
+              A rule says what one description means: every transaction with
+              that description goes to the category you chose, the ones already
+              stored and the ones imported later. Changing a category in the
+              ledger writes one.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.pattern">What is a pattern?</summary>
+            <p data-i18n="faq.patternA">
+              A rule for many descriptions at once. It looks for its text
+              anywhere in a description, ignoring capitals, so
+              <code>Uber\*</code> catches every ride.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.many">Why did changing one row change many?</summary>
+            <p data-i18n="faq.manyA">
+              Because a category belongs to a merchant, not to a row. When one
+              row really is different — the same friend, money returned once and
+              paid for a service the next time — choose <em>for this row
+              only</em> in the editor. No rule touches it again.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.waiting">What are labels waiting for review?</summary>
+            <p data-i18n="faq.waitingA">
+              Labels the banks put on rows that you have not decided about yet.
+              <em>Sort these out</em>, on the Categories page, walks them one at
+              a time: keep it, move it into a category of yours, or split it by
+              description when one label covers several things.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.frozen">Why can't I change a row from a statement?</summary>
+            <p data-i18n="faq.frozenA">
+              It is the bank's record of what happened. If it were changed,
+              importing that statement again would not recognise it and would
+              add the original back as a second row. Its category you can always
+              change; a row you added by hand can be corrected or removed
+              outright.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.transfers">How do I keep transfers out of a report?</summary>
+            <p data-i18n="faq.transfersA">
+              Put the category, or a word from the description, under
+              <em>Leave out</em>. That is what keeps a report about spending
+              from being a report about money moved between your own accounts.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.filters">Are my filters remembered?</summary>
+            <p data-i18n="faq.filtersA">
+              Yes, in this browser, so the page opens where you left it. Reset
+              clears them. They apply to the ledger and the report alike.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.currencies">Why are currencies never added together?</summary>
+            <p data-i18n="faq.currenciesA">
+              Because this program does not know what a rate was on the day, and
+              a total made up from a guessed rate is worse than no total. Each
+              currency gets a figure of its own.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.backup">What does Backup DB do?</summary>
+            <p data-i18n="faq.backupA">
+              Writes a copy of the whole database beside it, named for the
+              minute it was taken. It never overwrites an existing copy.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.export">What does Export give me?</summary>
+            <p data-i18n="faq.exportA">
+              The rows the current filters select, as a CSV a spreadsheet
+              opens — semicolons between columns, so a comma-decimal locale
+              reads it without being argued with.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.private">Does anything leave this computer?</summary>
+            <p data-i18n="faq.privateA">
+              No. The server listens on this computer only, and the database is
+              a file on your own disk. Nothing asks who you are because nobody
+              else can reach it.
+            </p>
+          </details>
+        </div>
+      </section>
     </main>
+
+    <!-- The period, picked as one thing rather than as two dates. Presets for
+         the periods people actually ask for, a two-month calendar for the rest:
+         first click sets the start, second the end. In the top layer, like the
+         category editor, so the filter panel cannot clip it. -->
+    <div id="period-pop" class="period-pop" popover="auto" aria-label="Period">
+      <div class="period-presets" id="period-presets"></div>
+      <div class="period-calendar">
+        <div class="period-head">
+          <button type="button" id="period-back" class="link" aria-label="Earlier">&lsaquo;</button>
+          <span id="period-months"></span>
+          <button type="button" id="period-on" class="link" aria-label="Later">&rsaquo;</button>
+        </div>
+        <div class="period-grids" id="period-grids"></div>
+      </div>
+    </div>
 
     <!-- The category editor floats above the table rather than inside a cell:
          editing in place would widen the column and shift every row under it.

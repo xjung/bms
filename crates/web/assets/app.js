@@ -30,29 +30,29 @@ const RU = {
   "tool.add": "Добавить операцию",
   "tool.backup": "Копия базы",
   any: "все",
+  none: "ничего",
   expense: "расход",
-  income: "доход",
-  apply: "Показать",
+  income: "приход",
   reset: "Сбросить",
   close: "Закрыть",
   forget: "Удалить",
-  "filter.from": "С даты",
-  "filter.to": "По дату",
+  "filter.period": "Период",
+  "period.all": "Весь срок",
+  "period.since": "с {name}",
+  "period.until": "по {name}",
+  "period.thisMonth": "Этот месяц",
+  "period.lastMonth": "Прошлый месяц",
+  "period.last30": "Последние 30 дней",
+  "period.thisYear": "Этот год",
   "filter.category": "Категория",
   "filter.currency": "Валюта",
   "filter.bank": "Банк",
   "filter.direction": "Приход или расход",
   "filter.leaveOut": "Не показывать",
   "filter.excludeCategories": "Категории",
-  "filter.excludeCategoriesHint": "выберите свою категорию, Enter добавит",
-  "filter.excludeDescriptions": "Описания со словами",
-  "filter.excludeDescriptionsHint": "любое слово, Enter добавит",
-  "ledger.note":
-    "Нажмите на категорию, чтобы изменить её. Можно сохранить правилом — тогда категория " +
-    "изменится у всех операций с таким же описанием, и у новых при следующей загрузке. " +
-    "А можно изменить только эту строку: правила её больше не тронут. Строку, добавленную " +
-    "вручную, можно ещё и исправить или удалить; строку из выписки — нет, при следующей " +
-    "загрузке той же выписки она всё равно вернулась бы.",
+  "filter.excludeDescriptions": "Описание содержит",
+  "filter.excludeDescriptionsHint": "Enter, чтобы добавить",
+  "ledger.note": "Нажмите на категорию, чтобы изменить её.",
   "column.date": "Дата",
   "column.category": "Категория",
   "column.description": "Описание",
@@ -78,45 +78,30 @@ const RU = {
   "matching.pattern": "по шаблону",
   remove: "убрать",
   edit: "исправить",
-  "said.notACategory": "категории «{name}» нет",
+  "said.notOnTheList": "«{name}» нет в списке",
   "report.byCategory": "по категориям",
   "report.byMonth": "по месяцам",
   "report.byBank": "по банкам",
   "report.in": "приход",
   "report.out": "расход",
   "report.rows": "операций",
-  "rules.note":
-    "Правило говорит, что значит одно описание: все операции с ним попадают в выбранную " +
-    "категорию — и уже загруженные, и будущие. Правило сильнее категории, которую поставил банк. " +
-    "Шаблон делает то же сразу для многих: он ищет совпадение внутри описания, не различая " +
-    "заглавные и строчные буквы. Например, Uber\\* поймает все поездки.",
+  "rules.note": "Правило решает категорию для одного описания — и сейчас, и впредь.",
   "rules.description": "Описание или шаблон",
   "rules.pattern": "Это шаблон",
+  "rules.patternHint": "ищется внутри описания, заглавные и строчные не различаются",
   "rules.save": "Сохранить правило",
-  "categories.note":
-    "Категория — ваше слово, а не банка. Переименуйте её, и вместе с ней переедут все её " +
-    "операции, правила и названия от банков; если такая категория уже есть, две сольются в одну. " +
-    "Названия от банков можно направлять в свои категории здесь же. Операции при этом не " +
-    "удаляются и не теряются.",
+  "categories.note": "Если переименовать категорию в уже существующую, две сольются в одну.",
   "categories.from": "Категория или название от банка",
   "categories.to": "Новое название",
   "categories.rename": "Переименовать",
   "categories.waiting": "Ждут решения",
-  "categories.waitingNote":
-    "Названия, которые поставили банки, и о них ещё ничего не решено. Разберите их по одному " +
-    "кнопкой выше или нажмите на название, чтобы перенести его в свою категорию.",
+  "categories.waitingNote": "Нажмите на название, чтобы перенести его в поле выше.",
   "import.title": "Загрузка выписки",
-  "import.note":
-    "То же, что делает команда bms import. Загружать можно сколько угодно раз: операции, " +
-    "которые уже есть, не задвоятся. Спросить здесь не у кого, поэтому описания без правила " +
-    "попадут без категории — они перечислены ниже, и категорию им можно поставить в списке " +
-    "операций.",
+  "import.note": "Один и тот же файл можно загружать сколько угодно раз: операции не задвоятся.",
   "import.bank": "Банк",
   "import.files": "Файлы выписок",
   "entry.title": "Новая операция",
-  "entry.note":
-    "Для того, чего нет ни в одной выписке: наличные или банк, выписку которого программа не " +
-    "читает. Сумма всегда положительная — приход это или расход, выбирается рядом.",
+  "entry.note": "Сумма всегда положительная; знак определяет выбор рядом.",
   "entry.date": "Дата",
   "entry.bank": "Банк",
   "entry.direction": "Приход или расход",
@@ -125,20 +110,12 @@ const RU = {
   "entry.save": "Добавить",
   "entry.delete": "Удалить",
   "entry.changeTitle": "Исправить операцию",
-  "entry.changeNote":
-    "Это ваша запись, поэтому её можно исправить целиком или удалить. Сумма всегда " +
-    "положительная — приход это или расход, выбирается рядом. Строки из выписок так изменить " +
-    "нельзя: там записано то, что видит банк, и при следующей загрузке выписки прежняя строка " +
-    "вернулась бы обратно.",
+  "entry.changeNote": "Это ваша запись: её можно исправить целиком или удалить.",
   "entry.saveChange": "Сохранить",
   "entry.editTitle": "исправить или удалить эту строку",
   "entry.confirm": "Удалить «{name}» ({amount})? Вернуть не получится.",
   "review.title": "Разбор названий от банков",
-  "review.note":
-    "Банк ставит на каждую операцию своё название. Здесь вы один раз говорите, что оно для вас " +
-    "значит: оставить его своей категорией, перенести в ту, что уже есть, или — если под одним " +
-    "названием собрано разное — пройтись по описаниям по одному. Ответ запоминается, и при " +
-    "следующей загрузке выписки спрашивать будет уже нечего.",
+  "review.note": "Скажите один раз, что значит каждое название от банка; ответ запомнится.",
   "review.category": "Ваша категория",
   "review.hint": "своя или новая — как вы сами это называете",
   "review.save": "Сохранить",
@@ -161,6 +138,68 @@ const RU = {
   "said.nothingReviewed": "ничего не изменилось",
   "said.changed": "исправлено: {name} ({amount})",
   "said.removedRow": "удалено: {name} ({amount})",
+  "nav.about": "Справка",
+  "faq.what": "Что это такое?",
+  "faq.whatA":
+    "Программа держит выписки в одном файле на этом компьютере, раскладывает операции по вашим " +
+    "категориям и подводит итоги. Наружу ничего не уходит.",
+  "faq.in": "Откуда берутся операции?",
+  "faq.inA":
+    "Из выписки, которую выгрузил банк, или вручную — для того, чего в выписках нет, например " +
+    "наличных. Один и тот же файл можно загружать сколько угодно раз: операции не задвоятся.",
+  "faq.category": "Что такое категория?",
+  "faq.categoryA":
+    "Ваше слово для вида трат. Банк ставит на операции свои названия; категория — это то, чем " +
+    "они для вас являются. Если переименовать категорию, вместе с ней переедут её операции, " +
+    "а если назвать её так же, как уже существующую, две сольются в одну.",
+  "faq.rule": "Что такое правило?",
+  "faq.ruleA":
+    "Правило говорит, что значит одно описание: все операции с ним попадут в выбранную " +
+    "категорию — и уже загруженные, и будущие. Когда вы меняете категорию в списке операций, " +
+    "правило как раз и записывается.",
+  "faq.pattern": "Что такое шаблон?",
+  "faq.patternA":
+    "Правило сразу для многих описаний. Шаблон ищет свой текст внутри описания, не различая " +
+    "заглавные и строчные буквы: Uber\\* поймает все поездки.",
+  "faq.many": "Почему изменилась не одна строка, а много?",
+  "faq.manyA":
+    "Потому что категория принадлежит не строке, а тому, кому вы платите. Если именно эта " +
+    "строка — исключение (один и тот же человек вернул долг, а в другой раз заплатил за " +
+    "услугу), выберите «только эту строку»: правила её больше не тронут.",
+  "faq.waiting": "Что значит «ждут решения»?",
+  "faq.waitingA":
+    "Это названия, которые поставили банки, и о них вы ещё ничего не решили. Кнопка «Разобрать " +
+    "названия» на странице «Категории» проведёт по ним по одному: оставить, перенести в свою " +
+    "категорию или разделить по описаниям, если под одним названием собрано разное.",
+  "faq.frozen": "Почему нельзя изменить строку из выписки?",
+  "faq.frozenA":
+    "Это запись банка о том, что произошло. Если её изменить, при следующей загрузке той же " +
+    "выписки программа её не узнает и добавит прежнюю строку второй раз. Категорию у неё " +
+    "менять можно всегда, а строку, добавленную вручную, — исправлять и удалять целиком.",
+  "faq.transfers": "Как убрать переводы из отчёта?",
+  "faq.transfersA":
+    "Впишите категорию или слово из описания в «Не показывать». Именно это отличает отчёт о " +
+    "тратах от отчёта о деньгах, переложенных со своего счёта на свой.",
+  "faq.filters": "Запоминаются ли фильтры?",
+  "faq.filtersA":
+    "Да, в этом браузере, так что страница открывается там же, где вы её оставили. Кнопка " +
+    "«Сбросить» их забывает. Фильтры действуют и на список операций, и на отчёт.",
+  "faq.currencies": "Почему валюты не складываются?",
+  "faq.currenciesA":
+    "Программа не знает курса на тот день, а итог по выдуманному курсу хуже, чем его " +
+    "отсутствие. Поэтому у каждой валюты свой итог.",
+  "faq.backup": "Что делает «Копия базы»?",
+  "faq.backupA":
+    "Сохраняет копию всей базы рядом с ней, с именем по дате и минуте. Существующую копию " +
+    "никогда не перезаписывает.",
+  "faq.export": "Что я получу при выгрузке?",
+  "faq.exportA":
+    "Те строки, которые отобраны фильтрами, в виде CSV для таблиц: колонки разделены точкой с " +
+    "запятой, так что Excel откроет файл без уговоров.",
+  "faq.private": "Что-нибудь уходит с компьютера?",
+  "faq.privateA":
+    "Нет. Сервер слушает только этот компьютер, а база — обычный файл на вашем диске. Никто не " +
+    "спрашивает, кто вы, потому что снаружи до неё не дотянуться.",
   "theme.system": "Тема: как в системе",
   "theme.light": "Тема: светлая",
   "theme.dark": "Тема: тёмная",
@@ -235,11 +274,17 @@ const state = {
   groupBy: "category",
   /* Which half of the categories view is showing. */
   panel: "vocabulary",
-  /* Every category name the database knows, for the fields that offer them. */
-  known: [],
 };
 
 const $ = (id) => document.getElementById(id);
+
+/* Columns in the report table, for the rows that span all of them. */
+const REPORT_COLUMNS = 6;
+
+/* What the store calls a group of rows nobody has categorised.
+   `UNCATEGORISED` in `sqlite.rs`; it is a label, not a message, so the page
+   says it in its own language. */
+const NO_CATEGORY = "(uncategorised)";
 
 /* ---------- theme ---------- */
 
@@ -311,11 +356,33 @@ async function send(path, payload) {
 
 /* ---------- filters ---------- */
 
+/*
+ * Everything in the panel is the page's own state rather than a form control:
+ * chips and a period are not things `<form>` knows how to hold. `FormData`
+ * still carries the two bounds and the direction, because those are inputs; the
+ * rest is read from the fields below.
+ *
+ * Anything you *click* takes effect at once — a period, a chip, a direction —
+ * and anything you *type* takes effect when you press Enter or Apply. Nothing
+ * on screen is ever a choice the ledger has not been told about.
+ */
+
+/* Where the panel is remembered between visits. */
+const FILTERS_KEY = "bms-filters";
+
+/* The list-backed fields, by the name their ids are built from. */
+const picked = {};
+
+/* The free-text one: descriptions are words, not a list to choose from. */
+let excludedDescriptions = null;
+
 function filterQuery() {
-  // Anything still sitting in an exclusion box counts: a value typed and not
-  // turned into a chip would otherwise be dropped without a word.
-  excluded.categories.take();
-  excluded.descriptions.take();
+  // Anything still sitting in a box counts: a value typed and not turned into
+  // a chip would otherwise be dropped without a word.
+  for (const field of Object.values(picked)) {
+    field.take();
+  }
+  excludedDescriptions.take();
 
   const params = new URLSearchParams();
   for (const [name, value] of new FormData($("filters")).entries()) {
@@ -324,49 +391,129 @@ function filterQuery() {
       params.set(name, text);
     }
   }
-  // The chips are the page's own state, not form controls; the server reads
-  // both lists as lines.
-  if (excluded.categories.values.length) {
-    params.set("exclude_categories", excluded.categories.values.join("\n"));
+  // Every list crosses as lines, which is how the server reads "any of these".
+  const lines = (values) => values.join("\n");
+  if (picked.category.values.length) {
+    params.set("category", lines(picked.category.values));
   }
-  if (excluded.descriptions.values.length) {
-    params.set("exclude", excluded.descriptions.values.join("\n"));
+  if (picked.currency.values.length) {
+    params.set("currency", lines(picked.currency.values));
+  }
+  if (picked.source.values.length) {
+    params.set("source", lines(picked.source.values));
+  }
+  if (picked["exclude-category"].values.length) {
+    params.set("exclude_categories", lines(picked["exclude-category"].values));
+  }
+  if (excludedDescriptions.values.length) {
+    params.set("exclude", lines(excludedDescriptions.values));
   }
   return params;
 }
 
-/* ---------- what a report leaves out ---------- */
+/* Show what the filters now select, and remember them for next time. */
+function applyFilters() {
+  saveFilters();
+  guard(LOADERS[state.view]);
+}
+
+/* ---------- the panel, remembered ---------- */
+
+function filterState() {
+  return {
+    from: $("from").value,
+    to: $("to").value,
+    kind: document.querySelector('#filters input[name="kind"]:checked').value,
+    picked: Object.fromEntries(
+      Object.entries(picked).map(([name, field]) => [name, field.values]),
+    ),
+    descriptions: excludedDescriptions.values,
+  };
+}
+
+function saveFilters() {
+  try {
+    localStorage.setItem(FILTERS_KEY, JSON.stringify(filterState()));
+  } catch {
+    // A private window cannot remember a filter. It can still apply one.
+  }
+}
 
 /*
- * Two fields of the same shape: type a value, Enter turns it into a chip, `×`
- * takes it off. A list of chips rather than a multiple select or a textarea —
- * picking several things out of a long list with ctrl held down is a trick,
- * and a box of lines hides how many lines are in it.
+ * Put the panel back the way it was left.
  *
- * Categories only accept a name the database knows, so an exclusion always
- * excludes something; descriptions accept any words, because that is what
- * "contains" means.
+ * Read defensively: this is last session's shape, which a later version of the
+ * page may not recognise, and a filter that cannot be restored must not stop
+ * the ledger from loading.
  */
+function loadFilters() {
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(FILTERS_KEY) || "null");
+  } catch {
+    saved = null;
+  }
+  if (!saved || typeof saved !== "object") {
+    return;
+  }
+  const list = (values) => (Array.isArray(values) ? values.filter((v) => typeof v === "string") : []);
+  setPeriod(saved.from || "", saved.to || "");
+  for (const [name, field] of Object.entries(picked)) {
+    field.set(list(saved.picked && saved.picked[name]));
+  }
+  excludedDescriptions.set(list(saved.descriptions));
+  const kind = document.querySelector(`#filters input[name="kind"][value="${saved.kind || ""}"]`);
+  if (kind) {
+    kind.checked = true;
+  }
+}
 
-function chipField(boxId, listId, check) {
+function forgetFilters() {
+  try {
+    localStorage.removeItem(FILTERS_KEY);
+  } catch {
+    // Nothing was remembered, so nothing needs forgetting.
+  }
+}
+
+/* ---------- chips ---------- */
+
+/* One chip: the value, and the × that takes it off again. */
+function chip(value, remove) {
+  const tag = element("li", "chip-tag");
+  tag.append(element("span", null, value));
+  const off = element("button", "chip-x", "×");
+  off.type = "button";
+  off.setAttribute("aria-label", `${t("remove", "remove")} ${value}`);
+  off.addEventListener("click", remove);
+  tag.append(off);
+  return tag;
+}
+
+/*
+ * A field of words nobody can offer a list for: type one, Enter keeps it.
+ *
+ * "Descriptions containing" is the only one of these left — a category or a
+ * bank is something the database knows, and those are pickers.
+ */
+function chipField(boxId, listId) {
   const field = { values: [] };
 
   field.render = () => {
     $(listId).replaceChildren(
-      ...field.values.map((value) => {
-        const chip = element("li", "chip-tag");
-        chip.append(element("span", null, value));
-        const remove = element("button", "chip-x", "×");
-        remove.type = "button";
-        remove.setAttribute("aria-label", `${t("remove", "remove")} ${value}`);
-        remove.addEventListener("click", () => {
+      ...field.values.map((value) =>
+        chip(value, () => {
           field.values = field.values.filter((kept) => kept !== value);
           field.render();
-        });
-        chip.append(remove);
-        return chip;
-      }),
+          applyFilters();
+        }),
+      ),
     );
+  };
+
+  field.set = (values) => {
+    field.values = values;
+    field.render();
   };
 
   field.clear = () => {
@@ -377,20 +524,16 @@ function chipField(boxId, listId, check) {
 
   /* Take what the box holds, if anything, and keep it as a chip. */
   field.take = () => {
-    const box = $(boxId);
-    const typed = box.value.trim();
+    const typed = $(boxId).value.trim();
     if (!typed) {
-      return;
+      return false;
     }
-    const value = check ? check(typed) : typed;
-    if (!value) {
-      return;
-    }
-    if (!field.values.includes(value)) {
-      field.values.push(value);
+    if (!field.values.includes(typed)) {
+      field.values.push(typed);
       field.render();
     }
-    box.value = "";
+    $(boxId).value = "";
+    return true;
   };
 
   const box = $(boxId);
@@ -398,32 +541,407 @@ function chipField(boxId, listId, check) {
     if (event.key === "Enter") {
       // Enter belongs to the chip, not to the form around it.
       event.preventDefault();
-      field.take();
+      if (field.take()) {
+        applyFilters();
+      }
     }
   });
-  // Picking from the list is a `change`, and so is leaving the box with
-  // something in it: nothing typed is quietly dropped.
-  box.addEventListener("change", field.take);
+  // Leaving the box with something in it keeps it too: with no Apply button,
+  // a word typed and abandoned would otherwise never be asked about.
+  box.addEventListener("change", () => {
+    if (field.take()) {
+      applyFilters();
+    }
+  });
   return field;
 }
 
-/* The name of a category the database knows, or nothing and a word about it. */
-function knownCategory(typed) {
-  const known = state.known.find((name) => name.toLowerCase() === typed.toLowerCase());
-  if (!known) {
-    say(t("said.notACategory", `${typed} is not one of your categories`, { name: typed }), true);
-  }
-  return known;
+/* ---------- a field that picks from a list ---------- */
+
+/*
+ * Click it and the list drops down; click a value and it becomes a chip; click
+ * again for the next one. Typing narrows the list, Enter takes what is
+ * highlighted, Backspace in an empty box takes the last chip off.
+ *
+ * The values are what the database holds — categories, banks, currencies — so
+ * a filter always names something that exists, and several of them read as
+ * "any of these".
+ */
+function pickerField(name, emptyKey = "any", emptyEnglish = "any") {
+  const box = $(`pick-${name}`);
+  const list = $(`options-${name}`);
+  const field = { values: [], options: [], active: -1 };
+
+  const left = () => {
+    const typed = box.value.trim().toLowerCase();
+    const taken = field.values.map((value) => value.toLowerCase());
+    return field.options.filter(
+      (option) =>
+        !taken.includes(option.toLowerCase()) && option.toLowerCase().includes(typed),
+    );
+  };
+
+  const close = () => {
+    list.hidden = true;
+    box.setAttribute("aria-expanded", "false");
+    field.active = -1;
+  };
+
+  const show = () => {
+    const options = left();
+    if (!options.length) {
+      close();
+      return;
+    }
+    list.replaceChildren(
+      ...options.map((option, at) => {
+        const item = element("li", at === field.active ? "is-active" : null, option);
+        item.setAttribute("role", "option");
+        item.setAttribute("aria-selected", String(at === field.active));
+        // On the press rather than the click: a click would land after the box
+        // had already lost focus, and the list would be gone. Stopped here as
+        // well, because picking redraws the list — the dismissal below would
+        // then find this very item detached, read that as a press outside, and
+        // put the list away just as the reader reached for the next value.
+        item.addEventListener("pointerdown", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          add(option);
+        });
+        return item;
+      }),
+    );
+    list.hidden = false;
+    box.setAttribute("aria-expanded", "true");
+  };
+
+  const add = (value) => {
+    if (!field.values.includes(value)) {
+      field.values.push(value);
+      field.render();
+      applyFilters();
+    }
+    box.value = "";
+    field.active = -1;
+    show();
+  };
+
+  field.render = () => {
+    $(`chips-${name}`).replaceChildren(
+      ...field.values.map((value) =>
+        chip(value, () => {
+          field.values = field.values.filter((kept) => kept !== value);
+          field.render();
+          applyFilters();
+        }),
+      ),
+    );
+    // What an empty field means: every category, or no exclusion at all.
+    box.placeholder = field.values.length ? "" : t(emptyKey, emptyEnglish);
+  };
+
+  /* Offer these values, keeping whatever is already chosen. */
+  field.offer = (options) => {
+    field.options = options;
+    if (!list.hidden) {
+      show();
+    }
+  };
+
+  field.set = (values) => {
+    field.values = values;
+    field.render();
+  };
+
+  field.clear = () => {
+    field.values = [];
+    box.value = "";
+    close();
+    field.render();
+  };
+
+  /* Commit what the box holds, if it names one of the options. */
+  field.take = () => {
+    const typed = box.value.trim();
+    if (!typed) {
+      return false;
+    }
+    const match = left().find((option) => option.toLowerCase() === typed.toLowerCase()) || left()[0];
+    box.value = "";
+    close();
+    if (!match) {
+      say(t("said.notOnTheList", `"${typed}" is not on the list`, { name: typed }), true);
+      return false;
+    }
+    if (!field.values.includes(match)) {
+      field.values.push(match);
+      field.render();
+      return true;
+    }
+    return false;
+  };
+
+  box.addEventListener("focus", show);
+  box.addEventListener("pointerdown", () => {
+    // A second press on an open box closes it again, the way a select does.
+    if (list.hidden) {
+      setTimeout(show, 0);
+    } else {
+      close();
+    }
+  });
+  box.addEventListener("input", () => {
+    field.active = -1;
+    show();
+  });
+  box.addEventListener("keydown", (event) => {
+    const options = left();
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      field.active = (field.active + step + options.length + 1) % (options.length + 1) - 1;
+      show();
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const chosen = options[field.active] || options[0];
+      if (chosen) {
+        add(chosen);
+      }
+      return;
+    }
+    if (event.key === "Escape") {
+      close();
+      return;
+    }
+    if (event.key === "Backspace" && !box.value && field.values.length) {
+      field.values.pop();
+      field.render();
+      show();
+      applyFilters();
+    }
+  });
+  // A press anywhere else puts the list away.
+  document.addEventListener("pointerdown", (event) => {
+    if (!list.hidden && !list.contains(event.target) && event.target !== box) {
+      close();
+    }
+  });
+
+  field.render();
+  return field;
 }
 
-const excluded = {
-  categories: null,
-  descriptions: null,
+/* ---------- the period ---------- */
+
+/*
+ * One field rather than two boxes: a period is one thing, and nobody thinks of
+ * it as a pair of dates. Presets for the periods people actually ask for, and a
+ * two-month calendar for the rest — first click sets the start, second the end.
+ *
+ * The dates themselves live in two hidden inputs, so the form still carries
+ * them, Reset still clears them and the server still reads `from` and `to`.
+ */
+
+const period = {
+  /* First of the left-hand month on show. */
+  month: null,
+  /* The start, while the end is still to be chosen. */
+  pending: null,
 };
 
-function initExclusions() {
-  excluded.categories = chipField("exclude-category", "excluded-categories", knownCategory);
-  excluded.descriptions = chipField("exclude-description", "excluded-descriptions", null);
+/* `YYYY-MM-DD`, which is what the two inputs and the server both hold. */
+function isoDay(date) {
+  const pad = (number) => String(number).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/* The day an ISO date names, read as local noon so no time zone can shift it. */
+function fromIso(text) {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text || "");
+  return parts ? new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3])) : null;
+}
+
+/* `DD/MM/YYYY`, which is how this program writes a date for a reader. */
+function shownDay(text) {
+  const [year, month, day] = text.split("-");
+  return `${day}/${month}/${year}`;
+}
+
+function setPeriod(from, to) {
+  $("from").value = from;
+  $("to").value = to;
+  const box = $("period");
+  if (!from && !to) {
+    box.textContent = t("period.all", "All time");
+  } else if (from && to) {
+    box.textContent = `${shownDay(from)} — ${shownDay(to)}`;
+  } else {
+    box.textContent = from
+      ? t("period.since", `since ${shownDay(from)}`, { name: shownDay(from) })
+      : t("period.until", `until ${shownDay(to)}`, { name: shownDay(to) });
+  }
+}
+
+/* The periods worth one click, as [key, English, what they cover]. */
+const PRESETS = [
+  ["period.thisMonth", "This month", () => monthsAgo(0)],
+  ["period.lastMonth", "Last month", () => monthsAgo(1)],
+  ["period.last30", "Last 30 days", () => daysBack(29)],
+  ["period.thisYear", "This year", () => thisYear()],
+  ["period.all", "All time", () => ["", ""]],
+];
+
+function monthsAgo(count) {
+  const now = new Date();
+  const first = new Date(now.getFullYear(), now.getMonth() - count, 1);
+  const last = new Date(now.getFullYear(), now.getMonth() - count + 1, 0);
+  return [isoDay(first), isoDay(last)];
+}
+
+function daysBack(days) {
+  const now = new Date();
+  const first = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days);
+  return [isoDay(first), isoDay(now)];
+}
+
+function thisYear() {
+  const now = new Date();
+  return [isoDay(new Date(now.getFullYear(), 0, 1)), isoDay(now)];
+}
+
+/* Monday first: these statements are European, and so is the reader. */
+function weekdayNames() {
+  const format = new Intl.DateTimeFormat(LANGUAGE, { weekday: "short" });
+  // 2026-01-05 is a Monday; seven days from it name the week in order.
+  return Array.from({ length: 7 }, (unused, day) =>
+    format.format(new Date(2026, 0, 5 + day)),
+  );
+}
+
+/* Draw both months, the range so far shaded. */
+function drawCalendar() {
+  const from = fromIso($("from").value);
+  const to = fromIso($("to").value);
+  const start = period.pending || from;
+  const end = period.pending ? null : to;
+
+  const months = [0, 1].map(
+    (ahead) => new Date(period.month.getFullYear(), period.month.getMonth() + ahead, 1),
+  );
+  $("period-months").textContent = months
+    .map((month) =>
+      new Intl.DateTimeFormat(LANGUAGE, { month: "long", year: "numeric" }).format(month),
+    )
+    .join(" · ");
+
+  const today = isoDay(new Date());
+  $("period-grids").replaceChildren(
+    ...months.map((month) => {
+      const grid = element("div", "period-grid");
+      for (const name of weekdayNames()) {
+        grid.append(element("span", "period-weekday", name));
+      }
+      // Monday is 0 here; `getDay()` calls Sunday 0, so Sunday is 6.
+      const lead = (new Date(month.getFullYear(), month.getMonth(), 1).getDay() + 6) % 7;
+      for (let blank = 0; blank < lead; blank += 1) {
+        grid.append(element("span", "period-blank"));
+      }
+      const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+      for (let day = 1; day <= days; day += 1) {
+        const date = new Date(month.getFullYear(), month.getMonth(), day);
+        const iso = isoDay(date);
+        const classes = ["period-day"];
+        if (iso === today) classes.push("is-today");
+        if (start && iso === isoDay(start)) classes.push("is-edge");
+        if (end && iso === isoDay(end)) classes.push("is-edge");
+        if (start && end && date > start && date < end) classes.push("is-inside");
+        const cell = element("button", classes.join(" "), String(day));
+        cell.type = "button";
+        cell.addEventListener("click", () => chooseDay(date));
+        grid.append(cell);
+      }
+      return grid;
+    }),
+  );
+}
+
+/* First click starts the period, second finishes it. */
+function chooseDay(date) {
+  if (!period.pending) {
+    period.pending = date;
+    setPeriod(isoDay(date), "");
+    drawCalendar();
+    return;
+  }
+  // Picked backwards is still a period; the earlier day is the start.
+  const [first, last] = [period.pending, date].sort((left, right) => left - right);
+  period.pending = null;
+  setPeriod(isoDay(first), isoDay(last));
+  hideFloating($("period-pop"));
+  applyFilters();
+}
+
+function initPeriod() {
+  setPeriod("", "");
+  $("period-presets").replaceChildren(
+    ...PRESETS.map(([key, english, range]) => {
+      const button = element("button", "period-preset", t(key, english));
+      button.type = "button";
+      button.addEventListener("click", () => {
+        const [from, to] = range();
+        period.pending = null;
+        setPeriod(from, to);
+        hideFloating($("period-pop"));
+        applyFilters();
+      });
+      return button;
+    }),
+  );
+
+  const step = (months) => {
+    period.month = new Date(
+      period.month.getFullYear(),
+      period.month.getMonth() + months,
+      1,
+    );
+    drawCalendar();
+  };
+  $("period-back").addEventListener("click", () => step(-1));
+  $("period-on").addEventListener("click", () => step(1));
+
+  $("period").addEventListener("click", () => {
+    const pop = $("period-pop");
+    if (pop.classList.contains("is-open")) {
+      hideFloating(pop);
+      return;
+    }
+    // Open on the month the period starts in, or on this one.
+    const from = fromIso($("from").value);
+    period.pending = null;
+    period.month = new Date(
+      (from || new Date()).getFullYear(),
+      (from || new Date()).getMonth(),
+      1,
+    );
+    drawCalendar();
+    showFloating(pop, $("period").getBoundingClientRect());
+  });
+}
+
+function initFilters() {
+  for (const name of ["category", "currency", "source"]) {
+    picked[name] = pickerField(name);
+  }
+  // An empty exclusion leaves nothing out, which is not the same "any".
+  picked["exclude-category"] = pickerField("exclude-category", "none", "nothing");
+  excludedDescriptions = chipField("exclude-description", "excluded-descriptions");
+  initPeriod();
+  // A direction is one click and means one thing, so it takes effect at once.
+  for (const choice of document.querySelectorAll('#filters input[name="kind"]')) {
+    choice.addEventListener("change", applyFilters);
+  }
 }
 
 /* ---------- rendering helpers ---------- */
@@ -462,8 +980,8 @@ function moneyCell(money, colour = true) {
 
 const POPOVER = typeof HTMLElement.prototype.showPopover === "function";
 
-/* The row being edited, and what to close the editor with. */
-const editing = { row: null, dismiss: null };
+/* The row being edited. */
+const editing = { row: null };
 
 function categoryCell(row) {
   const cell = element("td");
@@ -509,18 +1027,16 @@ function openEditor(row, anchor) {
   const input = $("editor-input");
   input.value = row.category || "";
 
-  // Shown first, then placed: a form that is still `display: none` measures
-  // zero, and the last rows of a long table are exactly where that matters.
-  // Both happen before the browser paints, so nothing is seen to move.
-  showEditor(form);
-  place(form, anchor.getBoundingClientRect());
+  showFloating(form, anchor.getBoundingClientRect(), () => {
+    editing.row = null;
+  });
 
   input.focus();
   input.select();
 }
 
-/// Put the editor under the tag that was clicked, or above it when the window
-/// ends first, and never off any edge.
+/* Put a panel under whatever was clicked, or above it when the window ends
+   first, and never off any edge. */
 function place(form, spot) {
   const margin = 8;
   const gap = 6;
@@ -541,40 +1057,62 @@ function place(form, spot) {
   )}px`;
 }
 
-/* Put the editor on screen, light dismiss and all. */
-function showEditor(form) {
-  form.classList.add("is-open");
+/*
+ * Put a panel in the top layer at `spot`, and take it away again.
+ *
+ * Shared by the category editor and the period: both have to float over a
+ * scrolling table without being clipped by it, and both want Escape and a
+ * click outside to mean "never mind". `popover` gives all of that; where it is
+ * missing, the listeners below do the same by hand.
+ *
+ * Shown before it is placed, always: a panel that is still `display: none`
+ * measures zero, and `place` needs its height to know whether to open below
+ * the anchor or flip above it.
+ */
+const dismissals = new WeakMap();
+
+function showFloating(node, spot, onClose) {
+  node.classList.add("is-open");
   if (POPOVER) {
-    if (!form.matches(":popover-open")) {
-      form.showPopover();
+    if (!node.matches(":popover-open")) {
+      node.showPopover();
+    }
+  } else {
+    const dismiss = (event) => {
+      const outside =
+        event.type === "keydown" ? event.key === "Escape" : !node.contains(event.target);
+      if (outside) {
+        hideFloating(node);
+      }
+    };
+    document.addEventListener("pointerdown", dismiss, true);
+    document.addEventListener("keydown", dismiss, true);
+    dismissals.set(node, { dismiss, onClose });
+  }
+  place(node, spot);
+}
+
+function hideFloating(node) {
+  node.classList.remove("is-open");
+  const held = dismissals.get(node);
+  if (POPOVER) {
+    if (node.matches(":popover-open")) {
+      node.hidePopover();
     }
     return;
   }
-  // Without the popover API the same behaviour is worth having by hand: a
-  // click anywhere else, or Escape, closes the editor.
-  const dismiss = (event) => {
-    const outside = event.type === "keydown" ? event.key === "Escape" : !form.contains(event.target);
-    if (outside) {
-      closeEditor();
+  if (held) {
+    document.removeEventListener("pointerdown", held.dismiss, true);
+    document.removeEventListener("keydown", held.dismiss, true);
+    dismissals.delete(node);
+    if (held.onClose) {
+      held.onClose();
     }
-  };
-  document.addEventListener("pointerdown", dismiss, true);
-  document.addEventListener("keydown", dismiss, true);
-  editing.dismiss = dismiss;
+  }
 }
 
 function closeEditor() {
-  const form = $("category-editor");
-  form.classList.remove("is-open");
-  if (POPOVER) {
-    if (form.matches(":popover-open")) {
-      form.hidePopover();
-    }
-  } else if (editing.dismiss) {
-    document.removeEventListener("pointerdown", editing.dismiss, true);
-    document.removeEventListener("keydown", editing.dismiss, true);
-    editing.dismiss = null;
-  }
+  hideFloating($("category-editor"));
   editing.row = null;
 }
 
@@ -732,29 +1270,66 @@ async function loadReport() {
   $("report-dimension").textContent = t(`dimension.${report.group_by}`, report.group_by);
   $("report-totals").replaceChildren(...report.totals.map(totalCard));
 
-  // The widest bar is the largest expense in the report; a share of nothing
-  // is no bar at all.
-  const widest = report.rows.reduce((most, row) => Math.max(most, row.expense.minor), 0);
-  fill($("report-body"), report.rows, 7, t("empty.rows", "nothing matched these filters"), (row) => {
-    const tr = element("tr");
-    tr.append(
-      element("td", null, row.group),
-      element("td", "stamp", row.currency),
-      moneyCell(row.income, false),
-      moneyCell(row.expense, false),
-      moneyCell(row.net),
-      element("td", "num", String(row.count)),
-    );
-    const share = element("td", "share");
-    if (widest > 0 && row.expense.minor > 0) {
-      const bar = element("span", "bar");
-      bar.style.width = `${Math.max(2, (row.expense.minor / widest) * 100)}%`;
-      bar.title = `${row.expense.text} ${row.currency}`;
-      share.append(bar);
+  const body = $("report-body");
+  body.replaceChildren();
+  if (!report.rows.length) {
+    emptyRow(body, REPORT_COLUMNS, t("empty.rows", "nothing matched these filters"));
+    return;
+  }
+
+  // A share is a share of its own currency. The largest expense in the whole
+  // report would make every euro row a sliver beside a dong one, which says
+  // nothing about either.
+  const widest = {};
+  for (const row of report.rows) {
+    widest[row.currency] = Math.max(widest[row.currency] || 0, row.expense.minor);
+  }
+
+  // The rows arrive one currency at a time, so a heading per currency is a
+  // heading wherever the currency changes.
+  const fragment = document.createDocumentFragment();
+  let currency = null;
+  for (const row of report.rows) {
+    if (row.currency !== currency) {
+      currency = row.currency;
+      fragment.append(currencyHead(currency));
     }
-    tr.append(share);
-    return tr;
-  });
+    fragment.append(reportRow(row, widest[currency]));
+  }
+  body.append(fragment);
+}
+
+/* The heading that opens one currency's half of a report. */
+function currencyHead(currency) {
+  const tr = element("tr", "group-head");
+  const cell = element("th", null, currency);
+  cell.colSpan = REPORT_COLUMNS;
+  cell.scope = "colgroup";
+  tr.append(cell);
+  return tr;
+}
+
+/* One group of the report, with its share of what that currency bought. */
+function reportRow(row, widest) {
+  const tr = element("tr");
+  tr.append(
+    // The currency is the heading above and the code beside every figure; a
+    // column of its own would be the third time of asking.
+    element("td", null, row.group === NO_CATEGORY ? t("unreviewed", "uncategorised") : row.group),
+    moneyCell(row.income, false),
+    moneyCell(row.expense, false),
+    moneyCell(row.net),
+    element("td", "num", String(row.count)),
+  );
+  const share = element("td", "share");
+  if (widest > 0 && row.expense.minor > 0) {
+    const bar = element("span", "bar");
+    bar.style.width = `${Math.max(2, (row.expense.minor / widest) * 100)}%`;
+    bar.title = `${row.expense.text} ${row.currency}`;
+    share.append(bar);
+  }
+  tr.append(share);
+  return tr;
 }
 
 /* ---------- rules ---------- */
@@ -1433,6 +2008,8 @@ function showPanel(panel) {
 const LOADERS = {
   transactions: loadTransactions,
   report: loadReport,
+  // The one view with nothing to fetch: it is the page explaining itself.
+  about: async () => {},
   // Rules decide what a category means, so they are part of that view rather
   // than a section of their own.
   categories: async () => {
@@ -1475,18 +2052,12 @@ async function show(view) {
 
 async function refreshMeta() {
   const meta = await api("/api/meta");
-  const options = (select, values) => {
-    const chosen = select.value;
-    // Rebuilt here rather than translated in place: the markup's own "any" is
-    // replaced along with the rest of the list.
-    select.replaceChildren(new Option(t("any", "any"), ""));
-    values.forEach((value) => select.append(new Option(value, value)));
-    select.value = values.includes(chosen) ? chosen : "";
-  };
-  options($("category"), meta.categories);
-  options($("currency"), meta.currencies);
-  options($("source"), meta.sources);
-  state.known = meta.categories;
+  // What the filter fields offer, and what the plain boxes suggest: the same
+  // lists, read from what is actually stored.
+  picked.category.offer(meta.categories);
+  picked["exclude-category"].offer(meta.categories);
+  picked.currency.offer(meta.currencies);
+  picked.source.offer(meta.sources);
   const offer = (id, values) =>
     $(id).replaceChildren(...values.map((value) => new Option(value, value)));
   offer("known-categories", meta.categories);
@@ -1497,13 +2068,17 @@ async function refreshMeta() {
 function initForms() {
   $("filters").addEventListener("submit", (event) => {
     event.preventDefault();
-    guard(LOADERS[state.view]);
+    applyFilters();
   });
 
   $("clear-filters").addEventListener("click", () => {
     $("filters").reset();
-    excluded.categories.clear();
-    excluded.descriptions.clear();
+    setPeriod("", "");
+    for (const field of Object.values(picked)) {
+      field.clear();
+    }
+    excludedDescriptions.clear();
+    forgetFilters();
     guard(LOADERS[state.view]);
   });
 
@@ -1584,7 +2159,8 @@ function opened() {
 
 translate();
 initTheme();
-initExclusions();
+initFilters();
+loadFilters();
 initForms();
 initEntry();
 initEditor();

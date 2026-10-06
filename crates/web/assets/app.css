@@ -219,7 +219,10 @@ body {
 .dialog input {
   margin: 0;
   font-size: 0.88rem;
-  background: var(--ledger-surface);
+  /* `background-color`, never `background`: the shorthand also clears the
+     `background-image` Pico draws a select's arrow with, which leaves a
+     dropdown looking exactly like a text box. */
+  background-color: var(--ledger-surface);
   border-color: var(--ledger-line);
   color: var(--ledger-ink);
 }
@@ -500,7 +503,9 @@ h2.section {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   gap: 0.7rem 0.9rem;
-  align-items: end;
+  /* From the top, not the bottom: a field that grows a row of chips would
+     otherwise push every field beside it down the panel. */
+  align-items: start;
   padding: 0.95rem 1.1rem;
   margin-bottom: 1.6rem;
   background: var(--ledger-raised);
@@ -521,10 +526,42 @@ h2.section {
   gap: 0.5rem;
 }
 
-/* Apply and Reset close the panel, on their own line, at the end of it. */
-.filters .field--actions {
-  grid-column: 1 / -1;
-  justify-content: flex-end;
+/* Nothing closes the filter panel any more, so its only button is Reset, in
+   the corner: quiet, out of the way, and not a row of its own. */
+.filters {
+  position: relative;
+  padding-top: 1.9rem;
+}
+
+.filters-reset {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.9rem;
+  width: auto;
+  margin: 0;
+  padding: 0.1rem 0.2rem;
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 400;
+  color: var(--ledger-muted);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.filters-reset:hover,
+.filters-reset:focus-visible {
+  color: var(--ledger-accent);
+  background: none;
+  border: 0;
+}
+
+/* The chips a picker holds hang under it, and the dropdown covers them while
+   it is open — which is where they are least in the way. */
+.picker + .chips {
+  margin-top: 0.35rem;
 }
 
 .field label {
@@ -562,13 +599,28 @@ h2.section {
   flex-basis: 100%;
 }
 
+/* A box the same colour as the panel it sits on is not a box. Pico draws these
+   itself, so what it needs is an edge dark enough to find and a fill in the
+   page's own accent rather than the browser's blue. */
+.field--check input[type="checkbox"],
+.filters input[type="checkbox"] {
+  border-color: var(--ledger-muted);
+  background-color: var(--ledger-raised);
+}
+
+.field--check input[type="checkbox"]:checked,
+.filters input[type="checkbox"]:checked {
+  background-color: var(--ledger-accent);
+  border-color: var(--ledger-accent);
+}
+
 .filters input,
 .filters select,
 .filters textarea,
 .inline-form input {
   margin: 0;
   font-size: 0.88rem;
-  background: var(--ledger-surface);
+  background-color: var(--ledger-surface);
   border-color: var(--ledger-line);
   color: var(--ledger-ink);
 }
@@ -579,7 +631,6 @@ h2.section {
   resize: vertical;
 }
 
-.filters .field--actions button,
 .inline-form button {
   margin: 0;
   width: auto;
@@ -590,20 +641,17 @@ h2.section {
   color: #fff;
 }
 
-.filters .field--actions button:hover,
 .inline-form button:hover {
   background: color-mix(in srgb, var(--ledger-accent) 85%, black);
   border-color: color-mix(in srgb, var(--ledger-accent) 85%, black);
 }
 
-.filters .field--actions button.secondary,
 .inline-form button.secondary {
   background: transparent;
   color: var(--ledger-muted);
   border-color: var(--ledger-line);
 }
 
-.filters .field--actions button.secondary:hover,
 .inline-form button.secondary:hover {
   background: transparent;
   color: var(--ledger-ink);
@@ -629,6 +677,23 @@ button.primary:focus-visible {
   color: #231a08;
   background: color-mix(in srgb, var(--ledger-mark) 85%, white);
   border-color: color-mix(in srgb, var(--ledger-mark) 85%, white);
+}
+
+/* A report is one report per currency; this is where one of them starts. */
+.group-head th {
+  padding: 0.9rem 0.6rem 0.3rem;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-align: left;
+  color: var(--ledger-accent);
+  background: transparent;
+  border-bottom: 1px solid var(--ledger-accent);
+}
+
+.group-head:first-child th {
+  padding-top: 0.2rem;
 }
 
 /* ---------- tables ---------- */
@@ -1135,4 +1200,282 @@ td.share {
   .topbar {
     flex-wrap: wrap;
   }
+}
+
+/* ---------- a field that picks from a list ---------- */
+
+/* The box and its dropdown. Relative, so the list hangs off the box rather
+   than off the panel, and above everything under it in the panel. */
+.picker {
+  position: relative;
+}
+
+.picker input {
+  width: 100%;
+  /* Room for the caret, which is what says this is a list and not a box. */
+  padding-right: 1.6rem;
+}
+
+/* Drawn rather than written: a glyph would be a font's opinion of an arrow. */
+.picker::after {
+  content: "";
+  position: absolute;
+  right: 0.6rem;
+  top: 50%;
+  transform: translateY(-20%);
+  border: 0.3rem solid transparent;
+  border-top-color: var(--ledger-muted);
+  pointer-events: none;
+}
+
+.options {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 0.2rem);
+  left: 0;
+  right: 0;
+  max-height: 14rem;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0.2rem;
+  list-style: none;
+  background: var(--ledger-raised);
+  border: 1px solid var(--ledger-line);
+  border-radius: 0.4rem;
+  box-shadow: 0 10px 24px rgba(20, 18, 15, 0.16);
+}
+
+.options li {
+  padding: 0.3rem 0.5rem;
+  font-size: 0.85rem;
+  border-radius: 0.25rem;
+  cursor: pointer;
+}
+
+.options li:hover,
+.options li.is-active {
+  background: color-mix(in srgb, var(--ledger-accent) 14%, transparent);
+  color: var(--ledger-accent);
+}
+
+/* ---------- the period ---------- */
+
+/* Reads as a field, behaves as a button: the whole period in one control. */
+.period-box {
+  width: 100%;
+  margin: 0;
+  padding: 0.45rem 0.6rem;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  text-align: left;
+  color: var(--ledger-ink);
+  background-color: var(--ledger-surface);
+  border: 1px solid var(--ledger-line);
+  border-radius: 0.3rem;
+  cursor: pointer;
+}
+
+.period-box:hover,
+.period-box:focus-visible {
+  border-color: var(--ledger-accent);
+  color: var(--ledger-ink);
+  background-color: var(--ledger-surface);
+}
+
+.period-pop {
+  display: none;
+  position: fixed;
+  z-index: 40;
+  margin: 0;
+  padding: 0.8rem;
+  max-width: calc(100vw - 1rem);
+  max-height: calc(100vh - 1rem);
+  overflow: auto;
+  gap: 0.9rem;
+  background: var(--ledger-raised);
+  border: 1px solid var(--ledger-line);
+  border-radius: 0.5rem;
+  box-shadow: 0 16px 36px rgba(20, 18, 15, 0.22);
+  color: var(--ledger-ink);
+}
+
+.period-pop.is-open {
+  display: flex;
+}
+
+.period-pop:popover-open {
+  display: flex;
+}
+
+/* The periods worth one click, down the side. */
+.period-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 9.5rem;
+  border-right: 1px solid var(--ledger-line);
+  padding-right: 0.8rem;
+}
+
+.period-preset {
+  width: 100%;
+  margin: 0;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.84rem;
+  text-align: left;
+  color: var(--ledger-ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 0.3rem;
+  cursor: pointer;
+}
+
+.period-preset:hover,
+.period-preset:focus-visible {
+  color: var(--ledger-accent);
+  background: color-mix(in srgb, var(--ledger-accent) 12%, transparent);
+  border-color: transparent;
+}
+
+.period-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-bottom: 0.5rem;
+  font-family: var(--font-display);
+  font-size: 0.86rem;
+  font-weight: 500;
+}
+
+.period-head button {
+  width: 1.8rem;
+  padding: 0.1rem;
+  font-size: 1.1rem;
+  line-height: 1;
+  color: var(--ledger-muted);
+  cursor: pointer;
+}
+
+.period-head button:hover {
+  color: var(--ledger-accent);
+}
+
+.period-grids {
+  display: flex;
+  gap: 1rem;
+}
+
+.period-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1.85rem);
+  gap: 1px;
+}
+
+.period-weekday {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  color: var(--ledger-muted);
+  text-align: center;
+  padding-bottom: 0.2rem;
+}
+
+.period-day {
+  width: 1.85rem;
+  height: 1.85rem;
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--ledger-ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 0.25rem;
+  cursor: pointer;
+}
+
+.period-day:hover {
+  border-color: var(--ledger-accent);
+  color: var(--ledger-accent);
+  background: transparent;
+}
+
+/* Today is worth marking even when it is not part of the period. */
+.period-day.is-today {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.period-day.is-inside {
+  background: color-mix(in srgb, var(--ledger-accent) 14%, transparent);
+  border-radius: 0;
+}
+
+.period-day.is-edge {
+  color: #fff;
+  background: var(--ledger-accent);
+  border-color: var(--ledger-accent);
+}
+
+@media (max-width: 40rem) {
+  .period-pop {
+    flex-direction: column;
+  }
+
+  .period-presets {
+    flex-direction: row;
+    flex-wrap: wrap;
+    border-right: 0;
+    border-bottom: 1px solid var(--ledger-line);
+    padding: 0 0 0.6rem;
+  }
+
+  .period-grids {
+    flex-direction: column;
+  }
+}
+
+/* ---------- the About page ---------- */
+
+/* Questions a reader would ask, answers two sentences long. Closed by default:
+   the point is to scan the questions and open the one that is yours. */
+.faq {
+  max-width: 64ch;
+}
+
+.faq details {
+  margin: 0;
+  border-bottom: 1px solid var(--ledger-line);
+}
+
+.faq summary {
+  padding: 0.7rem 0;
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--ledger-ink);
+  cursor: pointer;
+}
+
+.faq summary:hover {
+  color: var(--ledger-accent);
+}
+
+.faq details[open] summary {
+  color: var(--ledger-accent);
+}
+
+.faq p {
+  margin: 0 0 0.9rem;
+  font-size: 0.88rem;
+  line-height: 1.6;
+  color: var(--ledger-muted);
+}
+
+.faq code {
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+  background: color-mix(in srgb, var(--ledger-accent) 12%, transparent);
+  padding: 0.1em 0.35em;
 }

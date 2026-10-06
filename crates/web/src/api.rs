@@ -62,11 +62,16 @@ pub struct FilterParams {
     from: Option<String>,
     /// Latest operation date, inclusive of the whole day.
     to: Option<String>,
-    /// `sample` or `demo`.
+    /// Banks to keep, one per line; `sample`, `demo`, or one named by hand.
+    ///
+    /// One field of lines rather than a repeated parameter, because that is
+    /// what the exclusions already are and what the chips on the page hold.
+    /// A single value with no line break is still one value, so a request
+    /// written by hand reads the same as it always did.
     source: Option<String>,
-    /// One approved category or bank label.
+    /// Approved categories or bank labels to keep, one per line.
     category: Option<String>,
-    /// Three letter currency code of the account amount.
+    /// Three letter currency codes of the account amount, one per line.
     currency: Option<String>,
     /// `income` or `expense`.
     kind: Option<String>,
@@ -95,11 +100,11 @@ impl FilterParams {
         Ok(TransactionQuery {
             from: parse_bound(self.from.as_deref(), Time::MIDNIGHT)?,
             to: parse_bound(self.to.as_deref(), END_OF_DAY)?,
-            source: parse_optional(self.source.as_deref(), |text| {
+            sources: parse_lines(self.source.as_deref(), |text| {
                 Source::from_str(text).map_err(|error| error.to_string())
             })?,
-            category: filled(self.category.as_deref()),
-            currency: parse_optional(self.currency.as_deref(), |text| {
+            categories: lines(self.category.as_deref()),
+            currencies: parse_lines(self.currency.as_deref(), |text| {
                 Currency::new(text).map_err(|error| error.to_string())
             })?,
             kind: parse_optional(self.kind.as_deref(), |text| {
@@ -164,6 +169,22 @@ fn filled(text: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Parse every filled line of a field with `parse`.
+///
+/// # Errors
+///
+/// Returns [`AppError::Request`] with whatever `parse` objected to, naming the
+/// line it objected to.
+fn parse_lines<T>(
+    text: Option<&str>,
+    parse: impl Fn(&str) -> Result<T, String>,
+) -> Result<Vec<T>, AppError> {
+    lines(text)
+        .iter()
+        .map(|value| parse(value).map_err(AppError::Request))
+        .collect()
+}
+
 /// Parse a filled field with `parse`, treating a blank one as absent.
 ///
 /// # Errors
@@ -202,6 +223,14 @@ fn parse_bound(
     })
 }
 
+/// What separates one group of three digits from the next.
+///
+/// A no-break space, so a figure never wraps across two lines, and one of the
+/// separators [`Money::parse`] already drops — which is what lets a page send
+/// a grouped figure straight back, as the entry form does when it fills itself
+/// in from a row.
+const DIGIT_GROUP: char = '\u{a0}';
+
 /// An amount, as a number to compute with and as text to show.
 #[derive(Debug, Serialize)]
 pub struct MoneyView {
@@ -209,7 +238,11 @@ pub struct MoneyView {
     minor: i64,
     /// Three letter code.
     currency: String,
-    /// The amount as this program writes it, without the currency.
+    /// The amount as a person reads it: `-1 234 567.89`.
+    ///
+    /// Grouped here rather than in [`Money`]'s own `Display`, which the CSV
+    /// export uses: a spreadsheet reading a column of figures wants digits and
+    /// nothing else.
     text: String,
 }
 
@@ -218,8 +251,59 @@ impl From<Money> for MoneyView {
         Self {
             minor: money.minor_units(),
             currency: money.currency().to_string(),
-            text: format!("{money:#}"),
+            text: group_digits(&format!("{money:#}")),
         }
+    }
+}
+
+/// Put [`DIGIT_GROUP`] between every three digits of the whole part.
+///
+/// Works on the rendered amount rather than on the number, so there is one
+/// place that decides how money is written and this only decides how it is
+/// read.
+fn group_digits(amount: &str) -> String {
+    let (whole, fraction) = amount.split_once('.').unwrap_or((amount, ""));
+    let (sign, digits) = whole.split_at(usize::from(whole.starts_with('-')));
+
+    let mut grouped = String::with_capacity(amount.len() + digits.len() / 3 + 1);
+    grouped.push_str(sign);
+    for (position, digit) in digits.chars().enumerate() {
+        // Counted from the left, a separator goes wherever the digits still to
+        // come are a multiple of three.
+        if position > 0 && (digits.len() - position) % 3 == 0 {
+            grouped.push(DIGIT_GROUP);
+        }
+        grouped.push(digit);
+    }
+    if !fraction.is_empty() {
+        grouped.push('.');
+        grouped.push_str(fraction);
+    }
+    grouped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amounts_are_grouped_for_a_reader_but_not_rounded() {
+        let eur = Currency::new("EUR").expect("EUR is a code");
+        let shown = |minor| MoneyView::from(Money::from_minor_units(minor, eur)).text;
+
+        assert_eq!(shown(123_456_789), "1\u{a0}234\u{a0}567.89");
+        assert_eq!(shown(-123_456_789), "-1\u{a0}234\u{a0}567.89");
+        // A separator belongs between groups, never at either end.
+        assert_eq!(shown(100_000), "1\u{a0}000.00");
+        assert_eq!(shown(99_999), "999.99");
+        assert_eq!(shown(0), "0.00");
+        assert_eq!(shown(-5), "-0.05");
+        // And what is written must read back, since the entry form sends it
+        // straight back when it fills itself in from a row.
+        assert_eq!(
+            Money::parse(&shown(-123_456_789), eur).expect("a grouped figure is an amount"),
+            Money::from_minor_units(-123_456_789, eur)
+        );
     }
 }
 

@@ -362,6 +362,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_filter_holding_several_values_keeps_any_of_them() {
+        let router = served();
+        // Two rows by hand, so there are three banks and three currencies.
+        for body in [
+            r#"{"date":"03/10/2026","source":"Наличные","description":"Рынок",
+                "category":"Продукты","kind":"expense","amount":"12,50","currency":"EUR"}"#,
+            r#"{"date":"04/12/2026","source":"sample","description":"Зарплата",
+                "category":"Доход","kind":"income","amount":"1000","currency":"RUB"}"#,
+        ] {
+            call(router.clone(), post("/api/transactions/manual", body)).await;
+        }
+
+        // Lines, which is what the chips on the page send.
+        let (status, body) = call(
+            router.clone(),
+            get(
+                "/api/transactions?source=%D0%BD%D0%B0%D0%BB%D0%B8%D1%87%D0%BD%D1%8B%D0%B5%0Asample",
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let rows: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(rows.as_array().expect("an array").len(), 2, "{body}");
+
+        // One value without a line break is still one value, so a request
+        // written by hand reads as it always did.
+        let (_, one) = call(router.clone(), get("/api/transactions?currency=RUB")).await;
+        assert!(one.contains("Зарплата") && !one.contains("Рынок"), "{one}");
+
+        // The lists are combined with "and".
+        let (_, none) = call(
+            router.clone(),
+            get("/api/transactions?currency=RUB&category=%D0%9F%D1%80%D0%BE%D0%B4%D1%83%D0%BA%D1%82%D1%8B"),
+        )
+        .await;
+        assert_eq!(none, "[]", "a Продукты row in roubles does not exist");
+
+        // And one unusable line is still a bad request.
+        let (status, said) = call(router, get("/api/transactions?currency=RUB%0Aeuro")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(said.contains("euro"), "{said}");
+    }
+
+    #[tokio::test]
     async fn a_filter_nobody_could_mean_is_a_bad_request() {
         let (status, body) = call(served(), get("/api/transactions?from=yesterday")).await;
 
