@@ -503,9 +503,10 @@ h2.section {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   gap: 0.7rem 0.9rem;
-  /* From the top, not the bottom: a field that grows a row of chips would
-     otherwise push every field beside it down the panel. */
-  align-items: start;
+  /* Fields of different heights line up along their bottom edge, so a button
+     sits on the same line as the boxes beside it rather than floating above
+     them. The filter panel overrides this; see below. */
+  align-items: end;
   padding: 0.95rem 1.1rem;
   margin-bottom: 1.6rem;
   background: var(--ledger-raised);
@@ -531,6 +532,9 @@ h2.section {
 .filters {
   position: relative;
   padding-top: 1.9rem;
+  /* The one grid that hangs its fields from the top: a picker that grows a row
+     of chips would otherwise push every field beside it down the panel. */
+  align-items: start;
 }
 
 .filters-reset {
