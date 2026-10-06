@@ -16,6 +16,7 @@ cargo build --release
 # Inspect
 ./target/release/bms list --from 2026-07-01 --to 2026-07-31 --kind expense
 ./target/release/bms list --category "супермаркеты"          # case-insensitive
+./target/release/bms list --category Продукты --category Кафе  # repeatable: any of them
 ./target/release/bms summary --group-by category --analytics-only
 ./target/release/bms summary --group-by month
 
@@ -197,7 +198,8 @@ leaves undecided keep the old label, so the next walk offers it again.
 
 `bms categories rename <FROM> <TO>` records the same decision without walking
 anything, and `bms categories list` shows what is approved, how much each
-category is used, and what is still waiting.
+category is used, and what is still waiting. The page runs the same walk under
+**Sort these out**, for the same decisions without a terminal.
 
 ### Undoing a decision
 
@@ -320,17 +322,21 @@ it cannot ask, so it reports. Export writes the rows the current filters
 select to a `;`-separated CSV with a byte order mark, which is what a
 spreadsheet in a comma-decimal locale opens without being argued with.
 
-Three views, one filter panel:
+Four views, one filter panel:
 
 * **Transactions** — the ledger, newest first, with **Add a transaction** over
   it.
-* **Report** — the same rows grouped by category, month or bank, with a total
-  per currency and a bar for each group's share of the spending.
+* **Report** — the same rows grouped by category, month or bank, one currency
+  at a time: a heading and a total per currency, the largest expense first
+  within each, and a bar for every group's share of what that currency bought.
+  Currencies are never added together, and never compared.
 * **Categories** — two halves of one subject, a tab each: the categories
   themselves, with what they cost, how many labels fold onto them and which
   labels are still waiting for a decision; and the rules that decide them,
   since a rule is a sentence about a category rather than a subject of its
   own.
+* **About** — the questions this page would otherwise have to answer in the
+  margins.
 
 Clicking a category in the ledger opens a small editor floating above the row —
 above, rather than inside the cell, so no column changes width and the table
@@ -350,30 +356,103 @@ exception, and it exists for the case no rule can get right: the same
 counterparty, the same wording, money returned one week and paid for a service
 the next.
 
-The filters are period, category, currency, bank and direction — the last as a
-switch, since any, expense and income are all of them — and a **leave out**
-panel of two exclusions: categories, and descriptions containing any of a list
-of words. (The bank's own "not in my analytics" flag is still a filter on the
-command line, `--analytics-only`; the exclusions cover it on the page.)
+### Sorting out the labels, on the page
 
-The first two are lists of chips: type a value, Enter adds it, `×` takes it off
-again, and anything still in the box when you press Apply is added rather than
-dropped. Categories only accept a name the database knows — so an exclusion
-always excludes something — while descriptions accept any words, since that is
-what "contains" means. The period boxes are the
-browser's own date control, so they read and write dates in whatever order the
-reader's system prefers; the API behind them also accepts `dd.mm.yyyy` and
-`dd/mm/yyyy`, the way the command line does. That last one is what keeps a
-report about spending from being a report about money moved:
+**Sort these out**, over the waiting list on the Categories page, is
+`bms categories normalize` without a terminal: the same questions, one label at
+a time, most used first. An import that leaves labels behind offers the same
+button at the end of its report, which is when a person still remembers what
+the rows were.
+
+Each label is shown with how many transactions carry it and its other
+spellings, and four answers:
+
+* **Keep "«label»"** approves it as a category of your own and rewrites its
+  other spellings onto it.
+* **Save**, with a category in the box, moves the label into it — into one you
+  already have, or into a new name, which is then yours.
+* **It means several things** asks about each description under the label in
+  turn, writing a rule per answer, and shows what each adds up to. **Leave the
+  rest** steps back out to the labels; whatever was left keeps the label, so
+  the next walk offers it again.
+* **Skip** leaves it for later.
+
+Nothing new happens here: keeping and moving are the same `categories rename`
+the command line records, and a split writes the same rules, so the two cannot
+drift apart. Closing the dialog says what was decided.
+
+### Correcting a row
+
+A row you typed can hold a typo, and nothing else in the world records what it
+should have said — so **Edit**, at the end of a hand-written row, reopens the
+form it was written in, and offers **Delete** beside Save.
+
+Rows from a statement have no Edit. A transaction's identity is hashed from
+what it is, so correcting one would change its fingerprint, and the next import
+of that statement would recognise nothing and write the original back as a
+second row. The bank's record stays the bank's record; what can be changed
+about it is its category, which is what the ledger's category editor is for.
+
+Rows added by hand before this was kept are recognised by their bank: an import
+refuses a bank it cannot read, so a row naming anything but `sample` or `demo`
+can only have been typed. A hand-written row that named one of those two stays
+uneditable, which is the right way round to be wrong.
+
+Correcting a row replaces it: the row that comes back is a new transaction in
+the old one's place, and a correction that would collide with a transaction
+already stored is refused rather than merging the two. A category you had set
+on the row by hand stays set on it — correcting an amount is not a change of
+mind about what the money was for.
+
+### The filters
+
+Category, currency and bank are lists you pick from: click the field, the list
+drops down, click a value and it becomes a chip. Click again for the next one —
+several values read as *any of these*, so "groceries or restaurants, in euros
+or dong" is one question. `×` takes a chip off. Direction is a switch, since
+any, expense and income are all of them.
+
+**Period** is one field rather than two dates. It opens on the periods people
+actually ask for — this month, last month, the last 30 days, this year, all
+time — beside a two-month calendar where the first click sets the start and the
+second the end. The field reads `01/10/2026 — 31/10/2026` whatever the
+browser's locale thinks; the API behind it accepts `dd/mm/yyyy`, `dd.mm.yyyy`
+and `yyyy-mm-dd` alike, as the command line does.
+
+**Leave out** holds the two exclusions: categories, picked the same way, and
+descriptions containing any of a list of words — free text, because words are
+not a list to choose from. That last one is what keeps a report about spending
+from being a report about money moved:
 
 ```
 между своими счетами
 перевод
 ```
 
+(The bank's own "not in my analytics" flag is still a filter on the command
+line, `--analytics-only`; the exclusions cover it on the page.)
+
+There is no Apply button: anything you click takes effect at once — a chip, a
+period, a direction — and anything you type takes effect when you press Enter
+or leave the box. The panel is remembered in your browser, so the page opens
+where you left it; **Reset**, in the panel's top corner, both clears it and
+forgets it.
+
 Filters apply to both the ledger and the report, so a period narrowed in one is
 narrowed in the other. The view lives in the address (`#report`), so reloading
 and the back button land where you were.
+
+Amounts are written for reading — `-1 234 567.89`, grouped in threes. The CSV
+export is not: a column of figures for a spreadsheet is digits and nothing
+else.
+
+### About
+
+A fourth tab answers the questions the forms used to answer in grey
+paragraphs — what a category is, what a rule does, why a row from a statement
+cannot be edited, where a backup goes, whether anything leaves the computer.
+Short questions, two-sentence answers, closed until you open one. What is left
+beside a control is a single line saying how that control works.
 
 The page is in Russian when the browser asks for Russian, and in English
 otherwise. Only the page speaks both: what the server says about a malformed
@@ -384,6 +463,44 @@ Light, dark and system themes; the toggle in the corner cycles them and
 remembers the choice in the browser. The page is Pico CSS with a stylesheet of
 its own and no framework: it fetches JSON, renders it, and computes nothing —
 every figure on screen was worked out in Rust.
+
+## Windows
+
+One window, with the server inside it.
+
+```sh
+sudo pacman -S clang lld llvm         # once
+cargo install cargo-xwin              # fetches Microsoft's SDK on first use
+rustup target add x86_64-pc-windows-msvc
+./scripts/build-windows.sh
+```
+
+That leaves one self-contained file:
+`target/x86_64-pc-windows-msvc/release/bms-desktop.exe`. Nothing travels beside
+it — the MSVC build links the WebView2 loader statically where a GNU one would
+import a DLL, and `crt-static` puts the C runtime in too, so there is no Visual
+C++ redistributable to install either.
+
+It asks nothing. The database and the backups beside it live in
+`%LOCALAPPDATA%\bms`, which needs no administrator and no decision; every run
+opens straight onto the ledger, at the size you left the window — maximised, if
+that is how you left it. **Backup DB** on the page answers with the path
+it wrote, which is worth keeping, because Explorer hides `AppData` by default.
+
+There is no console window, nothing is installed, and nothing starts when you
+log in. The server runs on a thread inside the program, on a port the operating
+system picks — nobody outside the program ever needs to know which — and the
+window shows the page it serves. Closing the window ends the program, and the
+program *is* the server, so nothing is left listening.
+
+It needs the Microsoft Edge WebView2 runtime, which is part of Windows 11 and
+has been delivered to Windows 10 with Edge for years. If it is somehow missing,
+the program says so rather than failing silently.
+
+To use another database for one run, pass `--db <path>`. To be rid of the
+program, delete the file; the database and its backups stay in
+`%LOCALAPPDATA%\bms` until you delete those too, which nothing but you ever
+does.
 
 ## Adapter notes and assumptions
 
@@ -486,7 +603,7 @@ silently wrong:
 ## Development
 
 ```sh
-cargo test --workspace          # 207 tests: unit, sample-file and end-to-end
+cargo test --workspace          # 231 tests: unit, sample-file and end-to-end
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 cargo doc --workspace --no-deps

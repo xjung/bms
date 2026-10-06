@@ -1,5 +1,12 @@
 [workspace]
-members = ["crates/domain", "crates/app", "crates/adapters", "crates/cli", "crates/web"]
+members = [
+    "crates/domain",
+    "crates/app",
+    "crates/adapters",
+    "crates/cli",
+    "crates/web",
+    "crates/desktop",
+]
 resolver = "3"
 
 [workspace.package]
@@ -15,7 +22,16 @@ bms-adapters = { path = "crates/adapters" }
 
 regex = "1"
 thiserror = "2"
-time = { version = "0.3", default-features = false, features = ["std", "macros", "parsing", "formatting"] }
+# `local-offset` so a backup can be named for the hour a person took it; the
+# web crate reads the zone before it starts any thread, which is the only way
+# `time` will answer.
+time = { version = "0.3", default-features = false, features = [
+    "std",
+    "macros",
+    "parsing",
+    "formatting",
+    "local-offset",
+] }
 
 [profile.release]
 lto = "thin"

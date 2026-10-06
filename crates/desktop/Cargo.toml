@@ -1,0 +1,39 @@
+[package]
+name = "bms-desktop"
+version = "0.1.0"
+description = "Windows front door: the server and the page in one window."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "bms-desktop"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+
+# A build script runs on the machine doing the building, so this is not under
+# `cfg(windows)`: cross-compiling from Linux, the host is Linux and the target
+# is what `build.rs` checks for itself.
+[build-dependencies]
+winresource = "0.1"
+
+# The window and the dialogs exist only on Windows; so does the server this
+# links, which would otherwise make a Linux build of the workspace carry axum
+# and SQLite for a program that only prints a sentence.
+[target."cfg(windows)".dependencies]
+bms-adapters.workspace = true
+bms-web = { path = "../web" }
+# Tauri's webview and window, without Tauri: the page is already written and
+# already has an HTTP API, so a framework whose purpose is bridging JavaScript
+# to Rust would be bridging it to itself.
+tao = "0.34"
+wry = "0.52"
+# The box that reports a failure, there being no console to print one to.
+# `common-controls-v6` is the themed dialog, which needs the manifest in
+# `assets/bms.manifest` — without it the program will not start at all.
+rfd = { version = "0.16", default-features = false, features = ["common-controls-v6"] }
+time.workspace = true
+tokio = { version = "1", features = ["net", "rt-multi-thread"] }
