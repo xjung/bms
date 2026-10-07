@@ -5,16 +5,33 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <title data-i18n="title">bms — budget</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;700&display=swap"
-    />
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css"
-    />
+    <!--
+      Before the first line is drawn, and the only script on the page that is
+      not in app.js. The theme is remembered in the browser's own storage, and
+      app.js is deferred to the end: a page that waits for it has already been
+      painted once in the wrong colours by then, which is a white flash in
+      front of a ledger somebody set to dark.
+    -->
+    <script>
+      try {
+        var chosen = localStorage.getItem("bms-theme");
+        if (chosen === "dark" || chosen === "light") {
+          document.documentElement.setAttribute("data-theme", chosen);
+          // Not decoration: this is what decides the colour of the scrollbar
+          // and of every control the browser draws itself.
+          document.documentElement.style.colorScheme = chosen;
+        }
+      } catch (error) {
+        /* Storage a browser will not open. The system theme is still a theme. */
+      }
+    </script>
+    <!--
+      All three come from this program, not from the internet: a ledger has no
+      business saying when it was opened, and none being unreadable offline.
+      See assets/vendor/LICENSES.md for what the first two are and whose.
+    -->
+    <link rel="stylesheet" href="/pico.css" />
+    <link rel="stylesheet" href="/fonts.css" />
     <link rel="stylesheet" href="/app.css" />
   </head>
   <body>

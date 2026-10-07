@@ -4,7 +4,6 @@
 //! Amounts cross as both minor units and rendered text, so the page can sort
 //! on the number without reimplementing how money is written.
 
-use core::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -116,10 +115,17 @@ impl FilterParams {
             limit: limit.map(|fallback| self.limit.unwrap_or(fallback)),
         })
     }
-}
 
-impl fmt::Display for FilterParams {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    /// What a file of the rows these filters select is called, without the
+    /// `bms-` in front or the `.csv` behind.
+    ///
+    /// The filters themselves, so that a folder of exports says what each one
+    /// holds. They are a person's own typing, though, and a file name is not:
+    /// a period is written with slashes, and a filter holding two categories
+    /// holds the line break between them — which a header value may not carry
+    /// at all. So the parts are joined and then tidied, and nothing of what a
+    /// person chose reaches the header as they typed it.
+    fn name(&self) -> String {
         let mut parts = Vec::new();
         if let Some(from) = &self.from {
             parts.push(from.clone());
@@ -148,8 +154,82 @@ impl fmt::Display for FilterParams {
         if let Some(limit) = self.limit {
             parts.push(format!("limit={limit}"));
         }
-        write!(f, "{}", parts.join("_"))
+        let joined = parts.join("_");
+        // A reader who picked twenty categories wants a file, not a sentence,
+        // and a path component stops being one somewhere past this.
+        squeeze(&joined[..cut(&joined, NAME)], |character| {
+            character.is_alphanumeric() || matches!(character, ' ' | '-' | '_' | '.')
+        })
     }
+}
+
+/// Longest a download's name may be before the filters in it are cut short.
+const NAME: usize = 80;
+
+/// Where to cut `text` so it is no longer than `most` characters and still
+/// text.
+fn cut(text: &str, most: usize) -> usize {
+    text.char_indices()
+        .nth(most)
+        .map_or(text.len(), |(at, _)| at)
+}
+
+/// `text` with every character `keep` rejects turned into a single hyphen.
+///
+/// Runs collapse, and the ends are cleared of what a name should not begin or
+/// end with — Windows refuses a file whose name ends in a dot or a space, and
+/// a hyphen or an underscore at either end is only the mark of something taken
+/// out: the plain form of a Russian name is all separator and no word.
+fn squeeze(text: &str, keep: impl Fn(char) -> bool) -> String {
+    let mut name = String::with_capacity(text.len());
+    for character in text.chars() {
+        if keep(character) {
+            name.push(character);
+        } else if !name.ends_with('-') {
+            name.push('-');
+        }
+    }
+    name.trim_matches(|character| matches!(character, '-' | '_' | ' ' | '.'))
+        .to_owned()
+}
+
+/// How a download tells the browser what to call it.
+///
+/// Twice, as RFC 6266 asks. The plain form carries what a reader that knows
+/// nothing else can use, which is the ASCII of it; the encoded form carries
+/// the whole name, which for these filters is mostly Russian. A browser that
+/// understands both prefers the second, so the Cyrillic survives rather than
+/// arriving as whatever the reader guessed the bytes meant.
+fn disposition(name: &str) -> String {
+    if name.is_empty() {
+        return "attachment; filename=\"bms.csv\"".to_owned();
+    }
+    let plain = squeeze(name, |character| {
+        character.is_ascii_alphanumeric() || matches!(character, ' ' | '-' | '_' | '.')
+    });
+    let plain = if plain.is_empty() {
+        "bms.csv".to_owned()
+    } else {
+        format!("bms-{plain}.csv")
+    };
+    format!(
+        "attachment; filename=\"{plain}\"; filename*=UTF-8''{}",
+        encoded(&format!("bms-{name}.csv"))
+    )
+}
+
+/// `text` as the `value-chars` of RFC 5987: the unreserved characters as they
+/// are, and every other byte written out.
+fn encoded(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 /// The filled lines of a field, trimmed.
@@ -304,6 +384,65 @@ mod tests {
             Money::parse(&shown(-123_456_789), eur).expect("a grouped figure is an amount"),
             Money::from_minor_units(-123_456_789, eur)
         );
+    }
+
+    #[test]
+    fn a_download_is_named_for_its_filters_without_borrowing_their_punctuation() {
+        let filters = FilterParams {
+            from: Some("01/07/2026".to_owned()),
+            to: Some("31/07/2026".to_owned()),
+            // Two chosen categories cross as two lines, which is the one a
+            // header value may not carry at all.
+            category: Some("Кафе\nПродукты".to_owned()),
+            ..FilterParams::default()
+        };
+
+        assert_eq!(filters.name(), "01-07-2026_31-07-2026_Кафе-Продукты");
+        let disposition = disposition(&filters.name());
+        assert!(
+            HeaderValue::from_str(&disposition).is_ok(),
+            "a name must be sendable: {disposition}"
+        );
+        // The plain form is what a reader that knows only ASCII can use; the
+        // encoded one carries the Russian.
+        assert!(
+            disposition.starts_with("attachment; filename=\"bms-01-07-2026_31-07-2026.csv\";"),
+            "{disposition}"
+        );
+        assert!(
+            disposition.contains("filename*=UTF-8''bms-01-07-2026_31-07-2026_%D0%9A"),
+            "{disposition}"
+        );
+    }
+
+    #[test]
+    fn a_name_is_still_a_name_when_the_filters_leave_nothing_of_it() {
+        assert_eq!(FilterParams::default().name(), "");
+        assert_eq!(
+            disposition(""),
+            "attachment; filename=\"bms.csv\"",
+            "no filters is the whole ledger, and that is what it is called"
+        );
+
+        // A filter written in nothing but punctuation leaves no name behind,
+        // and a file called `bms-.csv` is not an improvement on `bms.csv`.
+        let filters = FilterParams {
+            category: Some("///".to_owned()),
+            ..FilterParams::default()
+        };
+        assert_eq!(filters.name(), "");
+    }
+
+    #[test]
+    fn a_name_stops_before_it_stops_being_a_file_name() {
+        let filters = FilterParams {
+            category: Some("Продукты\n".repeat(40)),
+            ..FilterParams::default()
+        };
+
+        let name = filters.name();
+        assert!(name.chars().count() <= NAME, "{} characters", name.len());
+        assert!(HeaderValue::from_str(&disposition(&name)).is_ok());
     }
 }
 
@@ -1073,18 +1212,18 @@ pub async fn export(
         })
         .await?;
 
-    let name = format!("bms-{params}.csv");
+    // Every character of this is one a header value may hold, which is the
+    // whole job of `disposition`; the question is asked anyway, because a
+    // header that cannot be built is not worth a panic in a handler.
+    let disposition = HeaderValue::from_str(&disposition(&params.name()))
+        .map_err(|error| AppError::Request(error.to_string()))?;
     Ok((
         [
             (
                 header::CONTENT_TYPE,
                 HeaderValue::from_static("text/csv; charset=utf-8"),
             ),
-            (
-                header::CONTENT_DISPOSITION,
-                HeaderValue::from_str(&format!("attachment; filename=\"{name}\""))
-                    .map_err(|error| AppError::Request(error.to_string()))?,
-            ),
+            (header::CONTENT_DISPOSITION, disposition),
         ],
         format!("{BOM}{csv}"),
     ))

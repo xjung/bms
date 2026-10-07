@@ -295,6 +295,18 @@ function applyTheme(theme) {
   } else {
     root.setAttribute("data-theme", theme);
   }
+  // What the browser draws itself — the scrollbar, the controls it has not
+  // been told about — follows this and nothing else.
+  root.style.colorScheme = theme === "system" ? "" : theme;
+  // And if there is a window around this page, it is told too. Not so that it
+  // can do anything now, but so that the next time it opens it can paint
+  // itself this colour before there is a page in it: an empty window is white
+  // otherwise, which is a second of glare in front of a dark ledger.
+  try {
+    window.ipc?.postMessage(`theme:${theme}`);
+  } catch {
+    // A browser tab has no window to tell, which is the usual case.
+  }
   const button = $("theme");
   $("theme-mark").textContent = MARKS[theme];
   const label = t(`theme.${theme}`, `Theme: ${theme}`);

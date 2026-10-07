@@ -17,7 +17,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use tower_http::compression::CompressionLayer;
 use tower_http::timeout::TimeoutLayer;
@@ -49,6 +49,67 @@ const STYLES: &str = include_str!("../assets/app.css");
 /// Its script.
 const SCRIPT: &str = include_str!("../assets/app.js");
 
+/// Pico, which supplies the reset and the form controls the page is built on.
+///
+/// Carried rather than linked. A ledger is a local program holding one
+/// person's money: it has no business telling a content delivery network when
+/// that person opens it, and no business being unreadable on a machine that is
+/// offline — which, before this, it was, since a page with no reset and no
+/// form controls is not a page. See `assets/vendor/LICENSES.md`.
+const PICO: &str = include_str!("../assets/vendor/pico.min.css");
+
+/// The three families the page is set in, as `@font-face` rules naming
+/// [`FACES`].
+const FONTS: &str = include_str!("../assets/vendor/fonts.css");
+
+/// Those families, one variable font per subset.
+///
+/// Latin and Cyrillic only: the ledger is written in English and Russian, and
+/// a Greek or Vietnamese name in a statement is better set in whatever the
+/// machine has than carried here for the one row that holds it.
+const FACES: [(&str, &[u8]); 10] = [
+    (
+        "inter-latin.woff2",
+        include_bytes!("../assets/vendor/fonts/inter-latin.woff2"),
+    ),
+    (
+        "inter-latin-ext.woff2",
+        include_bytes!("../assets/vendor/fonts/inter-latin-ext.woff2"),
+    ),
+    (
+        "inter-cyrillic.woff2",
+        include_bytes!("../assets/vendor/fonts/inter-cyrillic.woff2"),
+    ),
+    (
+        "inter-cyrillic-ext.woff2",
+        include_bytes!("../assets/vendor/fonts/inter-cyrillic-ext.woff2"),
+    ),
+    (
+        "jetbrains-mono-latin.woff2",
+        include_bytes!("../assets/vendor/fonts/jetbrains-mono-latin.woff2"),
+    ),
+    (
+        "jetbrains-mono-latin-ext.woff2",
+        include_bytes!("../assets/vendor/fonts/jetbrains-mono-latin-ext.woff2"),
+    ),
+    (
+        "jetbrains-mono-cyrillic.woff2",
+        include_bytes!("../assets/vendor/fonts/jetbrains-mono-cyrillic.woff2"),
+    ),
+    (
+        "jetbrains-mono-cyrillic-ext.woff2",
+        include_bytes!("../assets/vendor/fonts/jetbrains-mono-cyrillic-ext.woff2"),
+    ),
+    (
+        "space-grotesk-latin.woff2",
+        include_bytes!("../assets/vendor/fonts/space-grotesk-latin.woff2"),
+    ),
+    (
+        "space-grotesk-latin-ext.woff2",
+        include_bytes!("../assets/vendor/fonts/space-grotesk-latin-ext.woff2"),
+    ),
+];
+
 /// Serve the page and the API on an already-bound listener.
 ///
 /// The listener is the caller's because the two callers want different things
@@ -71,6 +132,9 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(index))
         .route("/app.css", get(styles))
         .route("/app.js", get(script))
+        .route("/pico.css", get(pico))
+        .route("/fonts.css", get(fonts))
+        .route("/fonts/{file}", get(face))
         .route("/api/meta", get(api::meta))
         .route("/api/transactions", get(api::transactions))
         .route("/api/summary", get(api::summary))
@@ -131,6 +195,35 @@ async fn styles() -> impl IntoResponse {
 /// Its script.
 async fn script() -> impl IntoResponse {
     asset("text/javascript; charset=utf-8", SCRIPT)
+}
+
+/// The reset and the form controls under it.
+async fn pico() -> impl IntoResponse {
+    asset("text/css; charset=utf-8", PICO)
+}
+
+/// The faces it is set in.
+async fn fonts() -> impl IntoResponse {
+    asset("text/css; charset=utf-8", FONTS)
+}
+
+/// One of those faces, or nothing if [`FONTS`] named one this build does not
+/// carry.
+async fn face(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
+    let Some((_, bytes)) = FACES.iter().find(|(name, _)| *name == file) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    (
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("font/woff2")),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("no-store, must-revalidate"),
+            ),
+        ],
+        *bytes,
+    )
+        .into_response()
 }
 
 #[cfg(test)]
@@ -487,6 +580,100 @@ NOI
         // The filters narrow the file the same way they narrow the ledger.
         let (_, filtered) = call(router, get("/api/transactions.csv?exclude=marketpay")).await;
         assert_eq!(filtered.lines().count(), 1, "the header and nothing else");
+    }
+
+    #[tokio::test]
+    async fn the_page_knows_its_theme_before_it_draws_anything() {
+        let (status, page) = call(served(), get("/")).await;
+        assert_eq!(status, StatusCode::OK);
+
+        // `app.js` is deferred to the end of the page, so a theme applied from
+        // there is applied to a page that has already been drawn once in the
+        // other one. Somebody who chose dark would see white first.
+        let reads = page.find("bms-theme").expect("the page reads the theme");
+        let body = page.find("<body").expect("the page has a body");
+        let script = page.find("<script").expect("the page has a script");
+        assert!(reads < body, "the theme is read after the drawing starts");
+        assert!(script < reads, "and not by anything but a script");
+        assert!(
+            page[..reads].contains("<head>"),
+            "the theme is read outside the head"
+        );
+        assert!(
+            page[..body].contains("data-theme") && page[..body].contains("colorScheme"),
+            "the theme must reach the document and the controls the browser draws"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_page_asks_nothing_of_the_internet() {
+        let router = served();
+        let (status, page) = call(router.clone(), get("/")).await;
+        assert_eq!(status, StatusCode::OK);
+
+        // Not a style point: a page that fetches its stylesheet tells somebody
+        // else when a person opened their ledger, and has no stylesheet at all
+        // on a machine that is offline.
+        assert!(!page.contains("//fonts.googleapis.com"), "{page}");
+        assert!(!page.contains("//fonts.gstatic.com"), "{page}");
+        assert!(!page.contains("//cdn.jsdelivr.net"), "{page}");
+        for reference in ["/pico.css", "/fonts.css", "/app.css", "/app.js"] {
+            assert!(
+                page.contains(reference),
+                "the page must ask for {reference}"
+            );
+        }
+
+        // And everything it does ask for is here.
+        let (status, pico) = call(router.clone(), get("/pico.css")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(pico.contains("--pico-"), "that is not Pico");
+
+        let (status, fonts) = call(router.clone(), get("/fonts.css")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            !fonts.contains("https://"),
+            "a face is still fetched: {fonts}"
+        );
+
+        for (name, bytes) in FACES {
+            let response = router
+                .clone()
+                .oneshot(get(&format!("/fonts/{name}")))
+                .await
+                .expect("the router answers");
+            assert_eq!(response.status(), StatusCode::OK, "{name}");
+            assert!(
+                fonts.contains(&format!("/fonts/{name}")),
+                "{name} is carried and never asked for"
+            );
+            assert_eq!(&bytes[..4], b"wOF2", "{name} is not a woff2 file");
+        }
+
+        let (status, _) = call(router, get("/fonts/nothing-here.woff2")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn an_export_is_a_download_however_many_values_a_filter_holds() {
+        // `Кафе`, a line break, `Продукты`: two chosen categories cross as two
+        // lines, and the name of the file is made of the filters. A line break
+        // is the one thing a header value may not hold, so a name taken
+        // straight from them refused the download rather than writing it.
+        let two = "%D0%9A%D0%B0%D1%84%D0%B5%0A%D0%9F%D1%80%D0%BE%D0%B4%D1%83%D0%BA%D1%82%D1%8B";
+        let response = served()
+            .oneshot(get(&format!("/api/transactions.csv?category={two}")))
+            .await
+            .expect("the router answers");
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let disposition = response
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        assert!(disposition.starts_with("attachment;"), "{disposition}");
+        assert!(!disposition.contains('\n'), "{disposition}");
     }
 
     #[tokio::test]

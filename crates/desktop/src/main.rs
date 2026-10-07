@@ -22,6 +22,10 @@
 mod arguments;
 #[cfg(any(windows, test))]
 mod geometry;
+#[cfg(any(windows, test))]
+mod port;
+#[cfg(any(windows, test))]
+mod theme;
 #[cfg(windows)]
 mod window;
 
@@ -38,7 +42,7 @@ mod desktop {
     use bms_web::AppState;
     use time::UtcOffset;
 
-    use crate::{arguments, window};
+    use crate::{arguments, port, window};
 
     /// The folder this account's money lives in, under `%LOCALAPPDATA%`.
     ///
@@ -51,6 +55,28 @@ mod desktop {
 
     /// Where the window's last size is written, beside the database.
     const SHAPE: &str = "window.txt";
+
+    /// Where the webview keeps its own files, beside the database.
+    ///
+    /// Cookies, caches, local storage: WebView2 writes these somewhere whatever
+    /// it is told, and told nothing it writes them next to the executable.
+    const PROFILE: &str = "webview";
+
+    /// Where the port the server answered on is written, beside the database.
+    ///
+    /// What the page keeps in that profile — the theme, the filters it was last
+    /// left under — belongs to an origin, and an origin is a scheme, a host and
+    /// a port. So the port is remembered too, and asked for again next time;
+    /// otherwise the files above are kept faithfully for a page that is a
+    /// stranger every run.
+    const PORT: &str = "port.txt";
+
+    /// Where the theme the page was last in is written, beside the database.
+    ///
+    /// Not so the page can be told what to be — it remembers that itself — but
+    /// so the window knows what colour to be during the second before there is
+    /// a page in it at all.
+    const THEME: &str = "theme.txt";
 
     /// How long the window waits for the server to say which port it took.
     ///
@@ -76,19 +102,35 @@ mod desktop {
             fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
         }
 
+        // Beside the database, because that is this program's folder — and
+        // because a window size is worth exactly as much as the folder it was
+        // remembered in.
+        let kept = window::Remembered {
+            shape: &database.with_file_name(SHAPE),
+            profile: &database.with_file_name(PROFILE),
+            theme: &database.with_file_name(THEME),
+        };
+        let noted = database.with_file_name(PORT);
+
+        let remembered = port::read(&noted);
         let (says, listening) = mpsc::channel();
         let serving = database.clone();
         thread::Builder::new()
             .name("bms-web".to_owned())
-            .spawn(move || serve(&serving, offset, &says))
+            .spawn(move || serve(&serving, remembered, offset, &says))
             .context("starting the server thread")?;
 
         let port = started(&listening)?;
-        // Beside the database, because that is this program's folder — and
-        // because a window size is worth exactly as much as the folder it was
-        // remembered in.
-        let shape = database.with_file_name(SHAPE);
-        window::show(&format!("http://127.0.0.1:{port}/"), &shape)
+        // Written down once, on the run that had nothing to ask for. A later
+        // run that could not have the port it asked for — something else was
+        // on it that minute — leaves the note alone rather than settling, so
+        // the run after it asks for the same one again. A note that cannot be
+        // written costs a page that has forgotten its theme, which is not worth
+        // stopping a program over.
+        if remembered.is_none() {
+            let _ = port::write(&noted, port);
+        }
+        window::show(&format!("http://127.0.0.1:{port}/"), &kept)
     }
 
     /// Wait for the server to say which port it is answering on.
@@ -110,7 +152,12 @@ mod desktop {
     ///
     /// Runs on its own thread with a runtime of its own, because rusqlite is
     /// synchronous and every request hands its work to `spawn_blocking`.
-    fn serve(database: &Path, offset: UtcOffset, says: &Sender<Result<u16, String>>) {
+    fn serve(
+        database: &Path,
+        remembered: Option<u16>,
+        offset: UtcOffset,
+        says: &Sender<Result<u16, String>>,
+    ) {
         let outcome = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -121,13 +168,7 @@ mod desktop {
                         .with_context(|| format!("opening {}", database.display()))?;
                     let state = AppState::new(store, database.to_path_buf(), offset);
 
-                    // Port zero: the operating system knows which ports are
-                    // free better than any search of ours, and nobody outside
-                    // this program ever needs to know which one it picked.
-                    let listener =
-                        tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-                            .await
-                            .context("listening on loopback")?;
+                    let listener = listen(remembered).await.context("listening on loopback")?;
                     let port = listener.local_addr().context("asking for the port")?.port();
                     // Told before serving starts, so the window opens on a
                     // server that is already answering.
@@ -139,6 +180,25 @@ mod desktop {
         if let Err(error) = outcome {
             let _ = says.send(Err(format!("{error:#}")));
         }
+    }
+
+    /// Listen on loopback: on `remembered` if it is still free, and otherwise
+    /// on whatever the operating system has.
+    ///
+    /// The first run has nothing remembered and takes port zero, because the
+    /// operating system knows which ports are free better than any search of
+    /// ours. Every run after it asks for that same port, so that the page keeps
+    /// the origin — and with it the theme and the filters — it had last time.
+    /// Asking is all it does: a port somebody else is on this minute is a run
+    /// on another one, not a program that will not start.
+    async fn listen(remembered: Option<u16>) -> std::io::Result<tokio::net::TcpListener> {
+        let loopback = |port| SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        if let Some(port) = remembered
+            && let Ok(listener) = tokio::net::TcpListener::bind(loopback(port)).await
+        {
+            return Ok(listener);
+        }
+        tokio::net::TcpListener::bind(loopback(0)).await
     }
 
     /// The database to open: the one named on the command line, or the one

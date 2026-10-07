@@ -462,7 +462,11 @@ prose for a reader.
 Light, dark and system themes; the toggle in the corner cycles them and
 remembers the choice in the browser. The page is Pico CSS with a stylesheet of
 its own and no framework: it fetches JSON, renders it, and computes nothing —
-every figure on screen was worked out in Rust.
+every figure on screen was worked out in Rust. Pico and the three families it
+is set in are carried in the binary rather than fetched: a ledger has no
+business telling a content delivery network when somebody opened it, and none
+being unreadable on a machine that is offline. `crates/web/assets/vendor/`
+holds them and whose they are.
 
 ## Windows
 
@@ -481,17 +485,22 @@ it — the MSVC build links the WebView2 loader statically where a GNU one would
 import a DLL, and `crt-static` puts the C runtime in too, so there is no Visual
 C++ redistributable to install either.
 
-It asks nothing. The database and the backups beside it live in
-`%LOCALAPPDATA%\bms`, which needs no administrator and no decision; every run
-opens straight onto the ledger, at the size you left the window — maximised, if
-that is how you left it. **Backup DB** on the page answers with the path
-it wrote, which is worth keeping, because Explorer hides `AppData` by default.
+It asks nothing. The database, the backups beside it and the cache the webview
+keeps live in `%LOCALAPPDATA%\bms`, which needs no administrator and no
+decision; every run opens straight onto the ledger, at the size you left the
+window — maximised, if that is how you left it, and in the theme you left it
+in from the first frame rather than after a second of white. **Backup DB** on
+the page answers with the path it wrote, which is worth keeping, because
+Explorer hides `AppData` by default.
 
 There is no console window, nothing is installed, and nothing starts when you
 log in. The server runs on a thread inside the program, on a port the operating
-system picks — nobody outside the program ever needs to know which — and the
-window shows the page it serves. Closing the window ends the program, and the
-program *is* the server, so nothing is left listening.
+system picked the first time and the program has asked for ever since — nobody
+outside it ever needs to know which — and the window shows the page it serves.
+The port is remembered because what the page remembers, the browser files under
+the address it was served from: a fresh port every run would be a fresh page
+every run, with no theme and no filters. Closing the window ends the program,
+and the program *is* the server, so nothing is left listening.
 
 It needs the Microsoft Edge WebView2 runtime, which is part of Windows 11 and
 has been delivered to Windows 10 with Edge for years. If it is somehow missing,
