@@ -2,7 +2,7 @@
 //!
 //! Each module implements a port declared in [`bms_app::ports`]:
 //!
-//! * [`import::WalletCsvParser`] and [`import::CardTextParser`] implement
+//! * [`import::WalletCsvParser`] and [`import::CardCsvParser`] implement
 //!   [`bms_app::StatementParser`] for the two supported banks;
 //! * [`persistence::SqliteStore`] implements
 //!   [`bms_app::TransactionRepository`];
@@ -17,5 +17,5 @@ pub mod persistence;
 pub mod text;
 
 pub use fs::FileStatementReader;
-pub use import::{CardTextParser, WalletCsvParser};
+pub use import::{CardCsvParser, WalletCsvParser};
 pub use persistence::SqliteStore;

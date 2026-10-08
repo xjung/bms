@@ -450,27 +450,12 @@ mod tests {
         assert!(body.contains("not a grouping"), "{body}");
     }
 
-    /// One BankA-Bank record, as the extraction lays it out.
+    /// One BankA-Bank record, as the converted statement lays it out.
     const STATEMENT: &str = "\
-22.07.2026 15:00:00
-
-19.07.2026 10:15:00
-
-Безналичная
-оплата
-
-MARKETPAY*FRESH - 600000.00
-VND
-
-- 20.00
-EUR
-
-280.00 EUR
-
-VNM HA
-NOI
-
-9399
+Дата и время отображения по счёту,Дата и время совершения,Тип операции,Описание,\
+Сумма в валюте операции,Сумма в валюте счёта,Остаток после операции,Город,МСС категория
+22.07.2026 15:00:00,19.07.2026 10:15:00,Безналичная оплата,MARKETPAY*FRESH,\
+- 600000.00 VND,- 20.00 EUR,280.00 EUR,SOME CITY,9399
 ";
 
     /// A `multipart/form-data` upload of one statement.
@@ -505,19 +490,19 @@ NOI
     async fn an_uploaded_statement_is_imported_once() {
         let router = served();
 
-        let (status, body) = call(router.clone(), upload("demo", "BankA-Bank.txt", STATEMENT)).await;
+        let (status, body) = call(router.clone(), upload("demo", "BankA-Bank.csv", STATEMENT)).await;
 
         assert_eq!(status, StatusCode::OK, "{body}");
         let report: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
         assert_eq!(report["inserted"], 1);
-        assert_eq!(report["files"][0]["name"], "BankA-Bank.txt");
+        assert_eq!(report["files"][0]["name"], "BankA-Bank.csv");
         assert_eq!(report["files"][0]["parsed"], 1);
         // Nothing can be asked of a browser, so the description is reported.
         assert_eq!(report["unresolved"][0], "MARKETPAY*FRESH");
 
         // The same file again adds nothing: the fingerprints are already
         // stored, exactly as a second `bms import` would find.
-        let (_, again) = call(router, upload("demo", "BankA-Bank.txt", STATEMENT)).await;
+        let (_, again) = call(router, upload("demo", "BankA-Bank.csv", STATEMENT)).await;
         let report: serde_json::Value = serde_json::from_str(&again).expect("valid JSON");
         assert_eq!(report["inserted"], 0);
         assert_eq!(report["duplicates"], 1);

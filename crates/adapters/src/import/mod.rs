@@ -3,5 +3,5 @@
 pub mod demo;
 pub mod sample;
 
-pub use demo::CardTextParser;
+pub use demo::CardCsvParser;
 pub use sample::WalletCsvParser;

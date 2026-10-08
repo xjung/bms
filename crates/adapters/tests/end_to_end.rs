@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use bms_adapters::{CardTextParser, FileStatementReader, SqliteStore, WalletCsvParser};
+use bms_adapters::{CardCsvParser, FileStatementReader, SqliteStore, WalletCsvParser};
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
@@ -31,7 +31,7 @@ impl TempDatabase {
 
     /// Write [`SMALL_BankA`] beside the database and return its path.
     fn statement(&self) -> PathBuf {
-        let path = self.path.with_extension("txt");
+        let path = self.path.with_extension("csv");
         std::fs::write(&path, SMALL_BankA).expect("the statement is writable");
         path
     }
@@ -43,7 +43,7 @@ impl Drop for TempDatabase {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", self.path.display()));
         }
-        let _ = std::fs::remove_file(self.path.with_extension("txt"));
+        let _ = std::fs::remove_file(self.path.with_extension("csv"));
     }
 }
 
@@ -51,116 +51,15 @@ impl Drop for TempDatabase {
 ///
 /// The sample export in `data_examples/` is a whole quarter: the parser is
 /// held to it in `example_statements.rs`, while the use cases here want a
-/// statement small enough to answer every question about by hand.
+/// statement small enough to answer every question about by hand. These are
+/// its first five rows, header and all.
 const SMALL_BankA: &str = "\
-30.06.2026 09:11:
-45
-
-30.06.2026
-09:11:45
-
-Капитализация
-по вкладу
-
--
-
-0.00 EUR
-
-0.00 EUR
-
-0.00 EUR
-
--
-
--
-
-20.07.2026 17:08:
-31
-
-18.07.2026
-09:42:26
-
-Зачисление на
-счет
-
-BankA-BANK P2P
-(PEREVOD NA
-KARTU)
-
-50.00 EUR
-
-50.00 EUR 50.00 EUR
-
-BLR SOA
-BankA
-
-6012
-
-20.07.2026 17:08:
-31
-
-18.07.2026
-10:01:44
-
-Зачисление на
-счет
-
-BankA-BANK P2P
-(PEREVOD NA
-KARTU)
-
-250.00 EUR
-
-250.00 EUR
-
-300.00 EUR
-
-BLR SOA
-BankA
-
-6012
-
-22.07.2026 15:00:00
-
-19.07.2026 10:15:00
-
-Безналичная
-оплата
-
-MARKETPAY*FRESH - 600000.00
-VND
-
-- 20.00
-EUR
-
-280.00 EUR
-
-VNM HA
-NOI
-
-9399
-
-22.07.2026 15:00:00
-
-20.07.2026 11:20:00
-
-Безналичная
-оплата
-
-MARKETPAY*FRESH
-
-- 600000.00
-VND
-
-- 20.00
-EUR
-
-263.33 EUR
-
-VNM HA
-NOI
-
-9399
+Дата и время отображения по счёту,Дата и время совершения,Тип операции,Описание,Сумма в валюте операции,Сумма в валюте счёта,Остаток после операции,Город,МСС категория
+30.06.2026 09:21:45,30.06.2026 09:21:45,Капитализация по вкладу,-,0.00 EUR,0.00 EUR,0.00 EUR,-,-
+20.07.2026 17:18:31,18.07.2026 09:52:26,Зачисление на счет,BANK P2P TRANSFER,50.00 EUR,50.00 EUR,50.00 EUR,REGION NORTH,6012
+20.07.2026 17:18:31,18.07.2026 10:11:44,Зачисление на счет,BANK P2P TRANSFER,250.00 EUR,250.00 EUR,300.00 EUR,REGION NORTH,6012
+22.07.2026 15:00:00,19.07.2026 10:15:00,Безналичная оплата,MARKETPAY*FRESH,- 600000.00 VND,- 20.00 EUR,280.00 EUR,SOME CITY,9399
+23.07.2026 14:10:03,20.07.2026 11:20:00,Безналичная оплата,MARKETPAY*FRESH,- 600000.00 VND,- 20.00 EUR,263.33 EUR,SOME CITY,9399
 ";
 
 /// Path of a sample export shipped with the repository.
@@ -176,14 +75,14 @@ fn import_samples(database: &Path) -> (usize, usize) {
     let reader = FileStatementReader::new();
     let parsers = ParserRegistry::new()
         .with(Box::new(WalletCsvParser::new()))
-        .with(Box::new(CardTextParser::new()));
+        .with(Box::new(CardCsvParser::new()));
     let import = ImportStatements::new(&reader, &parsers, &repository, &SilentProgress);
 
     let sample = import
         .execute(Source::sample(), &[example("sample_statement.csv")])
         .expect("the BankT sample imports");
     let demo = import
-        .execute(Source::demo(), &[example("BankA-Bank.txt")])
+        .execute(Source::demo(), &[example("card_initial.csv")])
         .expect("the BankA-Bank sample imports");
 
     assert!(sample.is_complete() && demo.is_complete());
@@ -200,20 +99,23 @@ fn importing_the_samples_twice_stores_them_once() {
     let first = import_samples(&database.path);
     let second = import_samples(&database.path);
 
-    // Six BankT rows and the whole BankA quarter, minus the records the page
-    // breaks scattered beyond repair.
-    assert_eq!(first, (148, 0));
-    assert_eq!(second, (0, 148));
+    // Six BankT rows and the whole BankA quarter — all of it, now that the
+    // statement arrives as a table rather than as the text of a drawing.
+    assert_eq!(first, (156, 0));
+    assert_eq!(second, (0, 156));
 
     let repository = SqliteStore::open(&database.path).expect("database reopens");
     let stored = QueryTransactions::new(&repository)
         .list(&TransactionQuery::default())
         .expect("listing works");
-    assert_eq!(stored.len(), 148);
+    assert_eq!(stored.len(), 156);
     // Newest first, across both banks.
     assert_eq!(stored[0].source(), &Source::demo());
     assert_eq!(stored[0].amount().to_string(), "-0.67 EUR");
-    assert_eq!(stored[147].amount().to_string(), "0.00 EUR");
+    // The oldest is the deposit's interest, the first row of the quarter.
+    let oldest = stored.last().expect("the samples are not empty");
+    assert_eq!(oldest.amount().to_string(), "0.00 EUR");
+    assert_eq!(oldest.description(), "Капитализация по вкладу");
 }
 
 #[test]
@@ -345,7 +247,7 @@ fn import_sample(database: &Path, prompt: &dyn CategoryPrompt) -> bms_app::Impor
 fn import_demo(database: &TempDatabase, prompt: &dyn CategoryPrompt) -> bms_app::ImportReport {
     let repository = SqliteStore::open(&database.path).expect("database opens");
     let reader = FileStatementReader::new();
-    let parsers = ParserRegistry::new().with(Box::new(CardTextParser::new()));
+    let parsers = ParserRegistry::new().with(Box::new(CardCsvParser::new()));
     let categorize = CategorizeTransactions::new(&repository, &repository, &repository, prompt);
     ImportStatements::new(&reader, &parsers, &repository, &SilentProgress)
         .with_categories(&categorize)
