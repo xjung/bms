@@ -10,6 +10,7 @@ pub mod import;
 pub mod maintain;
 pub mod ports;
 pub mod query;
+pub mod rates;
 pub mod review;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -25,13 +26,17 @@ pub use import::{
 pub use maintain::{AddTransaction, BackupDatabase, EditTransaction, Entry, EntryError};
 pub use ports::{
     BackupRepository, CategoryAnswer, CategoryPrompt, CategoryRequest, CategoryRuleRepository,
-    CategoryUsage, CategoryVocabularyRepository, DescriptionUsage, LabelDecision, LabelReview,
-    ParseError, ParsedStatement, ProgressReporter, PromptError, ReaderError, RepositoryError,
-    RequestContext, SaveOutcome, SilentProgress, SilentPrompt, SkippedRecord, StatementParser,
+    CategoryUsage, CategoryVocabularyRepository, DescriptionUsage, ExchangeRateRepository,
+    LabelDecision, LabelReview, ParseError, ParsedStatement, ProgressReporter, PromptError,
+    RateSource, RateSourceError, ReaderError, RepositoryError, RequestContext, SaveOutcome,
+    SettingsRepository, SilentProgress, SilentPrompt, SkippedRecord, StatementParser,
     StatementReader, SummaryDimension, SummaryQuery, SummaryRow, TransactionQuery,
     TransactionRepository,
 };
 pub use query::{QueryTransactions, SummaryReport};
+pub use rates::{
+    ApproximateTotal, Approximation, LoadRates, REPORT_CURRENCY, RateLoad, RatesError,
+};
 pub use review::{
     CategoryRemoval, CategoryRename, LabelGroup, RelabelChange, Removal, Renaming,
     ReviewCategories, ReviewOutcome, VocabularyEntry, VocabularyReport,

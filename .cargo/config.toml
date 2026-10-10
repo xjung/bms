@@ -1,0 +1,9 @@
+# The Windows build targets the MSVC ABI, which is what Windows itself expects
+# and what the WebView2 loader ships a static library for: linked that way, the
+# program is one file with no `WebView2Loader.dll` beside it.
+#
+# `crt-static` finishes the job by linking the C runtime in too, so the result
+# needs no Visual C++ redistributable either. Built from Linux with
+# `cargo xwin`, which fetches Microsoft's own headers and libraries.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

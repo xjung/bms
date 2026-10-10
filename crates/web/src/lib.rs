@@ -40,6 +40,15 @@ const UPLOAD_LIMIT: usize = 32 * 1024 * 1024;
 /// this is a bug rather than a slow disk.
 const TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Longest a reading of the rates may take.
+///
+/// The one route that is not a local query: the site publishes a day at a
+/// time, so a period is one exchange a week across it — fifty-odd for a year.
+/// `LoadRates` refuses a period needing more than it will sit through; this
+/// is the outer bound on the waiting, and the only reason this route cannot
+/// share the fifteen seconds every other one gets.
+const RATES_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
 /// The page, compiled in so the binary needs nothing beside it.
 const INDEX: &str = include_str!("../assets/index.html");
 
@@ -156,11 +165,23 @@ pub fn router(state: AppState) -> Router {
         .route("/api/categories/remove", post(api::remove_category))
         .route("/api/rules", get(api::rules).post(api::set_rule))
         .route("/api/rules/remove", post(api::remove_rule))
-        .layer((
-            TraceLayer::new_for_http(),
-            CompressionLayer::new(),
-            TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, TIMEOUT),
+        .route("/api/settings", post(api::set_settings))
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            TIMEOUT,
         ))
+        // Merged after that layer, so it keeps its own, longer bound: a
+        // reading of the rates is one request to another machine per week of
+        // the period, and fifteen seconds would abandon most of them.
+        .merge(
+            Router::new()
+                .route("/api/rates", post(api::load_rates))
+                .layer(TimeoutLayer::with_status_code(
+                    StatusCode::REQUEST_TIMEOUT,
+                    RATES_TIMEOUT,
+                )),
+        )
+        .layer((TraceLayer::new_for_http(), CompressionLayer::new()))
         .with_state(state)
 }
 
@@ -1069,5 +1090,115 @@ mod tests {
 
         let (_, categories) = call(router, get("/api/categories")).await;
         assert!(categories.contains("Путешествия"), "{categories}");
+    }
+
+    #[tokio::test]
+    async fn a_report_carries_no_single_total_until_a_currency_is_chosen() {
+        let router = served();
+
+        let (status, body) = call(router.clone(), get("/api/summary")).await;
+        assert_eq!(status, StatusCode::OK);
+        let report: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(
+            report["approximate"],
+            serde_json::Value::Null,
+            "a currency nobody chose is not guessed at"
+        );
+
+        let (status, meta) = call(
+            router.clone(),
+            post("/api/settings", r#"{"report_currency":"eur"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let meta: serde_json::Value = serde_json::from_str(&meta).expect("valid JSON");
+        assert_eq!(meta["report_currency"], "EUR");
+        // The page names the site in the question it asks before reading any.
+        assert!(
+            meta["rate_site"]
+                .as_str()
+                .is_some_and(|site| !site.is_empty()),
+            "{meta}"
+        );
+
+        // Chosen, but with no rates stored there is still nothing to say: the
+        // one stored row is already in euros and needs no rate, so the figure
+        // is that row alone.
+        let (_, body) = call(router.clone(), get("/api/summary")).await;
+        let report: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(report["approximate"]["currency"], "EUR");
+        assert_eq!(report["approximate"]["net"]["minor"], -2000);
+
+        // And unchoosing it takes the figure away again.
+        call(
+            router.clone(),
+            post("/api/settings", r#"{"report_currency":""}"#),
+        )
+        .await;
+        let (_, body) = call(router, get("/api/summary")).await;
+        let report: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(report["approximate"], serde_json::Value::Null);
+    }
+
+    #[tokio::test]
+    async fn rates_are_not_read_until_there_is_a_currency_to_read_them_against() {
+        let router = served();
+
+        let (status, body) = call(
+            router,
+            post(
+                "/api/rates",
+                r#"{"from":"01/09/2026","to":"30/09/2026","currencies":"EUR\nRUB"}"#,
+            ),
+        )
+        .await;
+
+        // Nothing left the machine: the request is refused before the site is
+        // ever asked, which is also what keeps this test off the network.
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.contains("currency"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_reading_the_page_should_not_have_asked_for_is_the_pages_fault() {
+        let router = served();
+        call(
+            router.clone(),
+            post("/api/settings", r#"{"report_currency":"EUR"}"#),
+        )
+        .await;
+        let asking = |body: &str| call(router.clone(), post("/api/rates", body));
+
+        // Each of these is refused before the site is asked anything, so this
+        // test too stays off the network — and each is the request's fault,
+        // which is the status the page needs to show the message on the form.
+        let (status, body) =
+            asking(r#"{"from":"01/09/2026","to":"30/09/2026","currencies":"EUR"}"#).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.contains("at least"), "{body}");
+
+        let (status, body) =
+            asking(r#"{"from":"01/01/2015","to":"30/09/2026","currencies":"EUR\nRUB"}"#).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.contains("weeks"), "{body}");
+
+        let (status, body) =
+            asking(r#"{"from":"30/09/2026","to":"01/09/2026","currencies":"EUR\nRUB"}"#).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.contains("period"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_currency_that_is_not_one_is_refused_with_the_code_in_the_message() {
+        let router = served();
+
+        let (status, body) = call(
+            router,
+            post("/api/settings", r#"{"report_currency":"euro"}"#),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.contains("euro"), "{body}");
     }
 }

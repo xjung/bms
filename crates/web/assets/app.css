@@ -1126,6 +1126,32 @@ button.tag:focus-visible {
   color: var(--ledger-muted);
 }
 
+/* The one total that is an estimate, and has to read as one beside figures
+   that are not. A dashed border and no raised ground say "working" rather
+   than "record"; the exact totals keep the solid card they always had. */
+.total--approximate {
+  background: none;
+  border-style: dashed;
+}
+
+.total--approximate dt {
+  text-transform: none;
+  letter-spacing: 0.04em;
+}
+
+.total--approximate dt small {
+  letter-spacing: normal;
+  font-size: 0.95em;
+}
+
+/* A currency the rates do not cover is missing from the figure above it, so
+   this is the one note in a total card that has to be read, not skimmed. */
+.total-note {
+  margin: 0.35rem 0 0;
+  font-size: 0.74rem;
+  color: var(--ledger-expense);
+}
+
 th.share,
 td.share {
   width: 22%;

@@ -29,6 +29,21 @@ const RU = {
   "tool.export": "Выгрузить в CSV",
   "tool.add": "Добавить операцию",
   "tool.backup": "Копия базы",
+  "tool.rates": "Загрузить курсы",
+  "tool.settings": "Настройки",
+  "settings.title": "Настройки",
+  "settings.currency": "Итог отчёта в валюте",
+  "settings.currencyHint":
+    "одна валюта на весь отчёт, по загруженным вами курсам; оставьте пустым, чтобы итога не было",
+  "settings.save": "Сохранить",
+  "rates.title": "Загрузить курсы валют",
+  "rates.note":
+    "Один запрос в неделю за выбранный период и ещё один на его последний день, с {site}. " +
+    "С этого компьютера уходят только код валюты и дата.",
+  "rates.currencies": "Валюты",
+  "rates.currenciesHint": "не меньше двух; хранятся только курсы между ними",
+  "rates.pick": "выберите хотя бы две",
+  "rates.skipped": "дней, за которые у сайта ничего нет: {skipped}",
   any: "все",
   none: "ничего",
   expense: "расход",
@@ -85,6 +100,9 @@ const RU = {
   "report.in": "приход",
   "report.out": "расход",
   "report.rows": "операций",
+  "report.totalIn": "Итог в {currency}",
+  "report.missing": "нет курса для {currencies}",
+  "report.approximateHint": "пересчитано по курсам с {site}",
   "rules.note": "Правило решает категорию для одного описания — и сейчас, и впредь.",
   "rules.description": "Описание или условие",
   "rules.condition": "Это условие",
@@ -216,10 +234,34 @@ const RU = {
   "faq.filtersA":
     "Да, в этом браузере, так что страница открывается там же, где вы её оставили. Кнопка " +
     "«Сбросить» их забывает. Фильтры действуют и на список операций, и на отчёт.",
-  "faq.currencies": "Почему валюты не складываются?",
+  "faq.currencies": "Почему итог считается по каждой валюте отдельно?",
   "faq.currenciesA":
-    "Программа не знает курса на тот день, а итог по выдуманному курсу хуже, чем его " +
-    "отсутствие. Поэтому у каждой валюты свой итог.",
+    "Потому что каждый из них точен. Чтобы их сложить, нужен курс, а курс — это факт об " +
+    "определённом дне, и программа знает его, только если вы его загрузили. Поэтому итоги по " +
+    "валютам — это запись, а общий итог рядом с ними — оценка, и он помечен знаком ≈.",
+  "faq.currenciesB":
+    "Чтобы получить общий итог, выберите валюту в настройках и нажмите «Загрузить курсы». " +
+    "Пересчёт идёт по курсам на последний день выбранного периода; если курсов на этот день " +
+    "нет, берётся ближайший день, и его дата появляется в скобках рядом с заголовком. Валюта, " +
+    "для которой курса нет, названа под цифрой, а не молча выброшена из неё.",
+  "faq.rates": "Что именно загружает «Загрузить курсы»?",
+  "faq.ratesA":
+    "Один запрос в неделю за указанный период и ещё один на его последний день — именно на " +
+    "этот день пересчитывается отчёт за такой период. Месяц — это пять запросов, год — " +
+    "пятьдесят три. Запрашивать каждый день значило бы сотни обращений к бесплатному сервису " +
+    "ради цифры, которая в любом случае оценка; между двумя запросами отчёт отстоит от своей " +
+    "даты лишь на несколько дней.",
+  "faq.ratesB":
+    "Сохраняются только отмеченные вами валюты, поэтому на день приходится два-три курса, а " +
+    "не две сотни, которые публикует сайт. Повторная загрузка того же периода безопасна: " +
+    "день, прочитанный снова, исправляется, а не задваивается. День, за который у сайта " +
+    "ничего нет (например, ещё не наступивший), считается и пропускается.",
+  "faq.online": "Уходит ли что-нибудь с моего компьютера?",
+  "faq.onlineA":
+    "Только когда вы нажимаете «Загрузить курсы», и только код валюты и дата. Это " +
+    "единственный запрос bms в интернет; перед ним программа спрашивает разрешения и " +
+    "называет сайт. Ничего не происходит по расписанию, никакие суммы и описания не " +
+    "отправляются, а всё остальное в программе вообще не открывает соединений.",
   "faq.backup": "Что делает «Копия базы»?",
   "faq.backupA":
     "Сохраняет копию всей базы рядом с ней, с именем по дате и минуте. Существующую копию " +
@@ -256,6 +298,11 @@ const RU = {
   "said.exporting": "выгружаю то, что показано",
   "said.imported": "загружено новых операций: {n}, уже были: {n2}",
   "said.backed": "копия базы сохранена: {name}",
+  "said.rates": "курсов: {stored} за {days} дн.; всё к {base}",
+  "said.noCurrency": "выберите в настройках валюту, в которой считать итог отчёта",
+  "said.twoCurrencies": "выберите хотя бы две валюты",
+  "said.totalIn": "итог отчёта считается в {currency}",
+  "said.totalInNone": "отчёт больше не сводится к одной валюте",
   "said.added": "добавлено: {name} ({amount})",
   "said.renamed": "«{from}» теперь {to}; изменено операций: {n}",
   "said.merged": "«{from}» объединено с «{to}»; изменено операций: {n}",
@@ -306,6 +353,10 @@ const state = {
   groupBy: "category",
   /* Which half of the categories view is showing. */
   panel: "vocabulary",
+  /* The currency reports are totalled in, or null. From the database. */
+  reportCurrency: null,
+  /* The site rates are read from, named in the question before reading. */
+  rateSite: "",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -420,6 +471,10 @@ const picked = {};
 /* The free-text one: descriptions are words, not a list to choose from. */
 let excludedDescriptions = null;
 
+/* Which currencies a reading of the rates should cover. Not part of the
+   panel: it belongs to the rates form, and is neither saved nor reset. */
+let ratesCurrencies = null;
+
 function filterQuery() {
   // Anything still sitting in a box counts: a value typed and not turned into
   // a chip would otherwise be dropped without a word.
@@ -501,7 +556,7 @@ function loadFilters() {
     return;
   }
   const list = (values) => (Array.isArray(values) ? values.filter((v) => typeof v === "string") : []);
-  setPeriod(saved.from || "", saved.to || "");
+  setPeriod(PERIOD_FIELDS.filters, saved.from || "", saved.to || "");
   for (const [name, field] of Object.entries(picked)) {
     field.set(list(saved.picked && saved.picked[name]));
   }
@@ -611,7 +666,14 @@ function chipField(boxId, listId) {
  * a filter always names something that exists, and several of them read as
  * "any of these".
  */
-function pickerField(name, emptyKey = "any", emptyEnglish = "any") {
+function pickerField(
+  name,
+  emptyKey = "any",
+  emptyEnglish = "any",
+  /* What a change means. For the filter panel it is "run the query again";
+     the rates form has a button of its own, so for that one it is nothing. */
+  changed = () => applyFilters(),
+) {
   const box = $(`pick-${name}`);
   const list = $(`options-${name}`);
   const field = { values: [], options: [], active: -1 };
@@ -663,7 +725,7 @@ function pickerField(name, emptyKey = "any", emptyEnglish = "any") {
     if (!field.values.includes(value)) {
       field.values.push(value);
       field.render();
-      applyFilters();
+      changed();
     }
     box.value = "";
     field.active = -1;
@@ -676,7 +738,7 @@ function pickerField(name, emptyKey = "any", emptyEnglish = "any") {
         chip(value, () => {
           field.values = field.values.filter((kept) => kept !== value);
           field.render();
-          applyFilters();
+          changed();
         }),
       ),
     );
@@ -763,7 +825,7 @@ function pickerField(name, emptyKey = "any", emptyEnglish = "any") {
       field.values.pop();
       field.render();
       show();
-      applyFilters();
+      changed();
     }
   });
   // A press anywhere else puts the list away.
@@ -793,6 +855,41 @@ const period = {
   month: null,
   /* The start, while the end is still to be chosen. */
   pending: null,
+  /* Which pair of hidden inputs the calendar is editing just now. */
+  field: null,
+};
+
+/*
+ * The two places a period is picked: the filter panel, and the form that
+ * reads exchange rates. One calendar serves both — a second copy of a
+ * two-month grid with presets would be the same bugs twice — so it is told
+ * which field it is editing when it opens.
+ */
+const PERIOD_FIELDS = {
+  filters: {
+    from: "from",
+    to: "to",
+    box: "period",
+    /* A filter changed means the query runs again. */
+    changed: () => applyFilters(),
+    host: () => document.body,
+  },
+  rates: {
+    from: "rates-from",
+    to: "rates-to",
+    box: "rates-period",
+    /* Nothing: the form is submitted by its own button. */
+    changed: () => {},
+    /*
+     * Inside the dialog, and this is load-bearing rather than tidy. A modal
+     * dialog and a popover are both in the top layer, and a popover that is
+     * not in the dialog's subtree loses to it: the calendar paints over the
+     * dialog but every click lands on the dialog underneath, which
+     * light-dismisses the calendar. Pressing a day did nothing at all until
+     * the popover moved in here.
+     */
+    host: () => $("rates-dialog"),
+  },
 };
 
 /* `YYYY-MM-DD`, which is what the two inputs and the server both hold. */
@@ -813,10 +910,10 @@ function shownDay(text) {
   return `${day}/${month}/${year}`;
 }
 
-function setPeriod(from, to) {
-  $("from").value = from;
-  $("to").value = to;
-  const box = $("period");
+function setPeriod(field, from, to) {
+  $(field.from).value = from;
+  $(field.to).value = to;
+  const box = $(field.box);
   if (!from && !to) {
     box.textContent = t("period.all", "All time");
   } else if (from && to) {
@@ -866,8 +963,8 @@ function weekdayNames() {
 
 /* Draw both months, the range so far shaded. */
 function drawCalendar() {
-  const from = fromIso($("from").value);
-  const to = fromIso($("to").value);
+  const from = fromIso($(period.field.from).value);
+  const to = fromIso($(period.field.to).value);
   const start = period.pending || from;
   const end = period.pending ? null : to;
 
@@ -913,32 +1010,36 @@ function drawCalendar() {
 
 /* First click starts the period, second finishes it. */
 function chooseDay(date) {
+  const field = period.field;
   if (!period.pending) {
     period.pending = date;
-    setPeriod(isoDay(date), "");
+    setPeriod(field, isoDay(date), "");
     drawCalendar();
     return;
   }
   // Picked backwards is still a period; the earlier day is the start.
   const [first, last] = [period.pending, date].sort((left, right) => left - right);
   period.pending = null;
-  setPeriod(isoDay(first), isoDay(last));
+  setPeriod(field, isoDay(first), isoDay(last));
   hideFloating($("period-pop"));
-  applyFilters();
+  field.changed();
 }
 
 function initPeriod() {
-  setPeriod("", "");
+  for (const field of Object.values(PERIOD_FIELDS)) {
+    setPeriod(field, "", "");
+  }
   $("period-presets").replaceChildren(
     ...PRESETS.map(([key, english, range]) => {
       const button = element("button", "period-preset", t(key, english));
       button.type = "button";
       button.addEventListener("click", () => {
         const [from, to] = range();
+        const field = period.field;
         period.pending = null;
-        setPeriod(from, to);
+        setPeriod(field, from, to);
         hideFloating($("period-pop"));
-        applyFilters();
+        field.changed();
       });
       return button;
     }),
@@ -955,23 +1056,33 @@ function initPeriod() {
   $("period-back").addEventListener("click", () => step(-1));
   $("period-on").addEventListener("click", () => step(1));
 
-  $("period").addEventListener("click", () => {
-    const pop = $("period-pop");
-    if (pop.classList.contains("is-open")) {
-      hideFloating(pop);
-      return;
-    }
-    // Open on the month the period starts in, or on this one.
-    const from = fromIso($("from").value);
-    period.pending = null;
-    period.month = new Date(
-      (from || new Date()).getFullYear(),
-      (from || new Date()).getMonth(),
-      1,
-    );
-    drawCalendar();
-    showFloating(pop, $("period").getBoundingClientRect());
-  });
+  for (const field of Object.values(PERIOD_FIELDS)) {
+    $(field.box).addEventListener("click", () => {
+      const pop = $("period-pop");
+      const open = pop.classList.contains("is-open");
+      // Closed before anything else: moving a popover that is open takes it
+      // out of the top layer and leaves it neither shown nor dismissed.
+      if (open) {
+        hideFloating(pop);
+      }
+      if (open && period.field === field) {
+        return;
+      }
+      period.field = field;
+      pop.remove();
+      field.host().append(pop);
+      // Open on the month the period starts in, or on this one.
+      const from = fromIso($(field.from).value);
+      period.pending = null;
+      period.month = new Date(
+        (from || new Date()).getFullYear(),
+        (from || new Date()).getMonth(),
+        1,
+      );
+      drawCalendar();
+      showFloating(pop, $(field.box).getBoundingClientRect());
+    });
+  }
 }
 
 function initFilters() {
@@ -1307,12 +1418,68 @@ function totalCard(total) {
   return card;
 }
 
+/* The whole report in one currency, which is always an estimate.
+ *
+ * Marked as one in three ways, because a figure like this is easy to mistake
+ * for a fact: the heading carries the approximately sign, the rates' own day
+ * is named in brackets whenever it is not the last day of the period, and any
+ * currency no rate covered is named outright rather than quietly left out. */
+function approximateCard(approximate, site) {
+  const card = element("dl", "total total--approximate");
+  const heading = element(
+    "dt",
+    null,
+    t("report.totalIn", `Total in ${approximate.currency}`, { currency: approximate.currency }),
+  );
+  // The day in brackets only when it is not the period's own last day: when
+  // it is, the figure is as of the period end and there is nothing to say.
+  if (!approximate.exact) {
+    heading.append(element("small", null, ` (${approximate.on})`));
+  }
+  card.append(heading);
+  card.append(
+    element(
+      "dd",
+      approximate.net.minor < 0 ? "expense" : "income",
+      `≈ ${approximate.net.text}`,
+    ),
+  );
+  const line = (label, value) => {
+    const row = element("div", "line");
+    row.append(element("span", null, label), element("span", null, value));
+    return row;
+  };
+  card.append(
+    line(t("report.in", "in"), `≈ ${approximate.income.text}`),
+    line(t("report.out", "out"), `≈ ${approximate.expense.text}`),
+  );
+  if (approximate.missing.length) {
+    card.append(
+      element(
+        "p",
+        "total-note",
+        t("report.missing", `no rate for ${approximate.missing.join(", ")}`, {
+          currencies: approximate.missing.join(", "),
+        }),
+      ),
+    );
+  }
+  card.title = t("report.approximateHint", `converted at rates from ${site || "the rates you loaded"}`, {
+    site: site || "",
+  });
+  return card;
+}
+
 async function loadReport() {
   const params = filterQuery();
   params.set("group_by", state.groupBy);
   const report = await api(`/api/summary?${params}`);
   $("report-dimension").textContent = t(`dimension.${report.group_by}`, report.group_by);
-  $("report-totals").replaceChildren(...report.totals.map(totalCard));
+  const cards = report.totals.map(totalCard);
+  if (report.approximate) {
+    cards.push(approximateCard(report.approximate, state.rateSite));
+  }
+  $("report-totals").replaceChildren(...cards);
 
   const body = $("report-body");
   body.replaceChildren();
@@ -1659,6 +1826,133 @@ const named = (row) => ({
   name: row.description,
   amount: `${row.amount.text} ${row.amount.currency}`,
 });
+
+/* Read exchange rates in, after asking.
+ *
+ * The one thing this program sends anywhere, so the question names the site
+ * and the day before anything leaves the machine. The day is the end of the
+ * period the filters currently show, because that is the day the report will
+ * want a rate for; with no end date set, today. */
+function initRates() {
+  const dialog = $("rates-dialog");
+  // Its own field rather than one of `picked`: that map is the filter panel,
+  // which is saved between visits and cleared by Reset, and this is neither.
+  ratesCurrencies = pickerField("rates-currency", "rates.pick", "pick at least two", () => {});
+
+  $("load-rates").addEventListener("click", () => {
+    if (!state.reportCurrency) {
+      say(t("said.noCurrency", "choose a currency to total reports in, in Settings"));
+      return;
+    }
+    // The site is named before the form can be submitted, because submitting
+    // it is what sends something. The period starts as the one being looked
+    // at, which is the period whose rates a report will ask for.
+    $("rates-note").textContent = t(
+      "rates.note",
+      `One reading a week over the period, and its last day, from ${state.rateSite}.` +
+        ` A currency code and a date are all that leave this computer.`,
+      { site: state.rateSite },
+    );
+    // Both ends named, always: a half-open period would read as "everything
+    // up to here" while actually reading one day, and the form must say what
+    // it is about to do. With no period filtered, that is today alone.
+    const today = isoDay(new Date());
+    const to = $("to").value || today;
+    setPeriod(PERIOD_FIELDS.rates, $("from").value || to, to);
+    $("rates-report").hidden = true;
+    dialog.showModal();
+  });
+
+  $("rates-close").addEventListener("click", () => dialog.close());
+  // The calendar is moved in here while this form uses it, so it has to be
+  // let go of again: left inside a closed dialog it is a popover nobody can
+  // reach, and the filter panel would open an empty space.
+  dialog.addEventListener("close", () => {
+    const pop = $("period-pop");
+    hideFloating(pop);
+    pop.remove();
+    document.body.append(pop);
+    period.field = PERIOD_FIELDS.filters;
+  });
+  $("rates-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const field = ratesCurrencies;
+    field.take();
+    if (field.values.length < 2) {
+      say(t("said.twoCurrencies", "name at least two currencies"));
+      return;
+    }
+    const body = {
+      from: $("rates-from").value || undefined,
+      to: $("rates-to").value || undefined,
+      currencies: field.values.join("\n"),
+    };
+    const button = $("rates-run");
+    button.setAttribute("aria-busy", "true");
+    button.disabled = true;
+    guard(async () => {
+      try {
+        const load = await send("/api/rates", body);
+        const report = $("rates-report");
+        report.replaceChildren(
+          element(
+            "p",
+            null,
+            t("said.rates", `${load.stored} rates over ${load.days} day(s), to ${load.base}`, {
+              stored: String(load.stored),
+              days: String(load.days),
+              base: load.base,
+            }),
+          ),
+        );
+        if (load.skipped) {
+          report.append(
+            element(
+              "p",
+              "muted",
+              t("rates.skipped", `${load.skipped} day(s) the site had nothing for`, {
+                skipped: String(load.skipped),
+              }),
+            ),
+          );
+        }
+        report.hidden = false;
+        if (state.view === "report") {
+          await loadReport();
+        }
+      } finally {
+        button.removeAttribute("aria-busy");
+        button.disabled = false;
+      }
+    });
+  });
+
+  initSettings();
+}
+
+function initSettings() {
+  const dialog = $("settings-dialog");
+  $("open-settings").addEventListener("click", () => dialog.showModal());
+  $("settings-close").addEventListener("click", () => dialog.close());
+  $("settings-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    guard(async () => {
+      await send("/api/settings", { report_currency: $("settings-currency").value.trim() || null });
+      dialog.close();
+      await refreshMeta();
+      say(
+        state.reportCurrency
+          ? t("said.totalIn", `reports total in ${state.reportCurrency}`, {
+              currency: state.reportCurrency,
+            })
+          : t("said.totalInNone", "reports no longer carry a single total"),
+      );
+      if (state.view === "report") {
+        await loadReport();
+      }
+    });
+  });
+}
 
 function initEntry() {
   $("backup").addEventListener("click", () =>
@@ -2107,6 +2401,21 @@ async function refreshMeta() {
   offer("known-categories", meta.categories);
   offer("known-sources", meta.sources);
   offer("known-currencies", meta.currencies);
+  // The settings live in the database, so the dialog and the question asked
+  // before reading rates both read them from here rather than remembering.
+  state.reportCurrency = meta.report_currency;
+  state.rateSite = meta.rate_site;
+  $("settings-currency").value = meta.report_currency || "";
+  // Rates are worth having between the currencies there are transactions in,
+  // and the one reports are totalled in — the other two hundred the site
+  // publishes are not this database's business. All of them to begin with,
+  // since that is what somebody pressing the button almost always wants.
+  const relevant = meta.currencies.slice();
+  if (meta.report_currency && !relevant.includes(meta.report_currency)) {
+    relevant.push(meta.report_currency);
+  }
+  ratesCurrencies.offer(relevant);
+  ratesCurrencies.set(relevant);
 }
 
 function initForms() {
@@ -2117,7 +2426,7 @@ function initForms() {
 
   $("clear-filters").addEventListener("click", () => {
     $("filters").reset();
-    setPeriod("", "");
+    setPeriod(PERIOD_FIELDS.filters, "", "");
     for (const field of Object.values(picked)) {
       field.clear();
     }
@@ -2210,5 +2519,6 @@ initEntry();
 initEditor();
 initReview();
 initImportExport();
+initRates();
 guard(refreshMeta);
 show(opened());

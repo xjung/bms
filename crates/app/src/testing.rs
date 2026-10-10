@@ -5,17 +5,17 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use bms_domain::{
-    Category, CategoryAlias, CategoryRule, Currency, Facts, Fingerprint, Matching, Money, Source,
-    Transaction, label_key,
+    Category, CategoryAlias, CategoryRule, Currency, ExchangeRate, Facts, Fingerprint, Matching,
+    Money, RateTable, Source, Transaction, label_key,
 };
-use time::PrimitiveDateTime;
 use time::macros::datetime;
+use time::{Date, PrimitiveDateTime};
 
 use crate::ports::{
     CategoryAnswer, CategoryPrompt, CategoryRequest, CategoryRuleRepository, CategoryUsage,
-    CategoryVocabularyRepository, DescriptionUsage, LabelDecision, LabelReview, PromptError,
-    RepositoryError, SaveOutcome, SummaryQuery, SummaryRow, TransactionQuery,
-    TransactionRepository,
+    CategoryVocabularyRepository, DescriptionUsage, ExchangeRateRepository, LabelDecision,
+    LabelReview, PromptError, RateSource, RateSourceError, RepositoryError, SaveOutcome,
+    SettingsRepository, SummaryQuery, SummaryRow, TransactionQuery, TransactionRepository,
 };
 
 /// Add `amount` to the matching total, keeping money in and money out apart.
@@ -505,5 +505,173 @@ impl CategoryPrompt for ScriptedPrompt {
         lock(&self.decisions)
             .pop_front()
             .ok_or_else(|| PromptError::Unavailable("the script ran out".to_owned()))
+    }
+}
+
+/// In-memory exchange rates, keyed as the database keys them.
+#[derive(Debug, Default)]
+pub struct FakeRates {
+    held: Mutex<Vec<(Date, Currency, Currency, f64)>>,
+}
+
+impl FakeRates {
+    /// How many rates are held.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        lock(&self.held).len()
+    }
+}
+
+impl ExchangeRateRepository for FakeRates {
+    fn save_rates(&self, table: &RateTable) -> Result<usize, RepositoryError> {
+        let mut held = lock(&self.held);
+        let mut stored = 0;
+        for rate in table.rates() {
+            let key = (table.on(), rate.base(), rate.quote());
+            let row = (key.0, key.1, key.2, rate.units());
+            match held
+                .iter_mut()
+                .find(|(on, base, quote, _)| (*on, *base, *quote) == key)
+            {
+                Some(existing) => *existing = row,
+                None => held.push(row),
+            }
+            stored += 1;
+        }
+        Ok(stored)
+    }
+
+    fn rate_near(
+        &self,
+        base: Currency,
+        quote: Currency,
+        on: Date,
+    ) -> Result<Option<(ExchangeRate, Date)>, RepositoryError> {
+        let held = lock(&self.held);
+        let mut nearest: Option<(ExchangeRate, Date)> = None;
+        for &(day, stored_base, stored_quote, units) in held.iter() {
+            // Either direction answers: a rate is a rate read backwards.
+            let rate = if (stored_base, stored_quote) == (base, quote) {
+                ExchangeRate::new(base, quote, units)
+            } else if (stored_base, stored_quote) == (quote, base) {
+                ExchangeRate::new(quote, base, units)
+            } else {
+                continue;
+            }
+            .map_err(|error| RepositoryError::Corrupt(error.to_string()))?;
+            let closer = nearest.is_none_or(|(_, held_day)| {
+                let (near, far) = (gap(day, on), gap(held_day, on));
+                near < far || (near == far && day < held_day)
+            });
+            if closer {
+                nearest = Some((rate, day));
+            }
+        }
+        Ok(nearest)
+    }
+}
+
+/// How many days apart two days are, in either direction.
+fn gap(left: Date, right: Date) -> i64 {
+    (left - right).whole_days().abs()
+}
+
+/// In-memory settings.
+#[derive(Debug, Default)]
+pub struct FakeSettings {
+    held: Mutex<Vec<(String, String)>>,
+}
+
+impl SettingsRepository for FakeSettings {
+    fn setting(&self, key: &str) -> Result<Option<String>, RepositoryError> {
+        Ok(lock(&self.held)
+            .iter()
+            .find(|(held, _)| held == key)
+            .map(|(_, value)| value.clone()))
+    }
+
+    fn set_setting(&self, key: &str, value: Option<&str>) -> Result<(), RepositoryError> {
+        let mut held = lock(&self.held);
+        held.retain(|(held, _)| held != key);
+        if let Some(value) = value {
+            held.push((key.to_owned(), value.to_owned()));
+        }
+        Ok(())
+    }
+}
+
+/// A rate source that answers from nowhere, for the use case tests.
+#[derive(Debug)]
+pub struct FakeRateSource {
+    site: String,
+    /// The days this source has rates for; every other day is a gap.
+    has: Vec<Date>,
+    /// Days it was asked about, in order.
+    asked: Mutex<Vec<Date>>,
+    /// Quotes it was asked for, as of the last call.
+    wanted: Mutex<Vec<Currency>>,
+}
+
+impl FakeRateSource {
+    /// A source answering for `has` and calling itself `site`.
+    #[must_use]
+    pub fn new(site: &str, has: impl IntoIterator<Item = Date>) -> Self {
+        Self {
+            site: site.to_owned(),
+            has: has.into_iter().collect(),
+            asked: Mutex::new(Vec::new()),
+            wanted: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Every day this source was asked about.
+    #[must_use]
+    pub fn asked(&self) -> Vec<Date> {
+        lock(&self.asked).clone()
+    }
+
+    /// The quotes it was last asked for.
+    #[must_use]
+    pub fn wanted(&self) -> Vec<Currency> {
+        lock(&self.wanted).clone()
+    }
+}
+
+impl RateSource for FakeRateSource {
+    fn site(&self) -> &str {
+        &self.site
+    }
+
+    fn rates_on(
+        &self,
+        base: Currency,
+        quotes: &[Currency],
+        on: Date,
+    ) -> Result<RateTable, RateSourceError> {
+        lock(&self.asked).push(on);
+        *lock(&self.wanted) = quotes.to_vec();
+        if !self.has.contains(&on) {
+            return Err(RateSourceError::NoSuchDay {
+                site: self.site.clone(),
+                day: on.to_string(),
+            });
+        }
+        // Whatever was asked for, at a rate that is the same every day: these
+        // tests are about which days and which currencies, not about figures.
+        let mut table = RateTable::new(on, base);
+        for quote in quotes {
+            let units = match quote.as_str() {
+                "VND" => 29_389.64,
+                "RUB" => 94.897_569,
+                _ => 1.1,
+            };
+            table
+                .insert(*quote, units)
+                .map_err(|error| RateSourceError::Unreadable {
+                    site: self.site.clone(),
+                    detail: error.to_string(),
+                })?;
+        }
+        Ok(table)
     }
 }

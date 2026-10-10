@@ -55,11 +55,17 @@
         <button type="button" id="backup" class="tool" data-i18n="tool.backup">
           Backup DB
         </button>
+        <button type="button" id="load-rates" class="tool" data-i18n="tool.rates">
+          Load rates
+        </button>
         <button type="button" id="open-import" class="tool" data-i18n="tool.import">
           Import
         </button>
         <button type="button" id="download" class="tool" data-i18n="tool.export">
           Export in CSV
+        </button>
+        <button type="button" id="open-settings" class="tool" data-i18n="tool.settings">
+          Settings
         </button>
         <button
           type="button"
@@ -72,6 +78,79 @@
         </button>
       </div>
     </header>
+
+    <!-- Reading the rates is the one thing bms sends anywhere, so the form
+         says where to and what, and pressing its button is the agreement. -->
+    <dialog id="rates-dialog" class="dialog" aria-labelledby="rates-title">
+      <form id="rates-form">
+        <h2 id="rates-title" data-i18n="rates.title">Load exchange rates</h2>
+        <p class="note" id="rates-note" data-i18n="rates.note">
+          One reading a week over the period, and its last day. A currency
+          code and a date are all that leave this computer.
+        </p>
+        <div class="field">
+          <label for="rates-period" data-i18n="filter.period">Period</label>
+          <input type="hidden" id="rates-from" />
+          <input type="hidden" id="rates-to" />
+          <button type="button" id="rates-period" class="period-box"></button>
+        </div>
+        <div class="field">
+          <label for="pick-rates-currency">
+            <span data-i18n="rates.currencies">Currencies</span>
+            <small data-i18n="rates.currenciesHint">
+              at least two; only rates between these are kept
+            </small>
+          </label>
+          <div class="picker">
+            <input
+              type="text"
+              id="pick-rates-currency"
+              autocomplete="off"
+              role="combobox"
+              aria-expanded="false"
+              aria-controls="options-rates-currency"
+            />
+            <ul class="options" id="options-rates-currency" role="listbox" hidden></ul>
+          </div>
+          <ul class="chips" id="chips-rates-currency" aria-label="Chosen currencies"></ul>
+        </div>
+        <div id="rates-report" class="report" hidden></div>
+        <div class="dialog-actions">
+          <button type="button" id="rates-close" class="secondary outline" data-i18n="close">
+            Close
+          </button>
+          <button type="submit" id="rates-run" data-i18n="tool.rates">Load rates</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="settings-dialog" class="dialog" aria-labelledby="settings-title">
+      <form id="settings-form">
+        <h2 id="settings-title" data-i18n="settings.title">Settings</h2>
+        <div class="field">
+          <label for="settings-currency">
+            <span data-i18n="settings.currency">Total reports in</span>
+            <small data-i18n="settings.currencyHint">
+              one currency for the whole report, at the rates you load; leave
+              empty for none
+            </small>
+          </label>
+          <input
+            type="text"
+            id="settings-currency"
+            list="known-currencies"
+            autocomplete="off"
+            placeholder="EUR"
+          />
+        </div>
+        <div class="dialog-actions">
+          <button type="button" id="settings-close" class="secondary outline" data-i18n="close">
+            Close
+          </button>
+          <button type="submit" id="settings-save" data-i18n="settings.save">Save</button>
+        </div>
+      </form>
+    </dialog>
 
     <dialog id="import-dialog" class="dialog" aria-labelledby="import-title">
       <form id="import-form">
@@ -741,11 +820,50 @@
             </p>
           </details>
           <details>
-            <summary data-i18n="faq.currencies">Why are currencies never added together?</summary>
+            <summary data-i18n="faq.currencies">Why is there a figure per currency?</summary>
             <p data-i18n="faq.currenciesA">
-              Because this program does not know what a rate was on the day, and
-              a total made up from a guessed rate is worse than no total. Each
-              currency gets a figure of its own.
+              Because each one is exact. Adding them needs a rate, and a rate
+              is a fact about a day that this program only knows if you have
+              loaded it. So the per-currency figures are the record, and the
+              one total beside them is an estimate, marked with
+              <code>≈</code>.
+            </p>
+            <p data-i18n="faq.currenciesB">
+              To get that total, choose a currency in Settings and press
+              <em>Load rates</em>. The figure is converted at the rates of the
+              last day of the period you are looking at; if no rates were
+              loaded for that day, the nearest day that was is used and its
+              date appears in brackets beside the heading. A currency no rate
+              covers is named under the figure rather than quietly left out of
+              it.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.rates">What does Load rates read?</summary>
+            <p data-i18n="faq.ratesA">
+              One reading a week across the period you give it, and one more
+              on that period's last day, which is the day a report of it
+              converts at. A month is five readings and a year is fifty-three
+              — reading every day would be hundreds of requests to a free
+              service for a figure that is an estimate either way, and between
+              two readings a report is only a few days off its own date.
+            </p>
+            <p data-i18n="faq.ratesB">
+              Only the currencies you tick are kept, so a day is two or three
+              rates rather than the two hundred the site publishes. Reading a
+              period twice is safe: a day read again is corrected, not stored
+              twice. A day the site has nothing for — one still in the future,
+              say — is counted and passed over.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.online">Does anything leave my computer?</summary>
+            <p data-i18n="faq.onlineA">
+              Only when you press <em>Load rates</em>, and then only a currency
+              code and a date. That is the one request bms makes to the
+              internet; it asks before making it and names the site. Nothing is
+              on a timer, no amount or description is ever sent, and the rest
+              of the program never opens a connection at all.
             </p>
           </details>
           <details>
@@ -761,14 +879,6 @@
               The rows the current filters select, as a CSV a spreadsheet
               opens — semicolons between columns, so a comma-decimal locale
               reads it without being argued with.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.private">Does anything leave this computer?</summary>
-            <p data-i18n="faq.privateA">
-              No. The server listens on this computer only, and the database is
-              a file on your own disk. Nothing asks who you are because nobody
-              else can reach it.
             </p>
           </details>
         </div>

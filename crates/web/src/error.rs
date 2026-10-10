@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use bms_app::{CategorizationError, RepositoryError};
+use bms_app::{CategorizationError, RatesError, RepositoryError};
 use serde::Serialize;
 use thiserror::Error;
 
@@ -22,6 +22,9 @@ pub enum AppError {
     /// A rule or a category could not be written.
     #[error(transparent)]
     Categorization(#[from] CategorizationError),
+    /// Exchange rates could not be read in.
+    #[error(transparent)]
+    Rates(#[from] RatesError),
     /// The rows could not be written as a file to download.
     #[error("cannot write the export: {0}")]
     Export(String),
@@ -33,18 +36,30 @@ pub enum AppError {
 impl AppError {
     /// The status a failure deserves.
     ///
-    /// A blank category, a condition that does not read or a fingerprint that
-    /// is not one are the browser's fault, not the database's, and are
-    /// answered as such so the page can show the message beside the field. A
-    /// row the page offered to edit and the database no longer holds is
-    /// neither: the page is simply looking at a stale listing.
+    /// A blank category, a condition that does not read, a fingerprint that
+    /// is not one, a period too long or too few currencies to read rates
+    /// between are the browser's fault, not the database's, and are answered
+    /// as such so the page can show the message beside the field. A row the
+    /// page offered to edit and the database no longer holds is neither: the
+    /// page is simply looking at a stale listing.
+    ///
+    /// A site that will not answer is a third case again, and gets the status
+    /// that says so: it is nobody here's fault, and nothing about this
+    /// program will fix it.
     const fn status(&self) -> StatusCode {
         match self {
             Self::Missing(_) => StatusCode::NOT_FOUND,
             Self::Request(_)
             | Self::Categorization(
                 CategorizationError::Invalid(_) | CategorizationError::Transaction(_),
+            )
+            | Self::Rates(
+                RatesError::Currency(_)
+                | RatesError::Backwards
+                | RatesError::TooLong { .. }
+                | RatesError::TooFewCurrencies { .. },
             ) => StatusCode::BAD_REQUEST,
+            Self::Rates(RatesError::Source(_)) => StatusCode::BAD_GATEWAY,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }

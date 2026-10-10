@@ -8,11 +8,11 @@
 use std::path::Path;
 
 use bms_domain::{
-    Category, CategoryAlias, CategoryRule, Currency, Fingerprint, Matching, Money, Source,
-    Transaction, TransactionKind,
+    Category, CategoryAlias, CategoryRule, Currency, ExchangeRate, Fingerprint, Matching, Money,
+    RateTable, Source, Transaction, TransactionKind,
 };
 use thiserror::Error;
-use time::PrimitiveDateTime;
+use time::{Date, PrimitiveDateTime};
 
 /// Failure to obtain the raw bytes of a statement.
 #[derive(Debug, Error)]
@@ -663,6 +663,116 @@ pub trait ProgressReporter: Send + Sync {
 
     /// Close the current stage.
     fn finish(&self, message: &str);
+}
+
+/// Persistence port for exchange rates.
+pub trait ExchangeRateRepository: Send + Sync {
+    /// Store every rate in `table`, replacing any already held for the same
+    /// day, base and quote. Returns how many were written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure.
+    fn save_rates(&self, table: &RateTable) -> Result<usize, RepositoryError>;
+
+    /// The rate between `base` and `quote` read nearest to `on`, and the day
+    /// it was read for.
+    ///
+    /// Implementations must look in both directions — a rate stored as
+    /// base-to-quote answers a quote-to-base question — and must prefer, among
+    /// equally distant days, the earlier one: that is the rate that existed at
+    /// the time rather than one from after the fact.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure or a corrupt row.
+    fn rate_near(
+        &self,
+        base: Currency,
+        quote: Currency,
+        on: Date,
+    ) -> Result<Option<(ExchangeRate, Date)>, RepositoryError>;
+}
+
+/// Persistence port for the handful of choices a person makes about the
+/// program itself, rather than about their money.
+///
+/// A key/value store, because there are three of these and they are read one
+/// at a time. A column per setting would mean a migration per setting.
+pub trait SettingsRepository: Send + Sync {
+    /// The value stored under `key`, if any.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure.
+    fn setting(&self, key: &str) -> Result<Option<String>, RepositoryError>;
+
+    /// Store `value` under `key`, or forget the key when `value` is `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure.
+    fn set_setting(&self, key: &str, value: Option<&str>) -> Result<(), RepositoryError>;
+}
+
+/// Failure to read rates from wherever they are published.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum RateSourceError {
+    /// The site could not be reached, or did not answer in time.
+    #[error("cannot reach {site}: {detail}")]
+    Unreachable {
+        /// The site that was asked.
+        site: String,
+        /// What the network or the server said.
+        detail: String,
+    },
+    /// The answer arrived and was not what this program can read.
+    #[error("{site} answered with something this program cannot read: {detail}")]
+    Unreadable {
+        /// The site that was asked.
+        site: String,
+        /// Which part of the answer did not make sense.
+        detail: String,
+    },
+    /// The site has no rates for that day.
+    #[error("{site} has no rates for {day}")]
+    NoSuchDay {
+        /// The site that was asked.
+        site: String,
+        /// The day asked about.
+        day: String,
+    },
+}
+
+/// Where exchange rates are read from: the one port in this program that
+/// reaches the internet.
+///
+/// It is a port like any other, so the use case neither knows nor cares which
+/// site answers, and a test can answer for it. [`Self::site`] exists because
+/// a person is asked to approve the reading before it happens, and a question
+/// that does not name who is about to be contacted is not worth asking.
+pub trait RateSource: Send + Sync {
+    /// The host rates are read from, for naming in that question.
+    fn site(&self) -> &str;
+
+    /// Read the rates against `base` that the source published for `on`,
+    /// keeping only `quotes`.
+    ///
+    /// Sources publish a few hundred currencies at once, almost none of which
+    /// any one person holds. The wanted ones are named here rather than
+    /// filtered afterwards so that a reading stores two or three rows a day
+    /// instead of three hundred.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RateSourceError`] if the site cannot be reached, answers
+    /// with something unreadable, or has nothing for that day.
+    fn rates_on(
+        &self,
+        base: Currency,
+        quotes: &[Currency],
+        on: Date,
+    ) -> Result<RateTable, RateSourceError>;
 }
 
 /// Progress reporter that discards everything, for tests and quiet runs.

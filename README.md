@@ -95,8 +95,10 @@ Sign carries direction: negative is an expense, positive is income. A row
 keeps both its account-currency amount and, when the operation was made in
 another currency, the original amount, so nothing in the export is lost.
 
-Currencies are never added together: every summary row and total is per
-currency.
+Currencies are never added together in an exact figure: every summary row and
+total is per currency. A report can carry one approximate total beside them,
+converted at rates you load by hand, and it is marked as the estimate it is —
+see [One total, approximately](#one-total-approximately).
 
 Timestamps are wall-clock, stored as `YYYY-MM-DD HH:MM:SS` text, which sorts
 chronologically and lets SQLite range-filter and group by month directly.
@@ -105,9 +107,11 @@ A bank is any short label, not a fixed list: `sample`, `demo` and `bank-s` are t
 three with a parser, and a row added by hand can come from `наличные` or a bank
 this program cannot read, and still be filtered and grouped like the rest.
 
-Four tables: `transactions`, `category_rules` (description or condition to
-category), `categories` (the approved vocabulary) and `category_aliases` (bank
-label to approved category). The schema is migrated in place on open, each step in its
+Six tables: `transactions`, `category_rules` (description or condition to
+category), `categories` (the approved vocabulary), `category_aliases` (bank
+label to approved category), `exchange_rates` (one day's rate per pair) and
+`settings` (the handful of choices you make about the program rather than
+about your money). The schema is migrated in place on open, each step in its
 own transaction, with the applied count in `PRAGMA user_version`; an older
 database upgrades without losing rows, and one written by a newer build is
 refused rather than corrupted.
@@ -379,7 +383,9 @@ the same rules can report different numbers on the way to the same place.
 the two can never disagree about what a category means. It binds loopback by
 default — the database is a whole financial history and the server asks nobody
 who they are — and the page is compiled into the binary, so there is nothing to
-install beside it.
+install beside it. It reaches the internet in exactly one place, when you
+press **Load rates** and agree to the question it asks; nothing else in bms
+opens a connection, and no amount or description is ever sent anywhere.
 
 ```sh
 cargo run -p bms-web -- --db bms.db --addr 127.0.0.1:8642
@@ -416,7 +422,8 @@ Four views, one filter panel:
 * **Report** — the same rows grouped by category, month or bank, one currency
   at a time: a heading and a total per currency, the largest expense first
   within each, and a bar for every group's share of what that currency bought.
-  Currencies are never added together, and never compared.
+  Currencies are never added together into an exact figure, and never
+  compared; one approximate total may sit beside the exact ones.
 * **Categories** — two halves of one subject, a tab each: the categories
   themselves, with what they cost, how many labels fold onto them and which
   labels are still waiting for a decision; and the rules that decide them,
@@ -489,6 +496,85 @@ the old one's place, and a correction that would collide with a transaction
 already stored is refused rather than merging the two. A category you had set
 on the row by hand stays set on it — correcting an amount is not a change of
 mind about what the money was for.
+
+### One total, approximately
+
+A history kept in three currencies has three exact totals and no single
+figure, because adding them needs a rate and a rate is a fact about a day.
+bms will tell you the single figure if you give it the rates, and will keep
+saying that it is an estimate.
+
+Choose a currency in **Settings**, then press **Load rates** and fill in the
+form that opens. A fourth box appears in the report's totals:
+
+```
+┌─ EUR ──────────────┐ ┌─ RUB ──────────────┐ ┌─ Total in EUR ─────┐
+│  361.19            │ │  -289 053.00       │ │  ≈ -2 684.76       │
+│  in        1 469.09│ │  in           0.00 │ │  in      ≈ 1 469.09│
+│  out       1 107.90│ │  out    289 053.00 │ │  out     ≈ 4 153.85│
+│  rows           140│ │  rows           10 │ │                    │
+└────────────────────┘ └────────────────────┘ └────────────────────┘
+```
+
+* The exact per-currency boxes do not change. The new one is dashed, every
+  figure in it carries `≈`, and it is the only figure in bms that is not
+  something a bank said.
+* The report converts at the rates of its own period's last day. If no rates
+  were loaded for that day, the nearest day that was is used **and its date
+  appears in brackets** beside the heading — `Total in EUR (2026-09-30)` — so
+  a stale figure says it is one. When the day is exact there is no bracket.
+* A currency no stored rate covers is **named under the figure** rather than
+  left out of it quietly: a total short of a currency is not the total.
+* Rates are read against whichever currency you chose, but a stored rate
+  answers in both directions, so switching the report from euros to roubles
+  works on the rates you already have.
+
+#### Reading the rates in
+
+**Load rates** opens a form rather than acting at once, because there are two
+things to say first:
+
+```
+Load exchange rates
+One reading a week over the period, and its last day, from
+cdn.jsdelivr.net. A currency code and a date are all that leave
+this computer.
+
+PERIOD      [ 01/09/2026 — 30/09/2026 ]
+CURRENCIES  [EUR ×] [RUB ×] [VND ×]
+            at least two; only rates between these are kept
+
+                                  [ Close ]  [ Load rates ]
+```
+
+* **The period** is the same control the filters use, and it opens on
+  whatever period you are already looking at. Rates are read **once a week
+  across it, plus its last day** — the last day because that is the one a
+  report of that period will ask for. A month is five readings and a year is
+  fifty-three, where a reading a day would be three hundred and sixty-five
+  requests to somebody else's free service for a figure already marked
+  approximate. Between two readings a report is at most a few days off its
+  own date, and says so in brackets.
+* **The currencies** are the ones your transactions are actually in, plus the
+  one you total in, all ticked to begin with. Only rates between the ticked
+  ones are stored — two or three rows a day rather than the three hundred the
+  site publishes. At least two must stay ticked, since a rate relates one
+  currency to another.
+* Pressing **Load rates** on the form is the agreement: nothing has left the
+  machine until then, and the form has named the site above the button. It is
+  the one request bms makes to the internet, nothing runs on a timer, and no
+  amount, description or category is ever sent.
+* A day the site has published nothing for — a date still in the future, or a
+  gap in the dataset — is counted and skipped, not treated as a failure. The
+  form says how many.
+* Reading a day again corrects it rather than storing a second opinion about
+  the same morning, so overlapping periods are safe to read.
+* A period needing more than 300 readings, roughly six years, is refused
+  rather than started.
+
+Rates come from [Fawaz Ahmed's currency-api](https://github.com/fawazahmed0/exchange-api)
+as jsDelivr serves it: no key, about two hundred currencies, and a file per
+day, which is what lets a past day be asked about at all.
 
 ### The filters
 
@@ -727,7 +813,7 @@ another word there, that is the column to teach this parser about.
 ## Development
 
 ```sh
-cargo test --workspace          # 273 tests: unit, sample-file and end-to-end
+cargo test --workspace          # 311 tests: unit, sample-file and end-to-end
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 cargo doc --workspace --no-deps

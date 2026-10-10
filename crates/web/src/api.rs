@@ -11,15 +11,18 @@ use axum::Json;
 use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{HeaderValue, header};
 use axum::response::IntoResponse;
-use bms_adapters::{CardCsvParser, SheetXlsxParser, WalletCsvParser};
+use bms_adapters::{CardCsvParser, CurrencyApi, SheetXlsxParser, WalletCsvParser};
 use bms_app::{
-    AddTransaction, BackupDatabase, CategorizeTransactions, DescriptionUsage, EditTransaction,
-    Entry, EntryError, ImportReport, ImportStatements, ManageRules, ParserRegistry, PinCategory,
-    QueryTransactions, Removal, Renaming, ReviewCategories, SilentProgress, SilentPrompt,
-    SummaryDimension, SummaryQuery, SummaryReport, SummaryRow, TransactionQuery, VocabularyReport,
+    AddTransaction, ApproximateTotal, Approximation, BackupDatabase, CategorizeTransactions,
+    DescriptionUsage, EditTransaction, Entry, EntryError, ImportReport, ImportStatements,
+    LoadRates, ManageRules, ParserRegistry, PinCategory, QueryTransactions, REPORT_CURRENCY,
+    RateSource, Removal, Renaming, ReviewCategories, SettingsRepository, SilentProgress,
+    SilentPrompt, SummaryDimension, SummaryQuery, SummaryReport, SummaryRow, TransactionQuery,
+    VocabularyReport,
 };
 use bms_domain::{
     CategoryRule, Currency, Matching, Mcc, Money, Source, Transaction, TransactionKind, datetime,
+    rate,
 };
 use serde::{Deserialize, Serialize};
 use time::macros::format_description;
@@ -550,6 +553,9 @@ pub struct SummaryView {
     rows: Vec<SummaryRowView>,
     /// One total per currency.
     totals: Vec<SummaryRowView>,
+    /// All of them together in one currency, when one has been chosen and
+    /// there are rates to do it with.
+    approximate: Option<ApproximateView>,
 }
 
 impl From<&SummaryReport> for SummaryView {
@@ -558,6 +564,52 @@ impl From<&SummaryReport> for SummaryView {
             group_by: report.group_by.as_str().to_owned(),
             rows: report.rows.iter().map(SummaryRowView::from).collect(),
             totals: report.totals.iter().map(SummaryRowView::from).collect(),
+            approximate: None,
+        }
+    }
+}
+
+/// What the whole report came to in one currency, as near as stored rates can
+/// say.
+///
+/// Every figure here is approximate and the page marks it as such. `on` is the
+/// day of the rates used and `exact` whether that is the period's own last
+/// day, which is the difference between a figure and the nearest figure
+/// available.
+#[derive(Debug, Serialize)]
+pub struct ApproximateView {
+    /// The currency everything was converted into.
+    currency: String,
+    /// Converted income.
+    income: MoneyView,
+    /// Converted expenses, as a positive magnitude.
+    expense: MoneyView,
+    /// Income less expenses.
+    net: MoneyView,
+    /// The day the rates were read for, `YYYY-MM-DD`.
+    on: String,
+    /// Whether `on` is the last day of the period being reported.
+    exact: bool,
+    /// Currencies no stored rate covered, and which are therefore not in the
+    /// figures above.
+    missing: Vec<String>,
+}
+
+impl ApproximateView {
+    /// Render an approximation, saying whether its rates are of the right day.
+    fn of(approximation: &Approximation, period_ends: Date) -> Self {
+        Self {
+            currency: approximation.currency.to_string(),
+            income: MoneyView::from(approximation.income),
+            expense: MoneyView::from(approximation.expense),
+            net: MoneyView::from(approximation.net),
+            on: rate::format_day(approximation.on),
+            exact: approximation.on == period_ends,
+            missing: approximation
+                .missing
+                .iter()
+                .map(Currency::to_string)
+                .collect(),
         }
     }
 }
@@ -649,6 +701,11 @@ pub struct MetaView {
     /// Every label a filter could name: approved categories and the labels
     /// still waiting for review.
     categories: Vec<String>,
+    /// The currency reports are totalled in, if one has been chosen.
+    report_currency: Option<String>,
+    /// The site rates would be read from, so the page can name it in the
+    /// question it asks before reading them.
+    rate_site: String,
 }
 
 /// What the filter controls should offer, read from what is stored.
@@ -699,6 +756,9 @@ pub async fn meta(State(state): State<AppState>) -> Result<Json<MetaView>, AppEr
                     .map(|row| row.currency.to_string())
                     .collect(),
                 categories,
+                report_currency: ApproximateTotal::chosen(store)?
+                    .map(|currency| currency.to_string()),
+                rate_site: CurrencyApi::new().site().to_owned(),
             })
         })
         .await?;
@@ -750,14 +810,145 @@ pub async fn summary(
             )));
         }
     };
-    let query = SummaryQuery {
-        filter: params.to_query(None)?,
-        group_by,
-    };
-    let report = state
-        .query(move |store| Ok(QueryTransactions::new(store).summarize(&query)?))
+    let filter = params.to_query(None)?;
+    // Rates are a fact about a day, so the period's last day is the one to
+    // convert at. A period with no end is running up to now, and now is
+    // today.
+    let ends = filter
+        .to
+        .map_or_else(|| state.now().date(), PrimitiveDateTime::date);
+    let query = SummaryQuery { filter, group_by };
+    let view = state
+        .query(move |store| {
+            let report = QueryTransactions::new(store).summarize(&query)?;
+            let mut view = SummaryView::from(&report);
+            if let Some(currency) = ApproximateTotal::chosen(store)? {
+                view.approximate = ApproximateTotal::new(store)
+                    .of(&report.totals, currency, ends)?
+                    .map(|approximation| ApproximateView::of(&approximation, ends));
+            }
+            Ok(view)
+        })
         .await?;
-    Ok(Json(SummaryView::from(&report)))
+    Ok(Json(view))
+}
+
+/// The settings a person chooses about the program itself.
+#[derive(Debug, Deserialize)]
+pub struct SettingsBody {
+    /// Currency to total a report in, or `null` to total it in none.
+    report_currency: Option<String>,
+}
+
+/// Choose the currency reports are totalled in.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if the code is not a currency, or storage fails.
+pub async fn set_settings(
+    State(state): State<AppState>,
+    Json(body): Json<SettingsBody>,
+) -> Result<Json<MetaView>, AppError> {
+    // Blank and absent both mean "no total", which is what the empty option in
+    // the picker sends.
+    let chosen = body
+        .report_currency
+        .as_deref()
+        .map(str::trim)
+        .filter(|code| !code.is_empty())
+        .map(Currency::new)
+        .transpose()
+        .map_err(|error| AppError::Request(error.to_string()))?;
+    state
+        .query(move |store| {
+            store.set_setting(
+                REPORT_CURRENCY,
+                chosen.as_ref().map(|currency| currency.as_str()),
+            )?;
+            Ok(())
+        })
+        .await?;
+    meta(State(state)).await
+}
+
+/// Which days to read rates for, and between which currencies.
+#[derive(Debug, Deserialize)]
+pub struct RatesBody {
+    /// First day, in any of the forms a filter date takes. Today when absent.
+    from: Option<String>,
+    /// Last day. Today when absent.
+    to: Option<String>,
+    /// The currencies to read rates between, one per line, as the chips on
+    /// the form hold them. At least two.
+    currencies: Option<String>,
+}
+
+/// What one reading of the rates brought back.
+#[derive(Debug, Serialize)]
+pub struct RateLoadView {
+    /// The site they were read from.
+    site: String,
+    /// First day read for, `YYYY-MM-DD`.
+    from: String,
+    /// Last day read for, `YYYY-MM-DD`.
+    to: String,
+    /// The currency they are quoted against.
+    base: String,
+    /// How many days the site had rates for.
+    days: usize,
+    /// How many rates were stored across those days.
+    stored: usize,
+    /// How many days in the period the site published nothing for.
+    skipped: usize,
+}
+
+/// Read exchange rates covering a period and keep them.
+///
+/// The only outbound request this program makes, and it is made because
+/// somebody pressed a button: nothing here runs on a timer. What leaves the
+/// machine is a currency code and a date, one request per day of the period.
+///
+/// This is slow by nature — a year is a few hundred requests — which is why
+/// the route carries a timeout of its own. It does not hold the database
+/// while it runs: `SqliteStore` takes its lock inside each call, so the rest
+/// of the page keeps working, a day at a time, as the days are stored.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if no currency has been chosen to total in, if fewer
+/// than two currencies were named, if the period is backwards or too long, if
+/// the site cannot be read, or if storage fails.
+pub async fn load_rates(
+    State(state): State<AppState>,
+    Json(body): Json<RatesBody>,
+) -> Result<Json<RateLoadView>, AppError> {
+    let today = state.now().date();
+    let from =
+        parse_bound(body.from.as_deref(), Time::MIDNIGHT)?.map_or(today, PrimitiveDateTime::date);
+    let to =
+        parse_bound(body.to.as_deref(), Time::MIDNIGHT)?.map_or(today, PrimitiveDateTime::date);
+    let quotes = parse_lines(body.currencies.as_deref(), |text| {
+        Currency::new(text).map_err(|error| error.to_string())
+    })?;
+    let load = state
+        .query(move |store| {
+            let Some(base) = ApproximateTotal::chosen(store)? else {
+                return Err(AppError::Request(
+                    "choose a currency to total reports in first".to_owned(),
+                ));
+            };
+            Ok(LoadRates::new(&CurrencyApi::new(), store).run(base, &quotes, from, to)?)
+        })
+        .await?;
+    Ok(Json(RateLoadView {
+        site: load.site,
+        from: rate::format_day(load.from),
+        to: rate::format_day(load.to),
+        base: load.base.to_string(),
+        days: load.days,
+        stored: load.stored,
+        skipped: load.skipped,
+    }))
 }
 
 /// The approved vocabulary and what still needs reviewing.

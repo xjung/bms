@@ -2,15 +2,15 @@
 
 use bms_adapters::SqliteStore;
 use bms_app::{
-    BackupRepository, CategoryRuleRepository, CategoryVocabularyRepository, SummaryDimension,
-    SummaryQuery, TransactionQuery, TransactionRepository,
+    BackupRepository, CategoryRuleRepository, CategoryVocabularyRepository, ExchangeRateRepository,
+    SettingsRepository, SummaryDimension, SummaryQuery, TransactionQuery, TransactionRepository,
 };
 use bms_domain::{
-    Category, CategoryAlias, CategoryRule, Currency, Matching, Mcc, Money, Source, Transaction,
-    TransactionKind,
+    Category, CategoryAlias, CategoryRule, Currency, Matching, Mcc, Money, RateTable, Source,
+    Transaction, TransactionKind,
 };
 use time::PrimitiveDateTime;
-use time::macros::datetime;
+use time::macros::{date, datetime};
 
 /// Currency helper for fixtures.
 fn currency(code: &str) -> Currency {
@@ -1309,6 +1309,128 @@ fn a_category_can_be_left_out_of_a_listing() {
         ["MARKETPAY", "Магазин 21"],
         "folded on both sides, and an uncategorised row is not excluded"
     );
+}
+
+#[test]
+fn a_setting_is_stored_read_back_and_forgotten() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+
+    assert_eq!(
+        repository.setting("report_currency").expect("readable"),
+        None,
+        "a database nobody has chosen anything in"
+    );
+    repository
+        .set_setting("report_currency", Some("EUR"))
+        .expect("storable");
+    assert_eq!(
+        repository.setting("report_currency").expect("readable"),
+        Some("EUR".to_owned())
+    );
+    // Setting it again replaces it rather than failing on the key.
+    repository
+        .set_setting("report_currency", Some("RUB"))
+        .expect("storable");
+    assert_eq!(
+        repository.setting("report_currency").expect("readable"),
+        Some("RUB".to_owned())
+    );
+    repository
+        .set_setting("report_currency", None)
+        .expect("storable");
+    assert_eq!(
+        repository.setting("report_currency").expect("readable"),
+        None
+    );
+}
+
+#[test]
+fn rates_are_stored_by_day_and_found_from_either_direction() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let eur = currency("EUR");
+    let vnd = currency("VND");
+    let mut table = RateTable::new(date!(2026 - 09 - 30), eur);
+    table.insert(vnd, 29_389.64).expect("a positive rate");
+    table.insert(currency("RUB"), 94.897_569).expect("positive");
+
+    assert_eq!(repository.save_rates(&table).expect("storable"), 2);
+
+    // Asked for in the direction it was stored.
+    let (rate, day) = repository
+        .rate_near(eur, vnd, date!(2026 - 09 - 30))
+        .expect("readable")
+        .expect("that day is stored");
+    assert_eq!(day, date!(2026 - 09 - 30));
+    assert_eq!(rate.base(), eur);
+    assert!((rate.units() - 29_389.64).abs() < 1e-9);
+
+    // And in the other, which is the same rate read backwards: the row says
+    // which way round it runs, so the conversion still goes the right way.
+    let (backwards, _) = repository
+        .rate_near(vnd, eur, date!(2026 - 09 - 30))
+        .expect("readable")
+        .expect("the same row answers");
+    assert_eq!(backwards.base(), eur, "stored against the euro either way");
+    assert_eq!(
+        backwards.convert(Money::from_minor_units(-25_000_000, vnd)),
+        Some(Money::from_minor_units(-851, eur))
+    );
+
+    // A pair nothing covers is nothing, not a guess.
+    assert_eq!(
+        repository
+            .rate_near(eur, currency("GBP"), date!(2026 - 09 - 30))
+            .expect("readable"),
+        None
+    );
+}
+
+#[test]
+fn the_nearest_day_answers_and_a_tie_goes_to_the_earlier_one() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let eur = currency("EUR");
+    let vnd = currency("VND");
+    for (day, units) in [
+        (date!(2026 - 09 - 20), 29_000.0),
+        (date!(2026 - 09 - 30), 29_389.64),
+        (date!(2026 - 10 - 10), 29_500.0),
+    ] {
+        let mut table = RateTable::new(day, eur);
+        table.insert(vnd, units).expect("a positive rate");
+        repository.save_rates(&table).expect("storable");
+    }
+
+    // Exactly on a stored day.
+    let (_, exact) = repository
+        .rate_near(eur, vnd, date!(2026 - 09 - 30))
+        .expect("readable")
+        .expect("stored");
+    assert_eq!(exact, date!(2026 - 09 - 30));
+
+    // Between two, nearer the later one.
+    let (_, nearer) = repository
+        .rate_near(eur, vnd, date!(2026 - 10 - 08))
+        .expect("readable")
+        .expect("stored");
+    assert_eq!(nearer, date!(2026 - 10 - 10));
+
+    // Exactly between 30 September and 10 October: the earlier wins, being
+    // the rate that existed at the time rather than one from after the fact.
+    let (_, tie) = repository
+        .rate_near(eur, vnd, date!(2026 - 10 - 05))
+        .expect("readable")
+        .expect("stored");
+    assert_eq!(tie, date!(2026 - 09 - 30));
+
+    // Reading a day again corrects it rather than storing a second opinion.
+    let mut again = RateTable::new(date!(2026 - 09 - 30), eur);
+    again.insert(vnd, 29_111.0).expect("a positive rate");
+    repository.save_rates(&again).expect("storable");
+    let (corrected, _) = repository
+        .rate_near(eur, vnd, date!(2026 - 09 - 30))
+        .expect("readable")
+        .expect("stored");
+    assert!((corrected.units() - 29_111.0).abs() < 1e-9);
 }
 
 #[test]

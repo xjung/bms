@@ -30,6 +30,7 @@ mod category;
 mod condition;
 pub mod datetime;
 mod money;
+pub mod rate;
 mod transaction;
 
 pub use category::{
@@ -37,6 +38,7 @@ pub use category::{
 };
 pub use condition::{Condition, ConditionError, Facts, Field};
 pub use money::{Currency, Money, MoneyError, SCALE};
+pub use rate::{ExchangeRate, RateError, RateTable};
 pub use transaction::{
     Fingerprint, Mcc, Source, Transaction, TransactionBuilder, TransactionError, TransactionKind,
 };

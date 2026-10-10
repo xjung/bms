@@ -10,20 +10,22 @@ use std::sync::Mutex;
 
 use bms_app::{
     BackupRepository, CategoryRuleRepository, CategoryUsage, CategoryVocabularyRepository,
-    DescriptionUsage, RepositoryError, SaveOutcome, SummaryDimension, SummaryQuery, SummaryRow,
-    TransactionQuery, TransactionRepository,
+    DescriptionUsage, ExchangeRateRepository, RepositoryError, SaveOutcome, SettingsRepository,
+    SummaryDimension, SummaryQuery, SummaryRow, TransactionQuery, TransactionRepository,
 };
 use bms_domain::{
-    Category, CategoryAlias, CategoryRule, Condition, Currency, Facts, Fingerprint, Matching, Mcc,
-    Money, Source, Transaction, TransactionKind, datetime, label_key,
+    Category, CategoryAlias, CategoryRule, Condition, Currency, ExchangeRate, Facts, Fingerprint,
+    Matching, Mcc, Money, RateTable, Source, Transaction, TransactionKind, datetime, label_key,
+    rate,
 };
 use rusqlite::functions::FunctionFlags;
 use rusqlite::types::Value;
-use rusqlite::{Connection, Row, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
+use time::Date;
 
 /// Migrations in order; the applied count is kept in `PRAGMA user_version`.
-const MIGRATIONS: [&str; 7] = [
-    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7,
+const MIGRATIONS: [&str; 8] = [
+    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
 ];
 
 /// Connection level settings.
@@ -162,6 +164,32 @@ SET description = 'description like "' || replace(description, '"', '\"') || '"'
     updated_at = datetime('now')
 WHERE is_pattern = 1;"#;
 
+/// Adds the two tables the approximate total needs: what a person chose, and
+/// what the rates were.
+///
+/// `settings` is a key/value table rather than a column per choice, because
+/// there are two or three of these and a column each would mean a migration
+/// each. A rate is keyed by day, base and quote: reading a day again replaces
+/// what it held rather than storing a second opinion about the same morning.
+/// The rate itself is a `REAL`, the one number in this database that is not an
+/// integer count of minor units — it is not money anybody holds, and the
+/// figure it produces is labelled approximate wherever it is shown.
+const SCHEMA_V8: &str = "\
+CREATE TABLE settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE exchange_rates (
+    on_day     TEXT NOT NULL,
+    base       TEXT NOT NULL,
+    quote      TEXT NOT NULL,
+    units      REAL NOT NULL,
+    read_at    TEXT NOT NULL,
+    PRIMARY KEY (on_day, base, quote)
+);
+CREATE INDEX exchange_rates_pair ON exchange_rates (base, quote, on_day);";
+
 /// Insert that silently ignores a transaction already stored.
 /// A row written by an import carries neither flag; one put back by
 /// [`SqliteStore::replace`] keeps both, which is how an edited row stays
@@ -278,6 +306,41 @@ SET label = ?2, name_key = ?3, decided_at = datetime('now')";
 /// so the copy is consistent even while the page is being used, it folds the
 /// write-ahead log in, and it refuses to overwrite an existing file.
 const BACKUP: &str = "VACUUM INTO ?1";
+
+/// Read one setting.
+const SELECT_SETTING: &str = "SELECT value FROM settings WHERE key = ?1";
+
+/// Write one setting, replacing whatever it held.
+const UPSERT_SETTING: &str = "\
+INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, datetime('now'))
+ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at";
+
+/// Forget one setting.
+const DELETE_SETTING: &str = "DELETE FROM settings WHERE key = ?1";
+
+/// Store one rate, replacing the one held for that day and pair.
+const UPSERT_RATE: &str = "\
+INSERT INTO exchange_rates (on_day, base, quote, units, read_at)
+VALUES (?1, ?2, ?3, ?4, datetime('now'))
+ON CONFLICT (on_day, base, quote)
+DO UPDATE SET units = excluded.units, read_at = excluded.read_at";
+
+/// The rate for a pair read nearest a given day.
+///
+/// The pair is matched in either direction, because a rate read backwards is
+/// the same rate and the caller may ask for it either way round; which way the
+/// stored row runs is read back from `base`.
+///
+/// Ordering by the distance in days needs the dates as dates, which is what
+/// `julianday` gives: the column is text so that it sorts chronologically, and
+/// subtracting text would subtract nothing. Among two days equally far off the
+/// earlier wins, which is the second ordering term: that is the rate that
+/// existed at the time rather than one from after the fact.
+const SELECT_RATE_NEAR: &str = "\
+SELECT on_day, base, units FROM exchange_rates
+WHERE (base = ?1 AND quote = ?2) OR (base = ?2 AND quote = ?1)
+ORDER BY abs(julianday(on_day) - julianday(?3)), julianday(on_day) - julianday(?4)
+LIMIT 1";
 
 /// Apply a rule to stored transactions, leaving rows that already match alone.
 ///
@@ -729,6 +792,100 @@ impl BackupRepository for SqliteStore {
             .execute(BACKUP, params![path.to_string_lossy()])
             .map_err(backend)?;
         Ok(())
+    }
+}
+
+impl SettingsRepository for SqliteStore {
+    fn setting(&self, key: &str) -> Result<Option<String>, RepositoryError> {
+        let connection = self.lock()?;
+        connection
+            .prepare_cached(SELECT_SETTING)
+            .map_err(backend)?
+            .query_one(params![key], |row| row.get(0))
+            .optional()
+            .map_err(backend)
+    }
+
+    fn set_setting(&self, key: &str, value: Option<&str>) -> Result<(), RepositoryError> {
+        let connection = self.lock()?;
+        let statement = match value {
+            Some(_) => UPSERT_SETTING,
+            None => DELETE_SETTING,
+        };
+        let mut prepared = connection.prepare_cached(statement).map_err(backend)?;
+        match value {
+            Some(value) => prepared.execute(params![key, value]),
+            None => prepared.execute(params![key]),
+        }
+        .map_err(backend)?;
+        Ok(())
+    }
+}
+
+impl ExchangeRateRepository for SqliteStore {
+    fn save_rates(&self, table: &RateTable) -> Result<usize, RepositoryError> {
+        let mut connection = self.lock()?;
+        let day = rate::format_day(table.on());
+        // One transaction for the whole table: a reading is one fact about one
+        // morning, and half of it stored would be a day nobody could trust.
+        let written = connection.transaction().map_err(backend)?;
+        let mut stored = 0;
+        {
+            let mut statement = written.prepare_cached(UPSERT_RATE).map_err(backend)?;
+            for rate in table.rates() {
+                stored += statement
+                    .execute(params![
+                        day,
+                        rate.base().as_str(),
+                        rate.quote().as_str(),
+                        rate.units()
+                    ])
+                    .map_err(backend)?;
+            }
+        }
+        written.commit().map_err(backend)?;
+        Ok(stored)
+    }
+
+    fn rate_near(
+        &self,
+        base: Currency,
+        quote: Currency,
+        on: Date,
+    ) -> Result<Option<(ExchangeRate, Date)>, RepositoryError> {
+        let connection = self.lock()?;
+        let nearest = connection
+            .prepare_cached(SELECT_RATE_NEAR)
+            .map_err(backend)?
+            .query_one(
+                params![
+                    base.as_str(),
+                    quote.as_str(),
+                    rate::format_day(on),
+                    rate::format_day(on)
+                ],
+                |row| {
+                    let day: String = row.get(0)?;
+                    let stored_base: String = row.get(1)?;
+                    let units: f64 = row.get(2)?;
+                    Ok((day, stored_base, units))
+                },
+            )
+            .optional()
+            .map_err(backend)?;
+        let Some((day, stored_base, units)) = nearest else {
+            return Ok(None);
+        };
+        let day = rate::parse_day(&day).map_err(corrupt)?;
+        // The statement matches the pair in either order, so which way round
+        // the stored rate runs is read back from the row rather than assumed.
+        let (held_base, held_quote) = if stored_base == base.as_str() {
+            (base, quote)
+        } else {
+            (quote, base)
+        };
+        let rate = ExchangeRate::new(held_base, held_quote, units).map_err(corrupt)?;
+        Ok(Some((rate, day)))
     }
 }
 
