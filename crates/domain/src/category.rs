@@ -15,10 +15,12 @@
 //! derived on demand, never a flag stored per transaction that a later rename
 //! would leave stale.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
-use regex::{Regex, RegexBuilder};
 use thiserror::Error;
+
+use crate::condition::{Condition, Facts};
 
 /// Letter folded away so `ё` and `е` never split a label in two.
 const YO: char = '\u{451}';
@@ -38,12 +40,12 @@ pub enum CategoryError {
     /// A rule with nothing to match on.
     #[error("a category rule needs a description")]
     EmptyDescription,
-    /// A pattern rule whose regular expression does not compile.
-    #[error("`{pattern}` is not a valid pattern: {detail}")]
-    InvalidPattern {
-        /// The pattern as written.
-        pattern: String,
-        /// What the regular expression engine objected to.
+    /// A condition rule whose sentence does not read.
+    #[error("`{condition}` is not a condition: {detail}")]
+    InvalidCondition {
+        /// The condition as written.
+        condition: String,
+        /// Which word the reader stopped at, and what it wanted there.
         detail: String,
     },
 }
@@ -172,60 +174,14 @@ impl CategoryAlias {
     }
 }
 
-/// A compiled rule pattern.
-///
-/// Patterns are matched in two places — here, and inside SQLite when a rule is
-/// applied to transactions already stored — so what a pattern means is defined
-/// once, in this type, and both callers compile through it.
-#[derive(Debug, Clone)]
-pub struct Pattern(Regex);
-
-impl Pattern {
-    /// Compile `expression` as a rule pattern.
-    ///
-    /// Matching is case insensitive and unanchored: `Uber\*` covers every
-    /// description the substring appears in, however it is capitalised.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CategoryError::InvalidPattern`] if the expression is not a
-    /// valid regular expression.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use bms_domain::Pattern;
-    /// let pattern = Pattern::new(r"Uber\*")?;
-    /// assert!(pattern.is_match("UBER* TRIP-4821"));
-    /// # Ok::<(), bms_domain::CategoryError>(())
-    /// ```
-    pub fn new(expression: &str) -> Result<Self, CategoryError> {
-        RegexBuilder::new(expression)
-            .case_insensitive(true)
-            .build()
-            .map(Self)
-            .map_err(|error| CategoryError::InvalidPattern {
-                pattern: expression.to_owned(),
-                detail: error.to_string(),
-            })
-    }
-
-    /// Whether the pattern occurs anywhere in `text`.
-    #[must_use]
-    pub fn is_match(&self, text: &str) -> bool {
-        self.0.is_match(text)
-    }
-}
-
-/// How a rule decides whether it covers a description.
+/// How a rule decides whether it covers a transaction.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Matching {
     /// One description, compared through [`label_key`].
     #[default]
     Literal,
-    /// A regular expression, matched case insensitively against the
-    /// description as the statement spelled it.
-    Pattern,
+    /// A sentence about a transaction, in the language [`Condition`] reads.
+    Condition,
 }
 
 impl Matching {
@@ -235,17 +191,17 @@ impl Matching {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Literal => "literal",
-            Self::Pattern => "pattern",
+            Self::Condition => "condition",
         }
     }
 }
 
-/// A learned association between a transaction description and a category.
+/// A learned association between a transaction and a category.
 ///
-/// A rule is either one description or a pattern covering many of them. The
-/// two are kept apart rather than merged into one clever string: a merchant
-/// called `C++ Cafe (Hanoi)` is a description, not a broken regular
-/// expression.
+/// A rule is either one description or a condition covering many transactions.
+/// The two are kept apart rather than merged into one clever string: a
+/// merchant called `C++ Cafe (Hanoi)` is a description, not a broken sentence
+/// about money.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CategoryRule {
     description: String,
@@ -282,30 +238,26 @@ impl CategoryRule {
         })
     }
 
-    /// Build a rule matching every description a pattern covers.
-    ///
-    /// The pattern is a regular expression, matched case insensitively and
-    /// unanchored, so `Uber\*` covers every ride a statement lists.
+    /// Build a rule covering every transaction a condition is true of.
     ///
     /// # Errors
     ///
     /// Returns [`CategoryError`] if either side is blank, and
-    /// [`CategoryError::InvalidPattern`] if the pattern does not compile.
+    /// [`CategoryError::InvalidCondition`] if the condition does not read.
     ///
     /// # Examples
     ///
     /// ```
     /// use bms_domain::CategoryRule;
-    /// let rule = CategoryRule::pattern(r"Uber\*.*", "Такси")?;
-    /// assert!(rule.covers("UBER* TRIP-4821"));
-    /// assert!(!rule.covers("Grub Street"));
+    /// let rule = CategoryRule::condition(r#"description like "Uber\*""#, "Такси")?;
+    /// assert!(rule.is_condition());
     /// # Ok::<(), bms_domain::CategoryError>(())
     /// ```
-    pub fn pattern(pattern: &str, category: &str) -> Result<Self, CategoryError> {
+    pub fn condition(condition: &str, category: &str) -> Result<Self, CategoryError> {
         let rule = Self {
-            description: require(pattern, CategoryError::EmptyDescription)?,
+            description: require(condition, CategoryError::EmptyDescription)?,
             category: require(category, CategoryError::EmptyCategory)?,
-            matching: Matching::Pattern,
+            matching: Matching::Condition,
         };
         rule.compile().map(|_| rule)
     }
@@ -314,8 +266,8 @@ impl CategoryRule {
     ///
     /// # Errors
     ///
-    /// Returns [`CategoryError`] if either side is blank or a pattern does not
-    /// compile.
+    /// Returns [`CategoryError`] if either side is blank or a condition does
+    /// not read.
     pub fn matching(
         description: &str,
         category: &str,
@@ -323,11 +275,11 @@ impl CategoryRule {
     ) -> Result<Self, CategoryError> {
         match matching {
             Matching::Literal => Self::new(description, category),
-            Matching::Pattern => Self::pattern(description, category),
+            Matching::Condition => Self::condition(description, category),
         }
     }
 
-    /// The description as first seen, or the pattern as written.
+    /// The description as first seen, or the condition as written.
     #[must_use]
     pub fn description(&self) -> &str {
         &self.description
@@ -345,45 +297,49 @@ impl CategoryRule {
         self.matching
     }
 
-    /// Whether this rule is a pattern.
+    /// Whether this rule is a condition.
     #[must_use]
-    pub const fn is_pattern(&self) -> bool {
-        matches!(self.matching, Matching::Pattern)
+    pub const fn is_condition(&self) -> bool {
+        matches!(self.matching, Matching::Condition)
     }
 
-    /// What identifies the rule: the folded description, or the pattern as
+    /// What identifies the rule: the folded description, or the condition as
     /// written.
     ///
-    /// A pattern is not folded, because case and spacing are part of what a
-    /// regular expression means.
+    /// A condition is not folded, because the case and spacing inside its
+    /// quoted values are part of what it means.
     #[must_use]
     pub fn key(&self) -> String {
         match self.matching {
             Matching::Literal => label_key(&self.description),
-            Matching::Pattern => self.description.clone(),
+            Matching::Condition => self.description.clone(),
         }
     }
 
-    /// Whether this rule covers `description`.
+    /// Whether this rule covers `facts`.
     #[must_use]
-    pub fn covers(&self, description: &str) -> bool {
+    pub fn covers(&self, facts: &Facts<'_>) -> bool {
         match self.matching {
-            Matching::Literal => label_key(description) == self.key(),
-            Matching::Pattern => self
+            Matching::Literal => label_key(facts.description) == self.key(),
+            Matching::Condition => self
                 .compile()
-                .is_ok_and(|regex| regex.is_match(description)),
+                .is_ok_and(|condition| condition.matches(facts)),
         }
     }
 
-    /// Compile the pattern, which [`Self::pattern`] has already accepted once.
+    /// Read the condition, which [`Self::condition`] has already accepted
+    /// once.
     ///
     /// # Errors
     ///
-    /// Returns [`CategoryError::InvalidPattern`] if the expression is not
-    /// valid, which for a stored rule means it was written by something other
-    /// than this program.
-    fn compile(&self) -> Result<Pattern, CategoryError> {
-        Pattern::new(&self.description)
+    /// Returns [`CategoryError::InvalidCondition`] if it no longer reads,
+    /// which for a stored rule means it was written by something other than
+    /// this program.
+    fn compile(&self) -> Result<Condition, CategoryError> {
+        Condition::parse(&self.description).map_err(|error| CategoryError::InvalidCondition {
+            condition: self.description.clone(),
+            detail: error.to_string(),
+        })
     }
 }
 
@@ -546,26 +502,45 @@ impl Vocabulary {
     }
 }
 
-/// The learned map from transaction description to category.
+/// Where a condition rule stands in the order rules are tried in: the greater
+/// this is, the sooner the rule gets its say.
 ///
-/// A description is looked up before it is matched: one rule naming it
-/// exactly outranks every pattern, because it is the more specific decision
-/// and because the lookup costs nothing. Patterns are then tried longest
-/// first, so `Uber\*TRI` wins over `Uber\*` where both would fit.
+/// Strictness decides it. The two tie-breaks that follow decide nothing about
+/// money — two conditions of equal strength narrow equally — and exist so that
+/// the order is the same whichever sequence the rules were written in: the
+/// longer sentence first, and failing that the text itself. `Reverse` on the
+/// text is because this key reads largest-first while text reads smallest-first.
+fn precedence<'a>(condition: &Condition, rule: &'a CategoryRule) -> (u32, usize, Reverse<&'a str>) {
+    (
+        condition.strength(),
+        rule.description().len(),
+        Reverse(rule.description()),
+    )
+}
+
+/// The learned map from a transaction to its category.
+///
+/// A description is looked up before anything is evaluated: one rule naming it
+/// exactly outranks every condition, because it is the more specific decision
+/// and because the lookup costs nothing. Conditions are then tried strictest
+/// first, by [`Condition::strength`], so the sentence that narrows things most
+/// wins and a short sentence is the fallback under the long ones. Equal
+/// strength falls back to the longer text, and then to the text itself, so the
+/// order never depends on which rule happened to be stored first.
 #[derive(Debug, Clone, Default)]
 pub struct RuleMap {
     /// Rules naming one description, by folded key.
     literals: HashMap<String, CategoryRule>,
-    /// Pattern rules with their compiled expressions, longest pattern first.
-    patterns: Vec<(Pattern, CategoryRule)>,
+    /// Condition rules, already read, strictest condition first.
+    conditions: Vec<(Condition, CategoryRule)>,
 }
 
 impl RuleMap {
-    /// Build a map from stored rules, compiling each pattern once.
+    /// Build a map from stored rules, reading each condition once.
     ///
-    /// A stored pattern that no longer compiles is dropped rather than
-    /// failing the import: it cannot match anything, and every other rule
-    /// still should.
+    /// A stored condition that no longer reads is dropped rather than failing
+    /// the import: it cannot match anything, and every other rule still
+    /// should.
     #[must_use]
     pub fn new(rules: impl IntoIterator<Item = CategoryRule>) -> Self {
         let mut map = Self::default();
@@ -575,50 +550,77 @@ impl RuleMap {
         map
     }
 
-    /// The category for `description`, if a rule covers it.
+    /// The category for a transaction, if a rule covers it.
     #[must_use]
-    pub fn category_for(&self, description: &str) -> Option<&str> {
-        if let Some(rule) = self.literals.get(&label_key(description)) {
+    pub fn category_for(&self, facts: &Facts<'_>) -> Option<&str> {
+        if let Some(rule) = self.literals.get(&label_key(facts.description)) {
             return Some(rule.category());
         }
-        self.patterns
+        self.conditions
             .iter()
-            .find(|(pattern, _)| pattern.is_match(description))
+            .find(|(condition, _)| condition.matches(facts))
             .map(|(_, rule)| rule.category())
     }
 
     /// Add a rule, replacing any rule matching the same way on the same key.
     pub fn insert(&mut self, rule: CategoryRule) {
-        if !rule.is_pattern() {
+        if !rule.is_condition() {
             self.literals.insert(rule.key(), rule);
             return;
         }
-        let Ok(pattern) = rule.compile() else {
+        let Ok(condition) = rule.compile() else {
             return;
         };
-        self.patterns.retain(|(_, kept)| kept.key() != rule.key());
-        self.patterns.push((pattern, rule));
-        // Longest first, then by the pattern itself so the order never depends
-        // on which rule happened to be stored first.
-        self.patterns.sort_by(|(_, left), (_, right)| {
-            right
-                .description()
-                .len()
-                .cmp(&left.description().len())
-                .then_with(|| left.description().cmp(right.description()))
-        });
+        self.conditions.retain(|(_, kept)| kept.key() != rule.key());
+        self.conditions.push((condition, rule));
+        // Strictest first. The parsed conditions are to hand, so this costs a
+        // walk of each tree rather than a re-reading of each sentence.
+        self.conditions
+            .sort_by(|(left, left_rule), (right, right_rule)| {
+                precedence(right, right_rule).cmp(&precedence(left, left_rule))
+            });
+    }
+
+    /// The rules that outrank `rule`: every one whose decision comes first.
+    ///
+    /// A transaction any of these covers belongs to them, not to `rule`.
+    /// [`Self::category_for`] gets that by trying them in order, which works
+    /// when the transaction is in hand; applying a rule to a history already
+    /// stored has to ask the question the other way round, which is what this
+    /// is for.
+    ///
+    /// Nothing outranks a rule naming one description: another such rule would
+    /// have the same key and have replaced it.
+    #[must_use]
+    pub fn outranking(&self, rule: &CategoryRule) -> Vec<CategoryRule> {
+        let Ok(condition) = rule.compile() else {
+            // A literal, or a sentence that no longer reads: in both cases
+            // nothing is above it. A literal is the first thing looked up, and
+            // a condition nobody can read covers no transaction at all.
+            return Vec::new();
+        };
+        let theirs = precedence(&condition, rule);
+        // The conditions are sorted strictest first, so the ones that beat
+        // this rule are the ones before it. Every literal beats every
+        // condition, so they all come first.
+        let stricter = self
+            .conditions
+            .iter()
+            .take_while(|(condition, kept)| precedence(condition, kept) > theirs)
+            .map(|(_, kept)| kept);
+        self.literals.values().chain(stricter).cloned().collect()
     }
 
     /// Number of rules held.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.literals.len() + self.patterns.len()
+        self.literals.len() + self.conditions.len()
     }
 
     /// Whether the map holds no rules.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.literals.is_empty() && self.patterns.is_empty()
+        self.literals.is_empty() && self.conditions.is_empty()
     }
 }
 
@@ -771,64 +773,194 @@ mod tests {
         assert_eq!(vocabulary.resolve("Продукты"), Some("Еда"));
     }
 
-    #[test]
-    fn a_pattern_rule_covers_every_description_it_matches() {
-        let taxi = CategoryRule::pattern(r"Uber\*.*", "Такси").expect("a valid pattern");
-
-        assert!(taxi.is_pattern());
-        assert!(taxi.covers("Uber* TRIP-4821"));
-        assert!(taxi.covers("UBER* TRIP-1096"), "case is ignored");
-        assert!(!taxi.covers("Grub Street"));
-        // The pattern is what identifies the rule, and it is kept verbatim:
-        // case and spacing are part of what an expression means.
-        assert_eq!(taxi.key(), r"Uber\*.*");
-        assert_eq!(taxi.matches_by(), Matching::Pattern);
-        assert_eq!(Matching::Pattern.as_str(), "pattern");
+    /// What a condition is asked about: a transaction with this description,
+    /// and nothing else worth naming.
+    fn said(description: &str) -> Facts<'_> {
+        Facts {
+            description,
+            amount_minor: 100,
+            currency: crate::Currency::new("EUR").expect("valid code"),
+            bank: "demo",
+            category: None,
+            operation_type: None,
+            city: None,
+            mcc: None,
+            income: false,
+        }
     }
 
     #[test]
-    fn a_pattern_that_does_not_compile_is_rejected() {
-        let error = CategoryRule::pattern("Uber*[", "Такси").expect_err("unbalanced bracket");
+    fn a_condition_rule_covers_every_transaction_its_sentence_is_true_of() {
+        let taxi =
+            CategoryRule::condition(r#"description like "Uber\*.*""#, "Такси").expect("reads");
 
-        assert!(matches!(error, CategoryError::InvalidPattern { .. }));
-        assert!(error.to_string().contains("Uber*["));
+        assert!(taxi.is_condition());
+        assert!(taxi.covers(&said("Uber* TRIP-4821")));
+        assert!(
+            taxi.covers(&said("UBER* TRIP-1096")),
+            "case is ignored"
+        );
+        assert!(!taxi.covers(&said("Grub Street")));
+        // The condition is what identifies the rule, and it is kept verbatim:
+        // case and spacing inside its quotes are part of what it means.
+        assert_eq!(taxi.key(), r#"description like "Uber\*.*""#);
+        assert_eq!(taxi.matches_by(), Matching::Condition);
+        assert_eq!(Matching::Condition.as_str(), "condition");
+    }
+
+    #[test]
+    fn a_condition_that_does_not_read_is_rejected() {
+        let error = CategoryRule::condition("colour = red", "Такси").expect_err("no such field");
+
+        assert!(matches!(error, CategoryError::InvalidCondition { .. }));
+        assert!(error.to_string().contains("colour"));
         assert_eq!(
-            CategoryRule::pattern(" ", "Такси"),
+            CategoryRule::condition(" ", "Такси"),
             Err(CategoryError::EmptyDescription)
         );
     }
 
     #[test]
-    fn a_named_description_outranks_a_pattern_and_the_longest_pattern_wins() {
+    fn a_named_description_outranks_a_condition_and_the_longest_condition_wins() {
         let rules = RuleMap::new([
-            CategoryRule::pattern(r"Uber\*", "Такси").expect("valid"),
-            CategoryRule::pattern(r"Uber\*TRIP-4821", "Аренда").expect("valid"),
+            CategoryRule::condition(r#"description like "Uber\*""#, "Такси").expect("reads"),
+            CategoryRule::condition(r#"description like "Uber\*TRIP-4821""#, "Аренда").expect("reads"),
             rule("Uber* EATS-2210", "Подарки"),
         ]);
 
         assert_eq!(rules.len(), 3);
         // The description named in full is the more specific decision.
         assert_eq!(
-            rules.category_for("uber*  eats-2210"),
+            rules.category_for(&said("uber*  eats-2210")),
             Some("Подарки")
         );
-        // Between two patterns, the longer one is the more specific.
-        assert_eq!(rules.category_for("Uber*TRIP-4821"), Some("Аренда"));
-        assert_eq!(rules.category_for("Uber* TRIP-1096"), Some("Такси"));
-        assert_eq!(rules.category_for("MARKETPAY*FRESH"), None);
+        // Both conditions are one pattern and so equally strict; the wordier
+        // one is the tie-break.
+        assert_eq!(
+            rules.category_for(&said("Uber*TRIP-4821")),
+            Some("Аренда")
+        );
+        assert_eq!(
+            rules.category_for(&said("Uber* TRIP-1096")),
+            Some("Такси")
+        );
+        assert_eq!(rules.category_for(&said("MARKETPAY*FRESH")), None);
+    }
+
+    /// The three rules of the case this ordering was written for: two ways of
+    /// being a Uber payment, and the bare name as the fallback under both.
+    fn uber() -> [CategoryRule; 3] {
+        [
+            CategoryRule::condition(r#"description like "Uber\*.*""#, "Такси").expect("reads"),
+            CategoryRule::condition(
+                r#"description like "Uber\*.*" and amount > 200000"#,
+                "Доставка еды",
+            )
+            .expect("reads"),
+            CategoryRule::condition(
+                r#"description like "Uber\*.*" and amount in (5000, 10000, 20000)"#,
+                "Чаевые",
+            )
+            .expect("reads"),
+        ]
+    }
+
+    /// A Uber payment of `minor` in dong.
+    fn uber_payment(minor: i64) -> Facts<'static> {
+        Facts {
+            description: "Uber* TRIP-4821",
+            amount_minor: minor,
+            currency: crate::Currency::new("VND").expect("valid code"),
+            ..said("Uber* TRIP-4821")
+        }
     }
 
     #[test]
-    fn a_pattern_replaces_the_rule_written_for_the_same_pattern() {
-        let mut rules = RuleMap::new([CategoryRule::pattern(r"Uber\*", "Такси").expect("valid")]);
+    fn the_condition_with_fewer_tests_is_the_fallback_under_the_stricter_ones() {
+        let rules = RuleMap::new(uber());
 
-        rules.insert(CategoryRule::pattern(r"Uber\*", "Аренда").expect("valid"));
+        assert_eq!(rules.category_for(&uber_payment(500_000)), Some("Чаевые"));
+        assert_eq!(
+            rules.category_for(&uber_payment(25_000_000)),
+            Some("Доставка еды")
+        );
+        // Neither a named amount nor above the bound: the bare name catches it.
+        assert_eq!(rules.category_for(&uber_payment(300_000)), Some("Такси"));
+    }
+
+    #[test]
+    fn the_order_does_not_depend_on_which_rule_was_written_first() {
+        let [fallback, bounded, named] = uber();
+        let one_way = RuleMap::new([fallback.clone(), bounded.clone(), named.clone()]);
+        let other_way = RuleMap::new([named, bounded, fallback]);
+
+        for amount in [500_000, 25_000_000, 300_000] {
+            assert_eq!(
+                one_way.category_for(&uber_payment(amount)),
+                other_way.category_for(&uber_payment(amount)),
+                "{amount} is decided by the rules, not by the typing order"
+            );
+        }
+    }
+
+    #[test]
+    fn the_rules_above_one_are_the_stricter_ones_and_every_named_description() {
+        let [fallback, bounded, named] = uber();
+        let mut rules = RuleMap::new([fallback.clone(), bounded.clone(), named.clone()]);
+        rules.insert(rule("Uber* EATS-2210", "Подарки"));
+
+        // Above the fallback: both stricter sentences, and the literal.
+        let above_fallback = rules.outranking(&fallback);
+        assert_eq!(above_fallback.len(), 3);
+        assert!(above_fallback.contains(&named));
+        assert!(above_fallback.contains(&bounded));
+        assert!(above_fallback.iter().any(|above| !above.is_condition()));
+
+        // Above the bounded one: only the one naming amounts, and the literal.
+        let above_bounded = rules.outranking(&bounded);
+        assert!(above_bounded.contains(&named));
+        assert!(!above_bounded.contains(&fallback));
+        assert_eq!(above_bounded.len(), 2);
+
+        // Nothing is above the strictest sentence but the literal.
+        assert_eq!(rules.outranking(&named).len(), 1);
+        // And nothing at all is above a rule naming one description.
+        assert!(
+            rules
+                .outranking(&rule("Uber* EATS-2210", "Подарки"))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_condition_replaces_the_rule_written_for_the_same_condition() {
+        let written = r#"description like "Uber\*""#;
+        let mut rules = RuleMap::new([CategoryRule::condition(written, "Такси").expect("reads")]);
+
+        rules.insert(CategoryRule::condition(written, "Аренда").expect("reads"));
 
         assert_eq!(rules.len(), 1, "replaced, not added");
-        assert_eq!(rules.category_for("Uber* TRI"), Some("Аренда"));
-        // A literal rule spelled like the pattern is a rule of its own.
-        rules.insert(rule(r"Uber\*", "Подарки"));
+        assert_eq!(rules.category_for(&said("Uber* TRI")), Some("Аренда"));
+        // A literal rule spelled like the condition is a rule of its own.
+        rules.insert(rule(written, "Подарки"));
         assert_eq!(rules.len(), 2);
+    }
+
+    #[test]
+    fn a_condition_can_ask_about_more_than_the_description() {
+        let rules =
+            RuleMap::new([
+                CategoryRule::condition("amount > 100 and currency = EUR", "Крупное")
+                    .expect("reads"),
+            ]);
+        let small = said("Рынок");
+        let large = Facts {
+            amount_minor: 50_000,
+            ..small
+        };
+
+        assert_eq!(rules.category_for(&small), None, "1.00 EUR is not large");
+        assert_eq!(rules.category_for(&large), Some("Крупное"));
     }
 
     #[test]
@@ -836,15 +968,15 @@ mod tests {
         let mut rules = RuleMap::new([rule("MARKETPAY*FRESH", "Путешествия")]);
 
         assert_eq!(
-            rules.category_for("marketpay*fresh  "),
+            rules.category_for(&said("marketpay*fresh  ")),
             Some("Путешествия")
         );
-        assert_eq!(rules.category_for("MARKETPAY"), None);
+        assert_eq!(rules.category_for(&said("MARKETPAY")), None);
         assert_eq!(rules.len(), 1);
 
         rules.insert(rule("marketpay*fresh", "Подписки"));
         assert_eq!(
-            rules.category_for("MARKETPAY*FRESH"),
+            rules.category_for(&said("MARKETPAY*FRESH")),
             Some("Подписки"),
             "replaced, not added"
         );

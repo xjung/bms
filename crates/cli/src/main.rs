@@ -183,16 +183,19 @@ fn rules(store: &SqliteStore, command: RulesCommand) -> Result<()> {
         RulesCommand::Set {
             description,
             category,
-            regex,
+            condition,
         } => {
             let change = manage
-                .set(&description, &category, matching(regex))
+                .set(&description, &category, matching(condition))
                 .with_context(|| format!("mapping `{description}` to `{category}`"))?;
             output::print_rule_change(&change);
         }
-        RulesCommand::Remove { description, regex } => {
+        RulesCommand::Remove {
+            description,
+            condition,
+        } => {
             if manage
-                .remove(&description, matching(regex))
+                .remove(&description, matching(condition))
                 .context("editing the category rules")?
             {
                 println!("forgot \"{description}\"");
@@ -224,9 +227,9 @@ fn backup(store: &SqliteStore, database: &Path, args: BackupArgs) -> Result<()> 
 }
 
 /// How a rule the command line just described matches.
-const fn matching(regex: bool) -> Matching {
-    if regex {
-        Matching::Pattern
+const fn matching(condition: bool) -> Matching {
+    if condition {
+        Matching::Condition
     } else {
         Matching::Literal
     }

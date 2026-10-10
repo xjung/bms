@@ -698,24 +698,39 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_pattern_rule_categorises_what_it_covers() {
+    async fn a_condition_rule_categorises_what_it_covers() {
         let router = served();
         let (status, body) = call(
             router.clone(),
             post(
                 "/api/rules",
-                r#"{"description":"MARKETPAY.*","category":"Подписки","regex":true}"#,
+                r#"{"description":"description like \"MARKETPAY.*\" and amount > 20",
+                    "category":"Подписки","condition":true}"#,
             ),
         )
         .await;
 
-        assert_eq!(status, StatusCode::OK);
+        assert_eq!(status, StatusCode::OK, "{body}");
         let change: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
-        assert_eq!(change["rule"]["matching"], "pattern");
-        assert_eq!(change["updated"], 1);
+        assert_eq!(change["rule"]["matching"], "condition");
+        assert_eq!(change["updated"], 1, "the one row is 20.00 EUR");
 
-        let (_, rows) = call(router, get("/api/transactions")).await;
+        let (_, rows) = call(router.clone(), get("/api/transactions")).await;
         assert!(rows.contains("Подписки"), "the stored row took the category");
+
+        // The same sentence with a threshold the row does not clear reaches
+        // nothing, which is how one knows the amount is really being read.
+        let (_, body) = call(
+            router,
+            post(
+                "/api/rules",
+                r#"{"description":"description like \"MARKETPAY.*\" and amount > 1000",
+                    "category":"Крупное","condition":true}"#,
+            ),
+        )
+        .await;
+        let change: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(change["updated"], 0);
     }
 
     #[tokio::test]
@@ -1009,18 +1024,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_pattern_that_does_not_compile_is_a_bad_request() {
+    async fn a_condition_that_does_not_read_is_a_bad_request() {
         let (status, body) = call(
             served(),
             post(
                 "/api/rules",
-                r#"{"description":"MARKETPAY[","category":"Подписки","regex":true}"#,
+                r#"{"description":"colour = red","category":"Подписки","condition":true}"#,
             ),
         )
         .await;
 
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert!(body.contains("not a valid pattern"), "{body}");
+        // The answer names the word that broke it and what may stand there,
+        // because the page shows the server's sentence beside the field.
+        assert!(body.contains("colour"), "{body}");
+        assert!(body.contains("description, amount"), "{body}");
     }
 
     #[tokio::test]

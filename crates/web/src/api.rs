@@ -621,11 +621,11 @@ impl From<&VocabularyReport> for VocabularyView {
 /// One rule of the category map.
 #[derive(Debug, Serialize)]
 pub struct RuleView {
-    /// The description as first seen, or the pattern as written.
+    /// The description as first seen, or the condition as written.
     description: String,
     /// The category it assigns.
     category: String,
-    /// `literal` or `pattern`.
+    /// `literal` or `condition`.
     matching: String,
 }
 
@@ -1011,13 +1011,13 @@ pub async fn rules(State(state): State<AppState>) -> Result<Json<Vec<RuleView>>,
 /// A rule the page wants written.
 #[derive(Debug, Deserialize)]
 pub struct SetRuleBody {
-    /// Description to match, or the pattern when `regex` is set.
+    /// Description to match, or the condition when `condition` is set.
     description: String,
     /// Category to assign.
     category: String,
-    /// Whether the description is a regular expression.
+    /// Whether the text is a condition rather than one description.
     #[serde(default)]
-    regex: bool,
+    condition: bool,
 }
 
 /// What writing a rule did.
@@ -1029,12 +1029,12 @@ pub struct RuleChangeView {
     updated: usize,
 }
 
-/// Map a description, or a pattern, to a category.
+/// Map a description, or a condition, to a category.
 ///
 /// # Errors
 ///
-/// Returns [`AppError`] if either side is blank, a pattern does not compile,
-/// or the rule cannot be stored.
+/// Returns [`AppError`] if either side is blank, a condition does not read, or
+/// the rule cannot be stored.
 pub async fn set_rule(
     State(state): State<AppState>,
     Json(body): Json<SetRuleBody>,
@@ -1044,7 +1044,7 @@ pub async fn set_rule(
             let change = ManageRules::new(store, store, store).set(
                 &body.description,
                 &body.category,
-                matching(body.regex),
+                matching(body.condition),
             )?;
             Ok(RuleChangeView {
                 rule: RuleView::from(&change.rule),
@@ -1058,11 +1058,11 @@ pub async fn set_rule(
 /// A rule the page wants forgotten.
 #[derive(Debug, Deserialize)]
 pub struct RemoveRuleBody {
-    /// Description, or pattern when `regex` is set.
+    /// Description, or condition when `condition` is set.
     description: String,
-    /// Whether the pattern spelled this way is the one to forget.
+    /// Whether the condition spelled this way is the one to forget.
     #[serde(default)]
-    regex: bool,
+    condition: bool,
 }
 
 /// Whether a rule was there to forget.
@@ -1084,7 +1084,7 @@ pub async fn remove_rule(
     let removed = state
         .query(move |store| {
             Ok(ManageRules::new(store, store, store)
-                .remove(&body.description, matching(body.regex))?)
+                .remove(&body.description, matching(body.condition))?)
         })
         .await?;
     Ok(Json(RemovedView { removed }))
@@ -1152,9 +1152,9 @@ pub async fn pin_category(
 }
 
 /// How a rule the page just described matches.
-const fn matching(regex: bool) -> Matching {
-    if regex {
-        Matching::Pattern
+const fn matching(condition: bool) -> Matching {
+    if condition {
+        Matching::Condition
     } else {
         Matching::Literal
     }

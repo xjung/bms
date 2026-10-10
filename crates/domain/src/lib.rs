@@ -27,14 +27,15 @@
 //! ```
 
 mod category;
+mod condition;
 pub mod datetime;
 mod money;
 mod transaction;
 
 pub use category::{
-    Category, CategoryAlias, CategoryError, CategoryRule, Matching, Pattern, RuleMap, Vocabulary,
-    label_key,
+    Category, CategoryAlias, CategoryError, CategoryRule, Matching, RuleMap, Vocabulary, label_key,
 };
+pub use condition::{Condition, ConditionError, Facts, Field};
 pub use money::{Currency, Money, MoneyError, SCALE};
 pub use transaction::{
     Fingerprint, Mcc, Source, Transaction, TransactionBuilder, TransactionError, TransactionKind,

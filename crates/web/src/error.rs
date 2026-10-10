@@ -33,7 +33,7 @@ pub enum AppError {
 impl AppError {
     /// The status a failure deserves.
     ///
-    /// A blank category, a pattern that does not compile or a fingerprint that
+    /// A blank category, a condition that does not read or a fingerprint that
     /// is not one are the browser's fault, not the database's, and are
     /// answered as such so the page can show the message beside the field. A
     /// row the page offered to edit and the database no longer holds is

@@ -14,16 +14,16 @@ use bms_app::{
     TransactionQuery, TransactionRepository,
 };
 use bms_domain::{
-    Category, CategoryAlias, CategoryRule, Currency, Fingerprint, Matching, Mcc, Money, Pattern,
-    Source, Transaction, TransactionKind, datetime, label_key,
+    Category, CategoryAlias, CategoryRule, Condition, Currency, Facts, Fingerprint, Matching, Mcc,
+    Money, Source, Transaction, TransactionKind, datetime, label_key,
 };
 use rusqlite::functions::FunctionFlags;
 use rusqlite::types::Value;
 use rusqlite::{Connection, Row, params, params_from_iter};
 
 /// Migrations in order; the applied count is kept in `PRAGMA user_version`.
-const MIGRATIONS: [&str; 6] = [
-    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6,
+const MIGRATIONS: [&str; 7] = [
+    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7,
 ];
 
 /// Connection level settings.
@@ -137,6 +137,31 @@ const SCHEMA_V6: &str = "\
 ALTER TABLE transactions ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;
 UPDATE transactions SET manual = 1 WHERE source NOT IN ('sample', 'demo');";
 
+/// Turns the rules that were bare regular expressions into conditions.
+///
+/// A rule's second kind used to be a pattern — a regular expression matched
+/// against the description and nothing else. It is now a condition, a sentence
+/// about the whole transaction, and `description like \"…\"` is exactly what
+/// the old pattern meant. So every stored pattern is rewritten into the
+/// sentence it always was, and nobody has to retype a rule.
+///
+/// The quoting is the fiddly part, and only the quote needs escaping. A
+/// condition's reader passes every other backslash through untouched, so that
+/// `\*` and `\d` mean in a condition what they mean in a regular expression —
+/// which is the whole point of not doubling them here. (A pattern ending in a
+/// lone backslash would break that, and cannot exist: it is not a regular
+/// expression, so it was refused when it was written.)
+///
+/// `description_key` holds the rule's identity, which for this kind is the
+/// text as written, so it is rewritten the same way.
+const SCHEMA_V7: &str = r#"
+UPDATE category_rules
+SET description = 'description like "' || replace(description, '"', '\"') || '"',
+    description_key =
+        'description like "' || replace(description_key, '"', '\"') || '"',
+    updated_at = datetime('now')
+WHERE is_pattern = 1;"#;
+
 /// Insert that silently ignores a transaction already stored.
 /// A row written by an import carries neither flag; one put back by
 /// [`SqliteStore::replace`] keeps both, which is how an edited row stays
@@ -167,12 +192,13 @@ const UNCATEGORISED: &str = "(uncategorised)";
 /// and descriptions goes through [`bms_domain::label_key`] instead.
 const LABEL_KEY: &str = "rust_label_key";
 
-/// Name of the pattern matching function registered on the connection.
+/// Name of the condition function registered on the connection.
 ///
-/// SQLite's `LIKE` is not a regular expression, and `REGEXP` has no
-/// implementation of its own, so rule patterns are matched by
-/// [`bms_domain::Pattern`], the same type that matches them in Rust.
-const MATCHES: &str = "rust_matches";
+/// A rule's condition is a sentence in a language SQL does not speak, so the
+/// rows a condition selects are chosen by [`bms_domain::Condition`] — the same
+/// type that decides it during an import, so the two can never disagree about
+/// what a rule covers.
+const CONDITION: &str = "rust_condition";
 
 /// Every category label in use, with how many transactions carry it.
 const SELECT_CATEGORY_USAGE: &str = "\
@@ -262,11 +288,60 @@ UPDATE transactions SET category = ?1
 WHERE rust_label_key(description) = ?2 AND (category IS NULL OR category <> ?1)
   AND pinned = 0";
 
-/// The same for a rule written as a pattern.
-const RECATEGORIZE_PATTERN: &str = "\
-UPDATE transactions SET category = ?1
-WHERE rust_matches(?2, description) AND (category IS NULL OR category <> ?1)
-  AND pinned = 0";
+/// Every field the condition language can name, in the order
+/// [`register_condition`] reads them.
+///
+/// The amount is the one the merchant charged, in the currency they charged it
+/// in, which is what `amount` means to somebody writing a rule — the account's
+/// conversion of it is a different figure and a different currency.
+const CONDITION_ROW: &str = "\
+        description,
+        abs(COALESCE(original_amount_minor, amount_minor)),
+        COALESCE(original_currency, currency),
+        source,
+        category,
+        operation_type,
+        city,
+        mcc,
+        amount_minor >= 0";
+
+/// Rows a rule naming one description has already claimed.
+///
+/// Such a rule outranks every condition, and there may be hundreds of them, so
+/// they are asked about as a set with the primary key behind it rather than
+/// handed over one parameter at a time. The caller passes the stored rules, so
+/// this is the same question with an index to answer it.
+const A_NAMED_DESCRIPTION: &str = "\
+  AND NOT EXISTS (SELECT 1 FROM category_rules
+                  WHERE is_pattern = 0
+                    AND description_key = rust_label_key(transactions.description))";
+
+/// Apply a rule written as a condition, leaving alone the rows a rule that
+/// outranks it has already decided.
+///
+/// `stricter` is how many conditions outrank it. They arrive as parameters
+/// from `?3` on, `?1` being the category and `?2` the rule's own sentence, and
+/// each one subtracts the rows it covers from what this rule may claim. The
+/// text is built rather than stored because the number of them is not known
+/// until a person writes the rule; `prepare_cached` keeps one statement per
+/// shape, and there are as many shapes as there are rules.
+fn recategorize_condition(stricter: usize) -> String {
+    let mut sql = format!(
+        "UPDATE transactions SET category = ?1
+WHERE rust_condition(?2,
+{CONDITION_ROW}
+      )
+{A_NAMED_DESCRIPTION}"
+    );
+    for parameter in 0..stricter {
+        let index = parameter + 3;
+        sql.push_str(&format!(
+            "\n  AND NOT rust_condition(?{index},\n{CONDITION_ROW}\n      )"
+        ));
+    }
+    sql.push_str("\n  AND (category IS NULL OR category <> ?1)\n  AND pinned = 0");
+    sql
+}
 
 /// Set the category of one transaction by hand and keep the rules off it.
 const PIN_CATEGORY: &str = "\
@@ -341,7 +416,7 @@ impl SqliteStore {
     fn prepare(connection: Connection) -> Result<Self, RepositoryError> {
         connection.execute_batch(PRAGMAS).map_err(backend)?;
         register_label_key(&connection)?;
-        register_matches(&connection)?;
+        register_condition(&connection)?;
         migrate(&connection)?;
         Ok(Self {
             connection: Mutex::new(connection),
@@ -529,17 +604,34 @@ impl TransactionRepository for SqliteStore {
         Ok(usage)
     }
 
-    fn recategorize(&self, rule: &CategoryRule) -> Result<usize, RepositoryError> {
+    fn recategorize(
+        &self,
+        rule: &CategoryRule,
+        outranking: &[CategoryRule],
+    ) -> Result<usize, RepositoryError> {
         let connection = self.lock()?;
-        let statement = if rule.is_pattern() {
-            RECATEGORIZE_PATTERN
-        } else {
-            RECATEGORIZE
-        };
+        if !rule.is_condition() {
+            // Nothing outranks a rule naming one description, so the plain
+            // statement is the whole of it.
+            return connection
+                .prepare_cached(RECATEGORIZE)
+                .map_err(backend)?
+                .execute(params![rule.category(), rule.key()])
+                .map_err(backend);
+        }
+        // The literals among them are answered by [`A_NAMED_DESCRIPTION`].
+        let stricter = outranking
+            .iter()
+            .filter(|above| above.is_condition())
+            .map(CategoryRule::description);
+        let mut arguments = Vec::with_capacity(outranking.len() + 2);
+        arguments.push(rule.category());
+        arguments.push(rule.description());
+        arguments.extend(stricter);
         connection
-            .prepare_cached(statement)
+            .prepare_cached(&recategorize_condition(arguments.len() - 2))
             .map_err(backend)?
-            .execute(params![rule.category(), rule.key()])
+            .execute(params_from_iter(arguments))
             .map_err(backend)
     }
 
@@ -795,16 +887,16 @@ impl CategoryRuleRepository for SqliteStore {
                 rule.key(),
                 rule.description(),
                 rule.category(),
-                rule.is_pattern()
+                rule.is_condition()
             ])
             .map_err(backend)?;
         Ok(())
     }
 
     fn remove(&self, description: &str, matching: Matching) -> Result<bool, RepositoryError> {
-        let pattern = matches!(matching, Matching::Pattern);
-        // A pattern is stored as written; only a description is folded.
-        let key = if pattern {
+        let condition = matches!(matching, Matching::Condition);
+        // A condition is stored as written; only a description is folded.
+        let key = if condition {
             description.trim().to_owned()
         } else {
             label_key(description)
@@ -813,7 +905,7 @@ impl CategoryRuleRepository for SqliteStore {
         let removed = connection
             .prepare_cached(DELETE_RULE)
             .map_err(backend)?
-            .execute(params![key, pattern])
+            .execute(params![key, condition])
             .map_err(backend)?;
         Ok(removed > 0)
     }
@@ -1053,38 +1145,66 @@ fn register_label_key(connection: &Connection) -> Result<(), RepositoryError> {
         .map_err(backend)
 }
 
-/// Register [`MATCHES`], so a rule pattern selects rows inside SQLite.
+/// Register [`CONDITION`], so a rule's sentence selects rows inside SQLite.
 ///
-/// The compiled pattern is cached against the argument, so a statement that
-/// scans a table compiles the expression once rather than once per row.
+/// The condition is read once and cached against the argument, so a statement
+/// that scans a table parses the sentence once rather than once per row. The
+/// row's fields arrive in the order [`RECATEGORIZE_CONDITION`] passes them;
+/// what the language may ask about is decided in [`bms_domain::Facts`], and
+/// this is the only place the two have to agree.
 ///
 /// # Errors
 ///
 /// Returns [`RepositoryError::Backend`] if the function cannot be registered.
-fn register_matches(connection: &Connection) -> Result<(), RepositoryError> {
+fn register_condition(connection: &Connection) -> Result<(), RepositoryError> {
+    /// Fields of a row, plus the condition itself.
+    const ARGUMENTS: i32 = 10;
+
     connection
         .create_scalar_function(
-            MATCHES,
-            2,
+            CONDITION,
+            ARGUMENTS,
             FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
             |context| {
-                let pattern: std::sync::Arc<Pattern> = context.get_or_create_aux(
+                let condition: std::sync::Arc<Condition> = context.get_or_create_aux(
                     0,
-                    |value| -> Result<Pattern, Box<dyn std::error::Error + Send + Sync>> {
-                        Ok(Pattern::new(value.as_str()?)?)
+                    |value| -> Result<Condition, Box<dyn std::error::Error + Send + Sync>> {
+                        Ok(Condition::parse(value.as_str()?)?)
                     },
                 )?;
-                let text: Option<String> = context.get(1)?;
-                Ok(text.is_some_and(|text| pattern.is_match(&text)))
+                let description: String = context.get(1)?;
+                let currency: String = context.get(3)?;
+                let bank: String = context.get(4)?;
+                let category: Option<String> = context.get(5)?;
+                let operation_type: Option<String> = context.get(6)?;
+                let city: Option<String> = context.get(7)?;
+                let mcc: Option<u16> = context.get(8)?;
+
+                // A currency the domain cannot read is a corrupt row, and a
+                // corrupt row matches nothing rather than stopping the update.
+                let Ok(currency) = Currency::new(&currency) else {
+                    return Ok(false);
+                };
+                Ok(condition.matches(&Facts {
+                    description: &description,
+                    amount_minor: context.get(2)?,
+                    currency,
+                    bank: &bank,
+                    category: category.as_deref(),
+                    operation_type: operation_type.as_deref(),
+                    city: city.as_deref(),
+                    mcc,
+                    income: context.get(9)?,
+                }))
             },
         )
         .map_err(backend)
 }
 
 /// The matching a stored rule was written with.
-const fn matching(is_pattern: bool) -> Matching {
-    if is_pattern {
-        Matching::Pattern
+const fn matching(is_condition: bool) -> Matching {
+    if is_condition {
+        Matching::Condition
     } else {
         Matching::Literal
     }
@@ -1309,6 +1429,67 @@ mod tests {
             .expect("the rule survives the rebuild");
         assert_eq!(description, "Uber* TRIP-4821");
         assert!(!is_pattern, "every rule written until now named a merchant");
+    }
+
+    #[test]
+    fn a_rule_that_was_a_bare_pattern_becomes_the_condition_it_meant() {
+        // A database as the release before conditions wrote it: a pattern is
+        // a regular expression and nothing else.
+        let connection = Connection::open_in_memory().expect("in-memory database opens");
+        register_label_key(&connection).expect("the function registers");
+        let before: String = MIGRATIONS[..6].concat();
+        connection
+            .execute_batch(&format!("BEGIN; {before} PRAGMA user_version = 6; COMMIT;"))
+            .expect("the previous schemas apply");
+        connection
+            .execute_batch(
+                r#"INSERT INTO category_rules
+                       (description_key, description, category, is_pattern, updated_at)
+                   VALUES ('Uber\*.*', 'Uber\*.*', 'Такси', 1, 'then'),
+                          ('Кафе "Пушкин"', 'Кафе "Пушкин"', 'Кафе', 1, 'then'),
+                          ('магазин 21', 'Магазин 21', 'Продукты', 0, 'then');"#,
+            )
+            .expect("three v6 rules insert");
+
+        migrate(&connection).expect("the upgrade applies");
+
+        let mut statement = connection
+            .prepare(
+                "SELECT description, description_key, is_pattern FROM category_rules
+                      ORDER BY category",
+            )
+            .expect("readable");
+        let rules: Vec<(String, String, bool)> = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .expect("readable")
+            .collect::<Result<_, _>>()
+            .expect("readable");
+
+        // Ordered by category: Кафе, Продукты, Такси.
+        // The pattern now says what it always meant, and its key with it.
+        assert_eq!(
+            rules[2],
+            (
+                r#"description like "Uber\*.*""#.to_owned(),
+                r#"description like "Uber\*.*""#.to_owned(),
+                true
+            )
+        );
+        // A pattern holding a quote of its own is escaped on the way in, so
+        // the reader gets the expression back exactly as it was.
+        assert_eq!(rules[0].0, r#"description like "Кафе \"Пушкин\"""#);
+        // A plain description is left alone.
+        assert_eq!(
+            rules[1],
+            ("Магазин 21".to_owned(), "магазин 21".to_owned(), false)
+        );
+
+        // And every rewritten rule reads, which is the point of rewriting.
+        for (written, _, is_condition) in &rules {
+            if *is_condition {
+                Condition::parse(written).unwrap_or_else(|error| panic!("`{written}`: {error}"));
+            }
+        }
     }
 
     #[test]

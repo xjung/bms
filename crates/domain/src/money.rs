@@ -221,7 +221,7 @@ impl fmt::Display for Money {
 ///
 /// See [`MoneyError`]; the input must be a signed decimal number using `,` or
 /// `.` as decimal separator and at most [`SCALE`] fractional digits.
-fn parse_minor_units(amount: &str) -> Result<i64, MoneyError> {
+pub(crate) fn parse_minor_units(amount: &str) -> Result<i64, MoneyError> {
     let trimmed = amount.trim();
     if trimmed.is_empty() {
         return Err(MoneyError::EmptyAmount);

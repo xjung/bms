@@ -15,8 +15,8 @@ const MARKS = { system: "◐", light: "☀", dark: "☾" };
  * says, so only the other language needs a table: a key with no entry here
  * keeps whatever the page was written in, which is the right failure.
  *
- * The server answers in English — a malformed date, a pattern that will not
- * compile — because those are diagnostics about a request, not prose for a
+ * The server answers in English — a malformed date, a condition that will not
+ * read — because those are diagnostics about a request, not prose for a
  * reader. Everything the page says for itself is here.
  */
 const RU = {
@@ -75,7 +75,7 @@ const RU = {
   "dimension.month": "Месяц",
   "dimension.source": "Банк",
   "matching.literal": "по описанию",
-  "matching.pattern": "по шаблону",
+  "matching.condition": "по условию",
   remove: "убрать",
   edit: "исправить",
   "said.notOnTheList": "«{name}» нет в списке",
@@ -86,9 +86,9 @@ const RU = {
   "report.out": "расход",
   "report.rows": "операций",
   "rules.note": "Правило решает категорию для одного описания — и сейчас, и впредь.",
-  "rules.description": "Описание или шаблон",
-  "rules.pattern": "Это шаблон",
-  "rules.patternHint": "ищется внутри описания, заглавные и строчные не различаются",
+  "rules.description": "Описание или условие",
+  "rules.condition": "Это условие",
+  "rules.conditionHint": "предложение об операции; см. «Справка»",
   "rules.save": "Сохранить правило",
   "categories.note": "Если переименовать категорию в уже существующую, две сольются в одну.",
   "categories.from": "Категория или название от банка",
@@ -157,10 +157,42 @@ const RU = {
     "Правило говорит, что значит одно описание: все операции с ним попадут в выбранную " +
     "категорию — и уже загруженные, и будущие. Когда вы меняете категорию в списке операций, " +
     "правило как раз и записывается.",
-  "faq.pattern": "Что такое шаблон?",
-  "faq.patternA":
-    "Правило сразу для многих описаний. Шаблон ищет свой текст внутри описания, не различая " +
-    "заглавные и строчные буквы: Uber\\* поймает все поездки.",
+  "faq.condition": "Что такое условие?",
+  "faq.conditionA":
+    "Правило сразу для многих операций: предложение, которое правило применяет ко всякой " +
+    "операции, о которой оно верно. Служба такси пишет каждую поездку по-своему, а поездку и " +
+    "чаевые проводит под одним именем, поэтому " +
+    'description like "Uber\\*.*" and amount > 200000 — это поездки, а ' +
+    'description like "Uber\\*.*" and amount in (5000, 10000, 20000) — чаевые.',
+  "faq.conditionB":
+    "В предложении есть поле, сравнение и значение; несколько таких можно соединить словами " +
+    "and и or. Поля: description, amount, currency, bank, category, type, city, mcc и " +
+    "direction. Сравнения: =, !=, <, <=, >, >=, like, in и not in; после «in» идёт список в " +
+    "скобках, а «like» принимает шаблон — он ищет свой текст внутри поля, не различая " +
+    "заглавные и строчные буквы.",
+  "faq.conditionC":
+    "amount — это сумма, которую списал получатель, в его собственной валюте, и она никогда " +
+    "не отрицательная: куда пошли деньги, говорит direction — income или expense. Поле, " +
+    "которого у операции нет, не подходит ни под что: строка без города не попадает ни в " +
+    "условие о городе, ни в обратное ему.",
+  "faq.strict": "А если подходят сразу два условия?",
+  "faq.strictA":
+    "Решает более строгое, поэтому короткое предложение само становится запасным под " +
+    "длинными. Строгость — это насколько сравнение сужает круг: строже всего назвать одно " +
+    "значение, затем несколько, затем шаблон, затем открытый промежуток вроде amount > " +
+    "200000; меньше всего сужает исключение значений через !=.",
+  "faq.strictB":
+    "Сравнения, соединённые and, складываются, поэтому предложение, где их больше, обычно и " +
+    "выигрывает; предложение с or считается по своей более слабой половине, ведь операции " +
+    "достаточно подойти к одной стороне. Поэтому для платежа на 210000 правило amount in " +
+    "(50000, 210000) победит правило amount > 200000: то, которое знает сумму, её и имело в " +
+    "виду. А правило, написанное на одно описание, сильнее любого условия, сколь угодно " +
+    "строгого.",
+  "faq.strictC":
+    "Порядок, в котором вы записали правила, ничего не меняет. Запасное правило, добавленное " +
+    "последним, не забирает операции у более строгих, а число, которое показывает каждое " +
+    "правило, — это то, что изменил именно этот шаг: два пути к одному и тому же набору " +
+    "правил могут по дороге насчитать разное и прийти к одинаковому итогу.",
   "faq.many": "Почему изменилась не одна строка, а много?",
   "faq.manyA":
     "Потому что категория принадлежит не строке, а тому, кому вы платите. Если именно эта " +
@@ -1357,7 +1389,7 @@ async function loadRules() {
     matching.append(
       element(
         "span",
-        rule.matching === "pattern" ? "tag tag--pattern" : "tag",
+        rule.matching === "condition" ? "tag tag--condition" : "tag",
         t(`matching.${rule.matching}`, rule.matching),
       ),
     );
@@ -1368,7 +1400,7 @@ async function loadRules() {
       guard(async () => {
         await send("/api/rules/remove", {
           description: rule.description,
-          regex: rule.matching === "pattern",
+          condition: rule.matching === "condition",
         });
         say(t("said.forgot", `forgot "${rule.description}"`, { name: rule.description }));
         await loadRules();
@@ -2123,7 +2155,7 @@ function initForms() {
       const change = await send("/api/rules", {
         description: $("rule-description").value,
         category: $("rule-category").value,
-        regex: $("rule-regex").checked,
+        condition: $("rule-condition").checked,
       });
       say(
         t(

@@ -451,7 +451,9 @@ impl<'a> ReviewCategories<'a> {
                     let category = self.approve(vocabulary, &name)?;
                     let rule = CategoryRule::new(&description.description, category.name())?;
                     self.rules.save(&rule)?;
-                    outcome.updated += self.transactions.recategorize(&rule)?;
+                    // A split names one description, and nothing outranks such
+                    // a rule.
+                    outcome.updated += self.transactions.recategorize(&rule, &[])?;
                     outcome.rules.push(rule);
                 }
                 CategoryAnswer::Skip => {}

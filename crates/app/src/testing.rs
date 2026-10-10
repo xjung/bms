@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use bms_domain::{
-    Category, CategoryAlias, CategoryRule, Currency, Fingerprint, Matching, Money, Source,
+    Category, CategoryAlias, CategoryRule, Currency, Facts, Fingerprint, Matching, Money, Source,
     Transaction, label_key,
 };
 use time::PrimitiveDateTime;
@@ -167,9 +167,18 @@ impl TransactionRepository for FakeTransactionRepository {
         Ok(usage)
     }
 
-    fn recategorize(&self, rule: &CategoryRule) -> Result<usize, RepositoryError> {
+    fn recategorize(
+        &self,
+        rule: &CategoryRule,
+        outranking: &[CategoryRule],
+    ) -> Result<usize, RepositoryError> {
         Ok(self.rewrite(
-            |transaction| !transaction.is_pinned() && rule.covers(transaction.description()),
+            |transaction| {
+                let facts = Facts::of(transaction);
+                !transaction.is_pinned()
+                    && rule.covers(&facts)
+                    && !outranking.iter().any(|above| above.covers(&facts))
+            },
             rule.category(),
         ))
     }

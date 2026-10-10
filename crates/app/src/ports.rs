@@ -291,14 +291,28 @@ pub trait TransactionRepository: Send + Sync {
     /// Apply `rule` to transactions already stored, returning how many changed.
     ///
     /// Matching follows the rule: one description through
-    /// [`bms_domain::label_key`], or every description its pattern covers.
-    /// Rows that already carry the rule's category are left alone and not
+    /// [`bms_domain::label_key`], or every transaction its condition is true
+    /// of. Rows that already carry the rule's category are left alone and not
     /// counted, and so are rows pinned by [`Self::pin_category`].
+    ///
+    /// # Arguments
+    ///
+    /// * `rule` - the rule to apply
+    /// * `outranking` - the rules whose decision comes before this one's, from
+    ///   [`bms_domain::RuleMap::outranking`]. A row any of them covers is
+    ///   theirs and must be left alone, so that a rule written late does not
+    ///   claim what a stricter rule already decided. An import walks the rules
+    ///   in order and so never needs this; applying one rule to a history
+    ///   already stored is the case that does.
     ///
     /// # Errors
     ///
     /// Returns [`RepositoryError`] on backend failure.
-    fn recategorize(&self, rule: &CategoryRule) -> Result<usize, RepositoryError>;
+    fn recategorize(
+        &self,
+        rule: &CategoryRule,
+        outranking: &[CategoryRule],
+    ) -> Result<usize, RepositoryError>;
 
     /// Set the category of one transaction by hand and pin it there.
     ///

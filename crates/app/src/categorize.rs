@@ -5,7 +5,8 @@ use std::cmp::Reverse;
 use std::collections::HashSet;
 
 use bms_domain::{
-    Category, CategoryRule, Fingerprint, Matching, RuleMap, Transaction, Vocabulary, label_key,
+    Category, CategoryRule, Facts, Fingerprint, Matching, RuleMap, Transaction, Vocabulary,
+    label_key,
 };
 use thiserror::Error;
 
@@ -174,7 +175,9 @@ impl<'a> CategorizeTransactions<'a> {
                     let category = self.settle(vocabulary, &name, outcome)?;
                     let rule = CategoryRule::new(&question.description, category.name())?;
                     self.rules.save(&rule)?;
-                    outcome.updated += self.transactions.recategorize(&rule)?;
+                    // An answer names one description, and nothing outranks
+                    // such a rule.
+                    outcome.updated += self.transactions.recategorize(&rule, &[])?;
                     rules.insert(rule.clone());
                     outcome.learned.push(rule);
                 }
@@ -261,7 +264,7 @@ fn resolve(
     for (index, transaction) in transactions.iter_mut().enumerate() {
         // Bound before mutating: these borrows of the transaction end here.
         let ruled = rules
-            .category_for(transaction.description())
+            .category_for(&Facts::of(transaction))
             .map(str::to_owned);
         if let Some(category) = ruled {
             if transaction.category() != Some(category.as_str()) {
@@ -318,7 +321,7 @@ fn settle(
 ) -> Vec<UnreviewedLabel> {
     for transaction in transactions.iter_mut() {
         if transaction.category().is_none()
-            && let Some(category) = rules.category_for(transaction.description())
+            && let Some(category) = rules.category_for(&Facts::of(transaction))
         {
             let category = category.to_owned();
             transaction.set_category(Some(category));
@@ -415,7 +418,12 @@ impl<'a> ManageRules<'a> {
 
         let rule = CategoryRule::matching(description, approved.name(), matching)?;
         self.rules.save(&rule)?;
-        let updated = self.transactions.recategorize(&rule)?;
+        // Written last, this rule is still not necessarily decided last: a
+        // stricter rule's rows stay that rule's. The map is built from the
+        // stored rules, this one now among them, so the order here is the
+        // order an import would have used.
+        let outranking = RuleMap::new(self.rules.all()?).outranking(&rule);
+        let updated = self.transactions.recategorize(&rule, &outranking)?;
         Ok(RuleChange { rule, updated })
     }
 
@@ -515,7 +523,8 @@ impl<'a> PinCategory<'a> {
 
 #[cfg(test)]
 mod tests {
-    use bms_domain::{CategoryAlias, CategoryRule, Matching};
+    use bms_domain::{CategoryAlias, CategoryRule, Currency, Matching, Money, Source};
+    use time::PrimitiveDateTime;
     use time::macros::datetime;
 
     use super::*;
@@ -856,7 +865,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pattern_rule_categorises_every_description_it_covers() {
+    fn a_condition_rule_categorises_every_description_it_covers() {
         let store = FakeTransactionRepository::with_stored(vec![
             transaction("Uber* TRIP-4821", None),
             dated_transaction(
@@ -871,55 +880,151 @@ mod tests {
         let manage = ManageRules::new(&rules, &vocabulary, &store);
 
         let change = manage
-            .set(r"Uber\*", "Такси", Matching::Pattern)
-            .expect("a valid pattern");
+            .set(r#"description like "Uber\*""#, "Такси", Matching::Condition)
+            .expect("a condition that reads");
 
-        assert!(change.rule.is_pattern());
+        assert!(change.rule.is_condition());
         assert_eq!(change.updated, 2, "both rides, whatever their case");
         assert_eq!(store.stored()[2].category(), None, "and nothing else");
-        // The category a pattern names is approved like any other answer.
+        // The category a condition names is approved like any other answer.
         assert_eq!(
             vocabulary.categories().expect("readable"),
             vec![category("Такси")]
         );
     }
 
+    /// A Uber payment of `minor` in dong, charged against a euro account.
+    fn uber_payment(occurred_at: PrimitiveDateTime, minor: i64) -> Transaction {
+        let vnd = Currency::new("VND").expect("VND is a valid code");
+        let eur = Currency::new("EUR").expect("EUR is a valid code");
+        Transaction::builder(
+            Source::demo(),
+            occurred_at,
+            Money::from_minor_units(-minor / 3000, eur),
+            "Uber* TRIP-4821",
+        )
+        .original_amount(Some(Money::from_minor_units(-minor, vnd)))
+        .build()
+    }
+
+    /// The fare at 250000 dong, the 5000 tip, and 100000 which is neither:
+    /// below the bound one rule sets and not an amount the other names.
+    fn uber_history() -> FakeTransactionRepository {
+        FakeTransactionRepository::with_stored(vec![
+            uber_payment(datetime!(2026-09-11 9:30:00), 25_000_000),
+            uber_payment(datetime!(2026-09-11 9:31:00), 500_000),
+            uber_payment(datetime!(2026-09-12 9:31:00), 10_000_000),
+        ])
+    }
+
     #[test]
-    fn a_pattern_and_a_description_spelled_alike_are_two_rules() {
+    fn a_fallback_written_last_leaves_the_stricter_rules_their_transactions() {
+        let store = uber_history();
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let manage = ManageRules::new(&rules, &vocabulary, &store);
+
+        // Written strictest first, with the fallback last: the order that used
+        // to leave every row in the last category written.
+        manage
+            .set(
+                r#"description like "Uber\*.*" and amount > 200000"#,
+                "Доставка еды",
+                Matching::Condition,
+            )
+            .expect("a condition that reads");
+        manage
+            .set(
+                r#"description like "Uber\*.*" and amount in (5000)"#,
+                "Чаевые",
+                Matching::Condition,
+            )
+            .expect("a condition that reads");
+        let fallback = manage
+            .set(
+                r#"description like "Uber\*.*""#,
+                "Такси",
+                Matching::Condition,
+            )
+            .expect("a condition that reads");
+
+        assert_eq!(
+            fallback.updated, 1,
+            "only the payment neither stricter rule names"
+        );
+        let stored = store.stored();
+        assert_eq!(stored[0].category(), Some("Доставка еды"), "the fare");
+        assert_eq!(stored[1].category(), Some("Чаевые"), "the tip");
+        assert_eq!(stored[2].category(), Some("Такси"), "neither, so the name");
+    }
+
+    #[test]
+    fn a_rule_naming_one_description_keeps_its_rows_from_every_condition() {
+        let store = uber_history();
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let manage = ManageRules::new(&rules, &vocabulary, &store);
+
+        manage
+            .set("Uber* TRIP-4821", "Подарки", Matching::Literal)
+            .expect("a description");
+        let condition = manage
+            .set(
+                r#"description like "Uber\*.*" and amount > 200000"#,
+                "Доставка еды",
+                Matching::Condition,
+            )
+            .expect("a condition that reads");
+
+        assert_eq!(
+            condition.updated, 0,
+            "the description was named in full, which is the stronger decision"
+        );
+        assert!(
+            store
+                .stored()
+                .iter()
+                .all(|stored| stored.category() == Some("Подарки"))
+        );
+    }
+
+    #[test]
+    fn a_condition_and_a_description_spelled_alike_are_two_rules() {
+        let written = r#"description like "Uber\*""#;
         let store = FakeTransactionRepository::new();
         let rules = FakeRuleRepository::default();
         let vocabulary = FakeVocabulary::default();
         let manage = ManageRules::new(&rules, &vocabulary, &store);
         manage
-            .set(r"Uber\*", "Такси", Matching::Pattern)
-            .expect("a valid pattern");
+            .set(written, "Такси", Matching::Condition)
+            .expect("a condition that reads");
         manage
-            .set(r"Uber\*", "Подарки", Matching::Literal)
-            .expect("a description may look like a pattern");
+            .set(written, "Подарки", Matching::Literal)
+            .expect("a description may be spelled like a condition");
 
         assert_eq!(manage.list().expect("readable").len(), 2);
         assert!(
             manage
-                .remove(r"Uber\*", Matching::Pattern)
+                .remove(written, Matching::Condition)
                 .expect("readable")
         );
         let kept = manage.list().expect("readable");
         let [left] = kept.as_slice() else {
             panic!("the description should still be there")
         };
-        assert!(!left.is_pattern());
+        assert!(!left.is_condition());
         assert_eq!(left.category(), "Подарки");
     }
 
     #[test]
-    fn a_pattern_that_does_not_compile_is_refused() {
+    fn a_condition_that_does_not_read_is_refused() {
         let store = FakeTransactionRepository::new();
         let rules = FakeRuleRepository::default();
         let vocabulary = FakeVocabulary::default();
 
         let error = ManageRules::new(&rules, &vocabulary, &store)
-            .set("Uber*[", "Такси", Matching::Pattern)
-            .expect_err("an unbalanced bracket is not a pattern");
+            .set("amount > lots", "Такси", Matching::Condition)
+            .expect_err("`lots` is not a figure");
 
         assert!(matches!(error, CategorizationError::Invalid(_)));
         assert!(rules.all().expect("readable").is_empty());

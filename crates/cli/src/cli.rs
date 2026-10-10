@@ -103,27 +103,27 @@ pub enum CategoriesCommand {
 /// Operations on the description to category rules.
 #[derive(Debug, Subcommand)]
 pub enum RulesCommand {
-    /// Show every mapped description and pattern.
+    /// Show every mapped description and condition.
     List,
-    /// Map a description, or a pattern, to a category, updating transactions
+    /// Map a description, or a condition, to a category, updating transactions
     /// already stored.
     Set {
         /// Description to match, ignoring case and spacing.
         description: String,
         /// Category to assign.
         category: String,
-        /// Read the description as a regular expression instead, matched
-        /// case insensitively anywhere in a description: `'Uber\*.*'`.
+        /// Read it as a condition instead — a sentence about a transaction:
+        /// `'description like "Uber\*.*" and amount > 200000'`.
         #[arg(short, long)]
-        regex: bool,
+        condition: bool,
     },
-    /// Forget a description or a pattern, leaving transactions as they are.
+    /// Forget a description or a condition, leaving transactions as they are.
     Remove {
         /// Description to forget, ignoring case and spacing.
         description: String,
-        /// Forget the pattern spelled this way, rather than the description.
+        /// Forget the condition spelled this way, rather than the description.
         #[arg(short, long)]
-        regex: bool,
+        condition: bool,
     },
 }
 
@@ -478,27 +478,33 @@ mod tests {
         let Command::Rules(RulesCommand::Set {
             description,
             category,
-            regex,
+            condition,
         }) = cli.command
         else {
             panic!("expected the set command")
         };
         assert_eq!((description.as_str(), category.as_str()), ("MARKETPAY", "Подписки"));
-        assert!(!regex, "a description is taken literally unless asked");
+        assert!(!condition, "a description is taken literally unless asked");
 
-        let cli = Cli::try_parse_from(["bms", "rules", "set", "--regex", r"Uber\*.*", "Такси"])
+        let written = r#"description like "Uber\*.*" and amount > 200000"#;
+        let cli = Cli::try_parse_from(["bms", "rules", "set", "--condition", written, "Такси"])
             .expect("valid");
-        let Command::Rules(RulesCommand::Set { regex, .. }) = cli.command else {
+        let Command::Rules(RulesCommand::Set {
+            description,
+            condition,
+            ..
+        }) = cli.command
+        else {
             panic!("expected the set command")
         };
-        assert!(regex);
+        assert!(condition);
+        assert_eq!(description, written, "kept exactly as it was typed");
 
-        let cli =
-            Cli::try_parse_from(["bms", "rules", "remove", "-r", r"Uber\*.*"]).expect("valid");
-        let Command::Rules(RulesCommand::Remove { regex, .. }) = cli.command else {
+        let cli = Cli::try_parse_from(["bms", "rules", "remove", "-c", written]).expect("valid");
+        let Command::Rules(RulesCommand::Remove { condition, .. }) = cli.command else {
             panic!("expected the remove command")
         };
-        assert!(regex);
+        assert!(condition);
 
         assert!(Cli::try_parse_from(["bms", "rules", "set", "MARKETPAY"]).is_err());
         assert!(Cli::try_parse_from(["bms", "rules"]).is_err());

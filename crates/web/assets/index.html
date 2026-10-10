@@ -544,16 +544,16 @@
           A rule decides the category for one description, now and in future.
         </p>
         <form id="rule-form" class="inline-form">
-          <div class="field">
+          <div class="field field--wide">
             <label for="rule-description" data-i18n="rules.description">
-              Description or pattern
+              Description or condition
             </label>
             <input
               type="text"
               id="rule-description"
               required
               spellcheck="false"
-              placeholder="Uber\*.*"
+              placeholder="description like &quot;Uber\*.*&quot; and amount > 200000"
             />
           </div>
           <div class="field">
@@ -567,11 +567,11 @@
             />
           </div>
           <div class="field field--check">
-            <label for="rule-regex">
-              <input type="checkbox" id="rule-regex" />
-              <span data-i18n="rules.pattern">This is a pattern</span>
-              <small data-i18n="rules.patternHint">
-                found anywhere in a description, capitals ignored
+            <label for="rule-condition">
+              <input type="checkbox" id="rule-condition" />
+              <span data-i18n="rules.condition">This is a condition</span>
+              <small data-i18n="rules.conditionHint">
+                a sentence about a transaction; see About
               </small>
             </label>
           </div>
@@ -639,11 +639,62 @@
             </p>
           </details>
           <details>
-            <summary data-i18n="faq.pattern">What is a pattern?</summary>
-            <p data-i18n="faq.patternA">
-              A rule for many descriptions at once. It looks for its text
-              anywhere in a description, ignoring capitals, so
-              <code>Uber\*</code> catches every ride.
+            <summary data-i18n="faq.condition">What is a condition?</summary>
+            <p data-i18n="faq.conditionA">
+              A rule for many operations at once: a sentence, which the rule
+              applies to every operation the sentence is true of. A ride-hailing
+              app spells every ride differently and charges a fare and a tip
+              through the same name, so
+              <code>description like "Uber\*.*" and amount &gt; 200000</code>
+              is the fares, and
+              <code>description like "Uber\*.*" and amount in (5000, 10000,
+              20000)</code> is the tips.
+            </p>
+            <p data-i18n="faq.conditionB">
+              A sentence names a field, a comparison and a value, and several of
+              them can be joined with <em>and</em> and <em>or</em>. The fields
+              are description, amount, currency, bank, category, type, city, mcc
+              and direction. The comparisons are =, !=, &lt;, &lt;=, &gt;, &gt;=,
+              like, in and not in; "in" takes a list in brackets, and "like"
+              takes a pattern, which looks for its text anywhere in the field and
+              ignores capitals.
+            </p>
+            <p data-i18n="faq.conditionC">
+              Amount is the sum the merchant charged, in the currency they
+              charged it in, and it is never negative: which way the money went
+              is direction, either income or expense. A field an operation has
+              not got matches nothing — a row with no city is neither inside nor
+              outside a condition about cities.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.strict">
+              What if two conditions both fit?
+            </summary>
+            <p data-i18n="faq.strictA">
+              The stricter one decides, so a short sentence is the fallback
+              under the long ones without being told to be. Strictness is how
+              much each comparison narrows things down: naming one value is
+              strictest, then naming a few, then a shape, then an open-ended
+              range like <code>amount &gt; 200000</code>, and ruling values out
+              with <code>!=</code> narrows least of all.
+            </p>
+            <p data-i18n="faq.strictB">
+              Comparisons joined by <em>and</em> add up, so a sentence with more
+              of them usually wins; a sentence joined by <em>or</em> counts as
+              its loosest half, because an operation only has to satisfy one
+              side. So for a payment of 210000, a rule saying
+              <code>amount in (50000, 210000)</code> beats one saying
+              <code>amount &gt; 200000</code> — the one that knows the figure is
+              the one that meant it. A rule written for one description beats
+              every condition, however strict.
+            </p>
+            <p data-i18n="faq.strictC">
+              The order you wrote the rules in makes no difference. A fallback
+              added last does not swallow the stricter rules' operations, and
+              the number each rule reports is what that one change moved, so two
+              ways round to the same set of rules can count differently on the
+              way and still end up identical.
             </p>
           </details>
           <details>

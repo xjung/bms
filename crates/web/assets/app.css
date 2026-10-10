@@ -1037,7 +1037,7 @@ button.tag:focus-visible {
   font-weight: 500;
 }
 
-.tag--pattern {
+.tag--condition {
   border-color: color-mix(in srgb, var(--ledger-accent) 55%, transparent);
   color: var(--ledger-accent);
 }

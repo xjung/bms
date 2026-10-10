@@ -36,7 +36,7 @@ cargo build --release
 # Rules: what a particular merchant means
 ./target/release/bms rules list
 ./target/release/bms rules set "MARKETPAY*FRESH" Путешествия
-./target/release/bms rules set --regex 'Uber\*.*' Такси   # one rule, every ride
+./target/release/bms rules set --condition 'description like "Uber\*.*"' Такси
 ./target/release/bms rules remove "MARKETPAY*FRESH"
 ```
 
@@ -101,11 +101,11 @@ currency.
 Timestamps are wall-clock, stored as `YYYY-MM-DD HH:MM:SS` text, which sorts
 chronologically and lets SQLite range-filter and group by month directly.
 
-A bank is any short label, not a fixed list: `sample` and `demo` are the two with
-a parser, and a row added by hand can come from `наличные` or a bank this
-program cannot read, and still be filtered and grouped like the rest.
+A bank is any short label, not a fixed list: `sample`, `demo` and `bank-s` are the
+three with a parser, and a row added by hand can come from `наличные` or a bank
+this program cannot read, and still be filtered and grouped like the rest.
 
-Four tables: `transactions`, `category_rules` (description or pattern to
+Four tables: `transactions`, `category_rules` (description or condition to
 category), `categories` (the approved vocabulary) and `category_aliases` (bank
 label to approved category). The schema is migrated in place on open, each step in its
 own transaction, with the applied count in `PRAGMA user_version`; an older
@@ -138,16 +138,17 @@ folded to `е`, runs of whitespace collapsed):
 
 | map | level | written by |
 | --- | --- | --- |
-| `category_rules` | one merchant: `MARKETPAY*FRESH` -> Путешествия, or a pattern: `Uber\*.*` -> Такси | the import question, `rules set`, a split |
+| `category_rules` | one merchant: `MARKETPAY*FRESH` -> Путешествия, or a condition: `description like "Uber\*.*"` -> Такси | the import question, `rules set`, a split |
 | `categories` + `category_aliases` | one label: `Супермаркеты` -> Продукты | `categories normalize`, `categories rename`, `categories remove` |
 
 A transaction's category is decided in this order:
 
-1. **a rule for its description** — a decision about that merchant outranks
+1. **a rule naming its description** — a decision about that merchant outranks
    anything the bank says about the row;
-2. **the label the statement supplied, resolved through the vocabulary** — so a
+2. **a condition covering it**, the strictest such condition first;
+3. **the label the statement supplied, resolved through the vocabulary** — so a
    label that has been renamed or merged arrives as the approved name;
-3. **a question**, when nothing above covers it.
+4. **a question**, when nothing above covers it.
 
 The same folding is registered on the SQLite connection, so Rust and SQL agree
 on what counts as the same label. Two consequences: a merchant or label
@@ -266,28 +267,111 @@ alone; the next import asks about that description again.
 
 A ride-hailing app spells every ride differently — `Uber* TRIP-4821`,
 `Uber* TRIP-1096` — and answering the same question for each of them is
-not a decision, it is typing. `--regex` maps a pattern instead:
+not a decision, it is typing. `--condition` maps a sentence about a transaction
+instead, and the rule covers every transaction the sentence is true of:
 
 ```sh
-bms rules set --regex 'Uber\*.*' Такси
-pattern "Uber\*.*" -> Такси (95 stored transaction(s) updated)
+bms rules set --condition 'description like "Uber\*.*" and amount > 200000' Такси
+condition "description like "Uber\*.*" and amount > 200000" -> Такси (23 stored transaction(s) updated)
 
-bms rules remove --regex 'Uber\*.*'
+bms rules set --condition 'description like "Uber\*.*" and amount in (5000, 10000, 20000)' Чаевые
+condition "description like "Uber\*.*" and amount in (5000, 10000, 20000)" -> Чаевые (31 stored transaction(s) updated)
+
+bms rules remove --condition 'description like "Uber\*.*" and amount > 200000'
 ```
 
-* The pattern is a regular expression, matched **case insensitively** and
-  **unanchored**, so `Uber\*` is enough to cover every ride. Quote it in the
-  shell: `*`, `?` and `[` mean something there too.
-* It applies to transactions already stored and to every import after it, the
-  same way a description rule does.
-* A rule naming one description in full **outranks every pattern**: it is the
-  more specific decision. Between two patterns, the longer one wins, so
-  `Uber\*TRIP-4821` beats `Uber\*` where both fit.
-* A pattern and a description spelled the same way are two different rules;
-  `--regex` is what says which of them `rules remove` should forget.
-* `bms rules list` grows a `MATCHES` column once a pattern exists.
-* A pattern that does not compile is refused, with the position of the fault,
-  and nothing is stored.
+One app, two categories, told apart by the size of the payment: a fare is
+hundreds of thousands of dong, a tip is a round five or ten or twenty thousand.
+
+A condition names a **field**, an **operator** and a **value**, and several of
+those can be joined with `and` and `or`:
+
+| part | what it can be |
+| --- | --- |
+| field | `description`, `amount`, `currency`, `bank`, `category`, `type`, `city`, `mcc`, `direction` |
+| operator | `=`, `!=`, `<`, `<=`, `>`, `>=`, `like`, `in`, `not in` |
+| value | a word, `"text in quotes"`, a number, or `(a, list, of them)` |
+
+```
+bank = sample and mcc in (4121, 5814)
+direction = income and amount >= 100000 and currency = RUB
+category = "Переводы" and description not in (Иван, Мария)
+city != "SOME CITY" or type like "перевод.*"
+```
+
+* `and` binds tighter than `or`, as in every other language that has both;
+  parentheses override that. Keywords, field names and text values are matched
+  **without regard to case**, and `ё` reads as `е`, as everywhere else in bms.
+* `like` is the one operator whose value is a **regular expression**, matched
+  case insensitively and unanchored — so `description like "Uber\*"` is enough
+  to cover every ride. Quote the whole condition in the shell: `*`, `?`, `(`
+  and `[` all mean something there too.
+* `amount` is a **magnitude in the currency the operation was made in**: `5000`
+  for a row the bank printed as `- 5000.00 VND`, whatever that came to in the
+  account's euros. Which way the money went is `direction`, which is `income`
+  or `expense`.
+* **A field the transaction has not got matches nothing.** A row with no city
+  satisfies neither `city = Москва` nor `city != Москва`; there is no city to
+  compare, and inventing an answer would be worse than giving none.
+* A condition applies to transactions already stored and to every import after
+  it, the same way a description rule does.
+* A condition and a description spelled the same way are two different rules;
+  `--condition` is what says which of them `rules remove` should forget.
+* `bms rules list` grows a `MATCHES` column once a condition exists.
+* A condition that does not read is refused, naming the word it stopped at and
+  what it wanted there, and nothing is stored.
+
+### When two conditions both fit
+
+A merchant usually needs more than one sentence. A ride-hailing app charges a
+fare and a tip through the same name, and the three rules that sort that out
+overlap on purpose:
+
+```sh
+bms rules set --condition 'description like "Uber\*.*" and amount > 200000'                 "Доставка еды"
+bms rules set --condition 'description like "Uber\*.*" and amount in (5000, 10000, 20000)'  Чаевые
+bms rules set --condition 'description like "Uber\*.*"'                                     Такси
+```
+
+Every Uber payment satisfies the third; some satisfy one of the first two as
+well. The **strictest** sentence decides, so the bare name is the fallback
+under the other two without being told to be:
+
+```
+CATEGORY       CURRENCY  INCOME  EXPENSE      NET  COUNT
+Доставка еды   EUR         0.00   311.24  -311.24     23
+Такси          EUR         0.00   101.89  -101.89     40
+Чаевые         EUR         0.00    13.54   -13.54     31
+```
+
+Strictness is counted by how much each test narrows things down, which is the
+order these stand in:
+
+| test | narrows to |
+| --- | --- |
+| `amount = 5000` | one value |
+| `amount in (5000, 10000)` | a few named values |
+| `description like "Uber"` | a shape |
+| `amount > 5000` | an open-ended range |
+| `amount != 5000` | everything but a few values |
+
+`and` adds its tests up, so a sentence with more of them is usually the
+stricter. `or` counts as its **loosest** branch, because a transaction only has
+to satisfy one of them — which is also what makes `and` beat `or` with no rule
+saying so. Two consequences worth knowing:
+
+* **Naming an amount beats bounding it.** For a 210000 dong fare covered by
+  both, `amount in (50000, 210000)` wins over `amount > 200000`: the sentence
+  that knows the figure is the one that meant it.
+* **A rule naming one description in full outranks every condition**, however
+  strict. It is a decision about that exact merchant.
+
+The order never depends on the order you typed the rules in. Writing the
+fallback last does not make it swallow the stricter rules' transactions, and
+writing it first does not keep it out of their way — the rules are re-read
+either way, so the history ends up the same as a fresh import of it would. The
+count each `rules set` reports is what that one call changed, so two orders of
+the same rules can report different numbers on the way to the same place.
 
 ## The web interface
 
@@ -336,8 +420,7 @@ Four views, one filter panel:
 * **Categories** — two halves of one subject, a tab each: the categories
   themselves, with what they cost, how many labels fold onto them and which
   labels are still waiting for a decision; and the rules that decide them,
-  since a rule is a sentence about a category rather than a subject of its
-  own.
+  since a rule is about a category rather than a subject of its own.
 * **About** — the questions this page would otherwise have to answer in the
   margins.
 
@@ -453,9 +536,10 @@ else.
 
 A fourth tab answers the questions the forms used to answer in grey
 paragraphs — what a category is, what a rule does, why a row from a statement
-cannot be edited, where a backup goes, whether anything leaves the computer.
-Short questions, two-sentence answers, closed until you open one. What is left
-beside a control is a single line saying how that control works.
+cannot be edited, how a condition is written, where a backup goes, whether
+anything leaves the computer. Short questions, answers no longer than they
+have to be, closed until you open one. What is left beside a control is a
+single line saying how that control works.
 
 The page is in Russian when the browser asks for Russian, and in English
 otherwise. Only the page speaks both: what the server says about a malformed
@@ -643,7 +727,7 @@ another word there, that is the column to teach this parser about.
 ## Development
 
 ```sh
-cargo test --workspace          # 250 tests: unit, sample-file and end-to-end
+cargo test --workspace          # 273 tests: unit, sample-file and end-to-end
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 cargo doc --workspace --no-deps
