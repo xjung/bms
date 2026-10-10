@@ -458,23 +458,37 @@ mod tests {
 - 600000.00 VND,- 20.00 EUR,280.00 EUR,SOME CITY,9399
 ";
 
+    /// One of the BankS sample workbooks, compiled in.
+    ///
+    /// A spreadsheet is bytes rather than text, and the upload path had only
+    /// ever carried text before this.
+    const WORKBOOK: &[u8] = include_bytes!("../../../data_examples/workbook.xlsx");
+
     /// A `multipart/form-data` upload of one statement.
     ///
     /// Written out by hand rather than with a client library: the point of the
     /// test is that the handler reads what a browser actually sends.
     fn upload(source: &str, name: &str, statement: &str) -> Request<Body> {
+        uploaded(source, name, statement.as_bytes())
+    }
+
+    /// The same, for a statement that is not text.
+    ///
+    /// Assembled as bytes rather than as a string: a spreadsheet is not UTF-8,
+    /// and a body built with `format!` would mangle it.
+    fn uploaded(source: &str, name: &str, statement: &[u8]) -> Request<Body> {
         const EDGE: &str = "bmsbmsbms";
-        let body = [
-            format!("--{EDGE}\r\n"),
-            "Content-Disposition: form-data; name=\"source\"\r\n\r\n".to_owned(),
-            format!("{source}\r\n"),
-            format!("--{EDGE}\r\n"),
-            format!("Content-Disposition: form-data; name=\"files\"; filename=\"{name}\"\r\n"),
-            "Content-Type: text/plain\r\n\r\n".to_owned(),
-            format!("{statement}\r\n"),
-            format!("--{EDGE}--\r\n"),
-        ]
-        .concat();
+        let mut body = Vec::new();
+        body.extend_from_slice(
+            format!(
+                "--{EDGE}\r\nContent-Disposition: form-data; name=\"source\"\r\n\r\n\
+                 {source}\r\n--{EDGE}\r\nContent-Disposition: form-data; name=\"files\"; \
+                 filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(statement);
+        body.extend_from_slice(format!("\r\n--{EDGE}--\r\n").as_bytes());
         Request::builder()
             .method("POST")
             .uri("/api/import")
@@ -484,6 +498,28 @@ mod tests {
             )
             .body(Body::from(body))
             .expect("the request is well formed")
+    }
+
+    #[tokio::test]
+    async fn a_spreadsheet_survives_being_uploaded() {
+        let router = served();
+
+        let (status, body) = call(
+            router.clone(),
+            uploaded("bank-s", "workbook.xlsx", WORKBOOK),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let report: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        // Every row of the sample workbook, through a path that until now had
+        // only ever carried text.
+        assert_eq!(report["files"][0]["parsed"], 11, "{body}");
+        assert_eq!(report["inserted"], 11);
+
+        let (_, again) = call(router, uploaded("bank-s", "workbook.xlsx", WORKBOOK)).await;
+        let report: serde_json::Value = serde_json::from_str(&again).expect("valid JSON");
+        assert_eq!(report["duplicates"], 11, "the bytes arrived intact twice");
     }
 
     #[tokio::test]

@@ -11,7 +11,7 @@ use axum::Json;
 use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{HeaderValue, header};
 use axum::response::IntoResponse;
-use bms_adapters::{CardCsvParser, WalletCsvParser};
+use bms_adapters::{CardCsvParser, SheetXlsxParser, WalletCsvParser};
 use bms_app::{
     AddTransaction, BackupDatabase, CategorizeTransactions, DescriptionUsage, EditTransaction,
     Entry, EntryError, ImportReport, ImportStatements, ManageRules, ParserRegistry, PinCategory,
@@ -1372,7 +1372,8 @@ pub async fn import(
         .query(move |store| {
             let parsers = ParserRegistry::new()
                 .with(Box::new(WalletCsvParser::new()))
-                .with(Box::new(CardCsvParser::new()));
+                .with(Box::new(CardCsvParser::new()))
+                .with(Box::new(SheetXlsxParser::new()));
             let categorize = CategorizeTransactions::new(store, store, store, &SilentPrompt);
             let report = ImportStatements::new(&uploaded, &parsers, store, &SilentProgress)
                 .with_categories(&categorize)

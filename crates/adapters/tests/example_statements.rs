@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use bms_adapters::{CardCsvParser, FileStatementReader, WalletCsvParser};
+use bms_adapters::{CardCsvParser, FileStatementReader, SheetXlsxParser, WalletCsvParser};
 use bms_app::{StatementParser, StatementReader};
 use bms_domain::{Mcc, Transaction, TransactionKind};
 use time::macros::datetime;
@@ -80,14 +80,23 @@ fn sample_sample_yields_every_row() {
 }
 
 #[test]
-fn demo_sample_yields_every_row() {
+fn demo_sample_yields_every_settled_row() {
     let statement = parse("card_initial.csv", &CardCsvParser::new());
 
-    // A quarter of statement, every row of it. The scrambled PDF text this
-    // used to be read from cost eight records to page breaks; a table costs
-    // none, which is the whole reason the conversion moved out of here.
-    assert_eq!(statement.transactions.len(), 150);
-    assert!(statement.skipped.is_empty(), "{:?}", statement.skipped);
+    // A quarter of statement: every row the bank had settled when it was
+    // taken, and ten it had not. The scrambled PDF text this used to be read
+    // from also lost eight records to page breaks; a table loses none, which
+    // is why the conversion moved out of here.
+    assert_eq!(statement.transactions.len(), 140);
+    assert_eq!(statement.skipped.len(), 10);
+    assert!(
+        statement
+            .skipped
+            .iter()
+            .all(|record| record.reason.contains("still processing")),
+        "{:?}",
+        statement.skipped
+    );
 
     // Records are kept in file order: oldest first in this export.
     let capitalisation = &statement.transactions[0];
@@ -125,12 +134,15 @@ fn demo_sample_yields_every_row() {
     assert_eq!(foreign.city(), Some("SOME CITY"));
     assert_eq!(foreign.mcc().map(Mcc::get), Some(9399));
 
-    // A row the bank had not settled when the statement was taken: no booking
-    // date, and a city it writes the other way round from the rest.
-    let pending = find(&statement, "Uber* A- 9QUTA8VWXDXGAV");
-    assert_eq!(pending.booked_at(), None);
-    assert_eq!(pending.amount().to_string(), "-0.67 EUR");
-    assert_eq!(pending.city(), Some("SOME CITY, VNM"));
+    // Every row kept has a booking date, because having one is what being
+    // kept means.
+    assert!(
+        statement
+            .transactions
+            .iter()
+            .filter(|row| row.occurred_at() > datetime!(2026-09-08 0:00:00))
+            .all(|row| row.booked_at().is_some() || row.description() == "Капитализация по вкладу")
+    );
 
     // Two records differing only in their timestamps keep distinct
     // fingerprints, so a re-import stores neither of them twice.
@@ -143,18 +155,16 @@ fn demo_sample_yields_every_row() {
 }
 
 #[test]
-fn a_later_demo_statement_settles_what_the_earlier_one_left_pending() {
+fn a_pending_row_arrives_with_the_statement_that_settles_it() {
     let first = parse("card_initial.csv", &CardCsvParser::new());
     let later = parse("card_followup.csv", &CardCsvParser::new());
 
-    assert_eq!(later.transactions.len(), 135);
-    assert!(later.skipped.is_empty(), "{:?}", later.skipped);
+    assert_eq!(later.transactions.len(), 131);
+    assert_eq!(later.skipped.len(), 4, "this one ends mid-week too");
 
-    // The two statements overlap by a month, and the overlap includes rows the
-    // first reported as pending and the second reports as settled — with a
-    // booking date, a different running balance and the city written the other
-    // way round. None of that is in the fingerprint, so importing both stores
-    // each payment once.
+    // The two statements overlap by a month, and every settled row in the
+    // overlap is the same transaction in both: same execution time, same
+    // description, same amounts. Importing both stores each once.
     let earlier: HashSet<String> = first
         .transactions
         .iter()
@@ -170,21 +180,74 @@ fn a_later_demo_statement_settles_what_the_earlier_one_left_pending() {
         "the statements overlap by a month; only {shared} rows matched"
     );
 
-    // One of them in particular: the payment made at 17:48 on the 9th, which
-    // the first statement caught before the bank had settled it.
-    let pending = first
-        .transactions
-        .iter()
-        .find(|row| row.occurred_at() == datetime!(2026-09-09 17:48:21))
-        .expect("the first statement ends mid-week, with rows still pending");
+    // And the payment the first statement caught mid-flight is in the second,
+    // under the time the bank settled on — which is not the time it first
+    // reported, and is exactly why the pending row was not imported.
     let settled = later
         .transactions
         .iter()
-        .find(|row| row.fingerprint() == pending.fingerprint())
-        .expect("the settled row is the same payment");
-    assert_eq!(pending.booked_at(), None);
-    assert!(settled.booked_at().is_some());
-    assert_ne!(pending.city(), settled.city(), "even the city is rewritten");
+        .find(|row| row.occurred_at() == datetime!(2026-09-11 9:30:00))
+        .expect("the later statement books it");
+    assert_eq!(settled.description(), "Uber* TRIP-3355");
+    assert_eq!(settled.amount().to_string(), "-15.00 EUR");
+    assert!(
+        !first
+            .transactions
+            .iter()
+            .any(|row| row.description() == settled.description()),
+        "the first statement knew of it only as pending"
+    );
+}
+
+#[test]
+fn bank-s_workbooks_take_their_sign_from_the_operation_type() {
+    let income = parse("workbook.xlsx", &SheetXlsxParser::new());
+    let outcome = parse("workbook2.xlsx", &SheetXlsxParser::new());
+
+    assert!(income.skipped.is_empty(), "{:?}", income.skipped);
+    assert!(outcome.skipped.is_empty(), "{:?}", outcome.skipped);
+    assert_eq!(income.transactions.len(), 11);
+    assert_eq!(outcome.transactions.len(), 10);
+
+    // BankS writes every amount unsigned and says which way it went in a
+    // column of its own, so the two workbooks are told apart by that alone.
+    assert!(
+        income
+            .transactions
+            .iter()
+            .all(|row| row.kind() == TransactionKind::Income)
+    );
+    assert!(
+        outcome
+            .transactions
+            .iter()
+            .all(|row| row.kind() == TransactionKind::Expense)
+    );
+
+    let first = &income.transactions[0];
+    assert_eq!(first.occurred_at(), datetime!(2026-03-30 13:39:00));
+    assert_eq!(first.amount().to_string(), "3000.00 RUB");
+    assert_eq!(first.description(), "Светлана Михайловна К.");
+    // Unlike BankA, BankS supplies a category of its own.
+    assert_eq!(first.category(), Some("Переводы от людей"));
+    assert_eq!(first.card(), Some("**** 1620"));
+    assert_eq!(first.original_amount(), None, "roubles twice is once");
+
+    // `мая` is the one month with no full stop, being a genitive rather than
+    // an abbreviation; `сент.` is the one with four letters.
+    let may = &income.transactions[1];
+    assert_eq!(may.occurred_at(), datetime!(2026-05-04 13:00:00));
+    let september = outcome
+        .transactions
+        .iter()
+        .find(|row| row.occurred_at() == datetime!(2026-09-13 11:38:00))
+        .expect("the workbook has a September payment");
+    assert_eq!(september.amount().to_string(), "-40250.00 RUB");
+
+    // The two workbooks are one bank, and a row from either is the same
+    // source — which is what lets both be imported with `--source bank-s`.
+    assert_eq!(first.source(), &bms_domain::Source::bank-s());
+    assert_eq!(september.source(), &bms_domain::Source::bank-s());
 }
 
 /// The first transaction with this description, for a spot check.

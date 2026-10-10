@@ -17,5 +17,5 @@ pub mod persistence;
 pub mod text;
 
 pub use fs::FileStatementReader;
-pub use import::{CardCsvParser, WalletCsvParser};
+pub use import::{CardCsvParser, SheetXlsxParser, WalletCsvParser};
 pub use persistence::SqliteStore;

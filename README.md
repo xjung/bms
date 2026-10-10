@@ -1,8 +1,9 @@
 # bms
 
 Budget management system: imports bank statement exports into a local SQLite
-database and reports on them. Two banks are supported today, BankT (`.csv`)
-and BankA-Bank (`.txt`).
+database and reports on them. Three banks are supported today: BankT
+(`.csv`), BankA-Bank (`.csv`, converted from the PDF by a script here) and
+BankS (`.xlsx`).
 
 ## Usage
 
@@ -11,7 +12,9 @@ cargo build --release
 
 # Load statements (repeatable: already-stored transactions are skipped)
 ./target/release/bms import --source sample data_examples/sample_statement.csv
-./target/release/bms import --source demo  data_examples/BankA-Bank.txt
+./target/release/bms import --source demo  data_examples/card_initial.csv
+./target/release/bms import --source bank-s data_examples/workbook.xlsx
+./target/release/bms import --source bank-s data_examples/workbook2.xlsx
 
 # Inspect
 ./target/release/bms list --from 2026-07-01 --to 2026-07-31 --kind expense
@@ -539,80 +542,108 @@ count per file and logs each skipped record with its reason.
   is stored as `include_in_analytics = 0`. The rows are kept — they are real
   movements — but `--analytics-only` leaves them out of spending reports.
 
-### BankA-Bank (`.txt`)
+### BankA-Bank (`.csv`)
 
-The export is text extracted from a PDF, and the extraction is faithful to the
-*page*, not to the table:
+BankA publishes a PDF, which is a drawing rather than a table: it holds words and
+the coordinates they were painted at, and nothing that says "this is a column".
+So the table is reconstructed before bms sees it:
 
-* a blank line separates one cell from the next, and a cell that wrapped spans
-  several lines (`30.06.2026 09:11:` then `45`);
-* cells that share a visual line arrive merged, and what they wrapped onto
-  later lines follows them in column order: `- 80080.00 - 2.66 EUR` then `VND`
-  is the operation amount `-80080.00 VND` beside the account amount
-  `-2.66 EUR`;
-* a page break reprints the column titles, prints the leading cells of the
-  first rows of the new page *before* the right half of those titles, and
-  leaves some rows' amounts at the foot of the page.
-
-So the parser reads cells rather than lines, page by page:
-
-* a blank line closes a cell; a shared line is cut by shape (a date starts a
-  timestamp, a decimal number an amount, anything else a run of words), and
-  each later line is handed back to the cell still waiting for it;
-* the reprinted titles are the marker for the rows a page break took apart:
-  everything between the two halves is a row's leading cells, and the bodies
-  that follow are matched back onto them in order;
-* an amount left at the foot of a page is handed back to the row missing one
-  **only when the statement's own running balance confirms it** — the balance
-  a row ends at has to follow from the balance before it, or lead to the one
-  after it. A hand-back that does not add up is never used.
-
-What cannot be put back together is reported, never guessed at:
-
-```
-BankA-Bank.txt: 142 transaction(s) parsed, 8 record(s) skipped
-WARN skipped (the bank is still processing this operation): 2026-09-10 12:11:17 ...
-WARN skipped (the page break scattered this record and its amounts could not be
-     confirmed by the running balance): 2026-09-10 10:40:22 MARKETPAY FRESH-09 ...
+```sh
+scripts/pdf_converter.py statement.pdf          # writes statement.csv
+./target/release/bms import --source demo statement.csv
 ```
 
-A wrong amount is worse than a missing one, because only the missing one is
-visible.
+Reading the extracted text directly was tried, and the page breaks cost eight
+records out of a quarter's hundred and fifty: a page reprints the column
+titles, prints the leading cells of its first rows *before* the right half of
+those titles, and leaves some rows' amounts at its foot. Putting that back
+together belongs in a script that can be re-run and corrected against the PDF,
+not in the program that records the money.
 
-The export has no category column, so these transactions arrive uncategorised
-and get their category from the rules described above, or from you. The bank's
-operation type (`Безналичная оплата`) is kept in its own column and offered as
+What the parser is handed is an ordinary comma separated file with the
+statement's own nine columns and its own Russian headers:
+
+```
+Дата и время отображения по счёту,Дата и время совершения,Тип операции,Описание,
+Сумма в валюте операции,Сумма в валюте счёта,Остаток после операции,Город,МСС категория
+```
+
+Columns are found by name, through the same folding used for category labels —
+which is what lets two of those headers spell `счёт` with `ё`. Only the
+execution time and the amount in the account currency are mandatory; a file
+missing either is refused whole, while a single unreadable row is reported and
+the rest imported.
+
+The export has no category column — `МСС категория` is two headings the
+converter merged, and holds a merchant code — so these transactions arrive
+uncategorised and get their category from the rules described above, or from
+you. The bank's operation type (`Безналичная оплата`) is kept and offered as
 the hint when you are asked, since it names the kind of operation rather than
 what the money was for.
 
 Assumptions worth knowing, each chosen so a failure is reported rather than
 silently wrong:
 
-* A record needs all three amounts — operation, account and balance — to be
-  accepted. Operations the bank prints as `В обработке` have not settled and
-  carry no account amount, so they are reported and left out until the next
-  statement books them.
-* Amounts must be written with a decimal separator and a currency code;
-  a currency symbol (`€`) in place of a code is not recognised.
-* A record's date is taken from `Дата и время совершения`; the display date is
-  kept separately as `booked_at` when the two differ.
+* An amount cell is a figure and a currency code, as the statement writes them
+  in one cell: `- 600000.00 VND`. The currency is whatever follows the last
+  space; a currency symbol (`€`) in place of a code is not recognised.
+* A record's date is `Дата и время совершения`; the display date is kept as
+  `booked_at` when the two differ, and dropped when they do not, since the same
+  fact twice is not two facts.
+* Rows the bank prints as `В обработке` have not settled: they are reported
+  and left out, and they arrive with the statement that books them. This is
+  not caution for its own sake — the bank *restates the execution time* when
+  it settles an operation. In the samples seven of ten pending rows came back
+  under a different time (one Uber charge moved from `12:04:50` to `00:05:04`)
+  while the shops kept theirs. That time is part of what identifies a
+  transaction, so importing the pending row would store the same payment twice
+  a few days apart. The cost is that the last few days of a statement are not
+  visible until the next one; the alternative was a ledger that quietly
+  doubles things.
 * Descriptions are the map's key, so two merchants sharing a description share
   a category. `BANK P2P TRANSFER` covers every P2P transfer
   regardless of counterparty, which is the level of detail the export gives.
-* When only one of the two paired amounts carries a minus sign, both are read
-  as negative; when the extraction glues that sign onto the merchant name
-  (`Uber* A- 37440.00`), it is given back to the amount.
-* The first cell after the timestamps is the operation type, whatever alphabet
-  it is written in (`Поступление P2P перевода`); a record with no description
-  of its own repeats the type.
-* `Остаток после операции` is not stored as a column: it is account state, not
-  a property of the transaction. It is used while parsing, to confirm the
-  amounts a page break displaced.
+* A record with no description of its own is described by its operation type.
+* `Остаток после операции` is read and ignored: it is account state rather than
+  a property of a transaction, and a stored figure that disagreed with the rows
+  would be a second truth.
+
+### BankS (`.xlsx`)
+
+BankS exports a spreadsheet, and exports income and spending as two workbooks.
+Both are `--source bank-s`; they have the same ten columns, differing only in
+whether the last is headed `карты зачисления` or `карты списания`, and columns
+are found by name, so either is read.
+
+```sh
+./target/release/bms import --source bank-s workbook.xlsx workbook2.xlsx
+```
+
+Two things about the format are worth knowing:
+
+* **The amounts are unsigned.** What makes a row money in or money out is
+  `Тип операции`: `Зачисления` or `Расходы`. A row saying anything else is
+  reported and left out rather than imported with a guessed sign — getting
+  that wrong is not a rounding error, and the reason names the word the sheet
+  actually used.
+* **The dates are Russian prose** — `30 мар. 2026, 13:39`. Every abbreviation
+  the language uses is read, including `мая`, which has no full stop because
+  it is a genitive rather than an abbreviation.
+
+`Сумма в рублях` is the amount, since the account is in roubles; where `Сумма`
+is in another currency it is kept beside it, the way a BankA payment in dong is.
+BankS supplies its own `Категория`, so these rows arrive labelled and the labels
+go through the same review as any bank's.
+
+`Состояние` is read and ignored. Both samples say `Активная` for every row, and
+filtering on the one value seen so far would risk dropping every row of a
+workbook that words it differently. If a declined operation ever shows up with
+another word there, that is the column to teach this parser about.
 
 ## Development
 
 ```sh
-cargo test --workspace          # 231 tests: unit, sample-file and end-to-end
+cargo test --workspace          # 250 tests: unit, sample-file and end-to-end
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 cargo doc --workspace --no-deps

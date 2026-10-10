@@ -99,19 +99,23 @@ fn importing_the_samples_twice_stores_them_once() {
     let first = import_samples(&database.path);
     let second = import_samples(&database.path);
 
-    // Six BankT rows and the whole BankA quarter — all of it, now that the
-    // statement arrives as a table rather than as the text of a drawing.
-    assert_eq!(first, (156, 0));
-    assert_eq!(second, (0, 156));
+    // Six BankT rows, and the BankA quarter but for the ten operations the
+    // bank had not settled when the statement was taken.
+    assert_eq!(first, (146, 0));
+    assert_eq!(second, (0, 146));
 
     let repository = SqliteStore::open(&database.path).expect("database reopens");
     let stored = QueryTransactions::new(&repository)
         .list(&TransactionQuery::default())
         .expect("listing works");
-    assert_eq!(stored.len(), 156);
-    // Newest first, across both banks.
-    assert_eq!(stored[0].source(), &Source::demo());
-    assert_eq!(stored[0].amount().to_string(), "-0.67 EUR");
+    assert_eq!(stored.len(), 146);
+    // Newest first, across both banks. The newest of all is the last payment
+    // the bank had settled; the days after it are the ones it was still
+    // processing, which no statement has booked yet.
+    let newest = &stored[0];
+    assert_eq!(newest.source(), &Source::demo());
+    assert_eq!(newest.description(), "MARKETPAY FRESH-09");
+    assert!(newest.booked_at().is_some(), "nothing pending was stored");
     // The oldest is the deposit's interest, the first row of the quarter.
     let oldest = stored.last().expect("the samples are not empty");
     assert_eq!(oldest.amount().to_string(), "0.00 EUR");

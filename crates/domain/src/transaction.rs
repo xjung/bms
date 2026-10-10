@@ -44,13 +44,16 @@ impl Source {
     /// BankT (WalletT) `.csv` exports.
     pub const WALLET: &'static str = "sample";
 
-    /// BankA-Bank `.txt` exports.
+    /// BankA-Bank `.csv` exports, converted from the bank's PDF.
     pub const BankA: &'static str = "demo";
+
+    /// BankS `.xlsx` exports.
+    pub const BANK_S: &'static str = "bank-s";
 
     /// The banks this build can parse, for CLI help and the page's filters.
     #[must_use]
-    pub fn parsed() -> [Self; 2] {
-        [Self::sample(), Self::demo()]
+    pub fn parsed() -> [Self; 3] {
+        [Self::sample(), Self::demo(), Self::bank-s()]
     }
 
     /// BankT.
@@ -63,6 +66,12 @@ impl Source {
     #[must_use]
     pub fn demo() -> Self {
         Self(Self::BankA.to_owned())
+    }
+
+    /// BankS.
+    #[must_use]
+    pub fn bank-s() -> Self {
+        Self(Self::BANK_S.to_owned())
     }
 
     /// Name a source.
@@ -91,6 +100,7 @@ impl Source {
         Ok(Self(match folded.as_str() {
             "sample" | "wallet-t" => Self::WALLET.to_owned(),
             "demo-bank" | "demobank" => Self::BankA.to_owned(),
+            "банк-с" | "банк-с" | "bank-s" => Self::BANK_S.to_owned(),
             _ => folded,
         }))
     }
@@ -104,7 +114,7 @@ impl Source {
     /// Whether this is a bank the program has a parser for.
     #[must_use]
     pub fn is_parsed(&self) -> bool {
-        matches!(self.0.as_str(), Self::WALLET | Self::BankA)
+        matches!(self.0.as_str(), Self::WALLET | Self::BankA | Self::BANK_S)
     }
 }
 
@@ -724,12 +734,15 @@ mod tests {
     fn sources_parse_from_user_spellings() {
         assert_eq!("BankT".parse::<Source>(), Ok(Source::sample()));
         assert_eq!("  demo ".parse::<Source>(), Ok(Source::demo()));
-        assert!(Source::sample().is_parsed() && Source::demo().is_parsed());
+        assert_eq!("Банкбанк".parse::<Source>(), Ok(Source::bank-s()));
+        assert!(
+            Source::sample().is_parsed() && Source::demo().is_parsed() && Source::bank-s().is_parsed()
+        );
 
         // A bank with no parser is still a source: a row added by hand has to
         // be able to say where it came from.
-        let other = "  Банкбанк ".parse::<Source>().expect("a filled name");
-        assert_eq!(other.as_str(), "банк-с");
+        let other = "  Вклад ".parse::<Source>().expect("a filled name");
+        assert_eq!(other.as_str(), "вклад");
         assert!(!other.is_parsed());
         assert_eq!("Cash".parse::<Source>(), "  cash  ".parse::<Source>());
         assert!("   ".parse::<Source>().is_err());

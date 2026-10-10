@@ -83,7 +83,8 @@
           <label for="import-source" data-i18n="import.bank">Bank</label>
           <select id="import-source" required>
             <option value="sample">BankT — .csv</option>
-            <option value="demo">BankA-Bank — .txt</option>
+            <option value="demo">BankA-Bank — .csv</option>
+            <option value="bank-s">Банкбанк — .xlsx</option>
           </select>
         </div>
         <div class="field">
@@ -93,7 +94,8 @@
             id="import-files"
             multiple
             required
-            accept=".csv,.txt,text/csv,text/plain"
+            accept=".csv,.txt,.xlsx,text/csv,text/plain,
+              application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           />
         </div>
         <div id="import-report" class="report" hidden></div>
