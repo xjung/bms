@@ -1,9 +1,9 @@
 # bms
 
 Budget management system: imports bank statement exports into a local SQLite
-database and reports on them. Three banks are supported today: BankT
-(`.csv`), BankA-Bank (`.csv`, converted from the PDF by a script here) and
-BankS (`.xlsx`).
+database and reports on them. Four banks are supported today: BankT
+(`.csv`), BankA-Bank (`.csv`, converted from the PDF by a script here),
+BankS (`.xlsx`) and BankB (`.xlsx`, saved without its password).
 
 ## Usage
 
@@ -15,6 +15,7 @@ cargo build --release
 ./target/release/bms import --source demo  data_examples/card_initial.csv
 ./target/release/bms import --source bank-s data_examples/workbook.xlsx
 ./target/release/bms import --source bank-s data_examples/workbook2.xlsx
+./target/release/bms import --source demo-bank data_examples/workbook_unencrypted.xlsx
 
 # Inspect
 ./target/release/bms list --from 2026-07-01 --to 2026-07-31 --kind expense
@@ -103,9 +104,10 @@ see [One total, approximately](#one-total-approximately).
 Timestamps are wall-clock, stored as `YYYY-MM-DD HH:MM:SS` text, which sorts
 chronologically and lets SQLite range-filter and group by month directly.
 
-A bank is any short label, not a fixed list: `sample`, `demo` and `bank-s` are the
-three with a parser, and a row added by hand can come from `наличные` or a bank
-this program cannot read, and still be filtered and grouped like the rest.
+A bank is any short label, not a fixed list: `sample`, `demo`, `bank-s` and `demo-bank`
+are the four with a parser, and a row added by hand can come from `наличные` or
+a bank this program cannot read, and still be filtered and grouped like the
+rest.
 
 Six tables: `transactions`, `category_rules` (description or condition to
 category), `categories` (the approved vocabulary), `category_aliases` (bank
@@ -810,10 +812,62 @@ filtering on the one value seen so far would risk dropping every row of a
 workbook that words it differently. If a declined operation ever shows up with
 another word there, that is the column to teach this parser about.
 
+### BankB (`.xlsx`)
+
+BankB exports a printable statement rather than a table: a letterhead, the
+account's details, a bilingual column header, the rows, then totals and two
+lines for signatures. Nothing is assumed about where any of that sits — the
+header row is searched for, in Vietnamese or English, and the rows after it
+end at the first one that is not numbered.
+
+```sh
+./target/release/bms import --source demo-bank workbook_encrypted.xlsx
+```
+
+**The file the bank sends is password protected**, and bms will not open it:
+
+```
+ERROR workbook_encrypted.xlsx: malformed statement: the file is password
+      protected; open it, save an unprotected copy, and import that
+```
+
+Open it in a spreadsheet, save a copy with the password cleared, and import
+that — the same shape as the BankA statement, which is converted on the side by
+a script before it ever reaches the program. A statement that is readable is
+one less thing bms has to be trusted with.
+
+Three things about the format are worth knowing:
+
+* **The amounts are unsigned and live in two columns.** `Phát sinh nợ` is
+  money out, `Phát sinh có` is money in, and whichever does not apply holds a
+  zero. A row with a figure in both, or in neither, is reported and left out
+  rather than imported with a guessed sign.
+* **The currency is in the letterhead, not in the rows.** One statement is one
+  account in one currency, printed once beside `Loại tiền tệ`. A statement
+  that does not say is refused rather than assumed to be in dong.
+* **The description is who was paid, not what the bank wrote.** `Diễn giải`
+  carries a reference number or a timestamp on nearly every row, so no two are
+  alike and no plain rule could ever match twice. `Tên đối ứng` — the
+  counterparty — repeats, so one rule covers every payment to the same person.
+  Rows with no counterparty (card payments, fees, interest) fall back to the
+  narrative, and a condition is the way to catch those:
+
+  ```sh
+  bms rules set --condition 'description like "ANTHROPIC"' Подписки
+  ```
+
+`Ngày giao dịch` is when it happened, to the second; `Ngày hiệu lực` is the day
+the bank posted it and is kept as the booking date. `Mã giao dịch` — `DD`,
+`DW`, `DDM`, `IIPD` — is kept as the operation type, so a condition can name
+it. The balance, the teller, the branch, the sequence and reference numbers
+and the correspondent's account and bank are read past: none of them says
+anything about what the money was for. BankB supplies no category of its own,
+so these rows arrive for the import to ask about.
+
 ## Development
 
 ```sh
-cargo test --workspace          # 311 tests: unit, sample-file and end-to-end
+cargo test --workspace          # 325 tests: unit, sample-file and end-to-end
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 cargo doc --workspace --no-deps
