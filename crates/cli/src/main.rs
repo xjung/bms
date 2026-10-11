@@ -15,7 +15,8 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use bms_adapters::{
-    CardCsvParser, FileStatementReader, SheetXlsxParser, SqliteStore, WalletCsvParser,
+    WorkbookXlsxParser, CardCsvParser, FileStatementReader, SheetXlsxParser, SqliteStore,
+    WalletCsvParser,
 };
 use bms_app::{
     BackupDatabase, CategorizeTransactions, CategoryPrompt, ImportStatements, ManageRules,
@@ -84,7 +85,8 @@ fn import(store: &SqliteStore, args: ImportArgs) -> Result<bool> {
     let parsers = ParserRegistry::new()
         .with(Box::new(WalletCsvParser::new()))
         .with(Box::new(CardCsvParser::new()))
-        .with(Box::new(SheetXlsxParser::new()));
+        .with(Box::new(SheetXlsxParser::new()))
+        .with(Box::new(WorkbookXlsxParser::new()));
     let progress = TerminalProgress::new();
 
     // A statement parser cannot know the owner's own categories, so the map is

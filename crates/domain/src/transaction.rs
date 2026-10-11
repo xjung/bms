@@ -19,9 +19,16 @@ const FIELD_SEPARATOR: u8 = 0x1f;
 /// Errors raised when building domain values from statement data.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum TransactionError {
-    /// The bank identifier did not name a known adapter.
-    #[error("unknown statement source `{0}`, expected one of: sample, demo")]
-    UnknownSource(String),
+    /// A source with no name in it.
+    ///
+    /// The only way naming a source can fail. There is no such thing as an
+    /// unknown one: a source is an open label, so anything a person writes is
+    /// a source, and only an empty string is not.
+    #[error("a source needs a name")]
+    EmptySource,
+    /// A direction that is neither income nor expense.
+    #[error("`{0}` is not a direction; expected `income` or `expense`")]
+    UnknownKind(String),
     /// A merchant category code was not a number of at most four digits.
     #[error("invalid merchant category code `{0}`")]
     InvalidMcc(String),
@@ -32,9 +39,9 @@ pub enum TransactionError {
 
 /// Where a transaction came from.
 ///
-/// The two banks with a parser are not the only answer: a row added by hand
-/// may come from a wallet, a cash box or a bank this program cannot read yet,
-/// and refusing to name it would push that fact into the description where no
+/// The banks with a parser are not the only answer: a row added by hand may
+/// come from a wallet, a cash box or a bank this program cannot read yet, and
+/// refusing to name it would push that fact into the description where no
 /// filter could find it. So a source is any short label, folded the way every
 /// other label in this program is, with the parsers' own names as constants.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -50,10 +57,13 @@ impl Source {
     /// BankS `.xlsx` exports.
     pub const BANK_S: &'static str = "bank-s";
 
+    /// BankB `.xlsx` exports.
+    pub const BankB: &'static str = "demo-bank";
+
     /// The banks this build can parse, for CLI help and the page's filters.
     #[must_use]
-    pub fn parsed() -> [Self; 3] {
-        [Self::sample(), Self::demo(), Self::bank-s()]
+    pub fn parsed() -> [Self; 4] {
+        [Self::sample(), Self::demo(), Self::bank-s(), Self::demo-bank()]
     }
 
     /// BankT.
@@ -74,14 +84,20 @@ impl Source {
         Self(Self::BANK_S.to_owned())
     }
 
+    /// BankB.
+    #[must_use]
+    pub fn demo-bank() -> Self {
+        Self(Self::BankB.to_owned())
+    }
+
     /// Name a source.
     ///
-    /// Spellings a person is likely to type for either parsed bank fold onto
-    /// its constant, so `WalletT` and `sample` are one source rather than two.
+    /// Spellings a person is likely to type for a parsed bank fold onto its
+    /// constant, so `WalletT` and `sample` are one source rather than two.
     ///
     /// # Errors
     ///
-    /// Returns [`TransactionError::UnknownSource`] if `label` is blank.
+    /// Returns [`TransactionError::EmptySource`] if `label` is blank.
     ///
     /// # Examples
     ///
@@ -95,12 +111,13 @@ impl Source {
     pub fn new(label: &str) -> Result<Self, TransactionError> {
         let folded = label_key(label);
         if folded.is_empty() {
-            return Err(TransactionError::UnknownSource(label.to_owned()));
+            return Err(TransactionError::EmptySource);
         }
         Ok(Self(match folded.as_str() {
             "sample" | "wallet-t" => Self::WALLET.to_owned(),
             "demo-bank" | "demobank" => Self::BankA.to_owned(),
             "банк-с" | "банк-с" | "bank-s" => Self::BANK_S.to_owned(),
+            "demo-bank bank" | "demo-bank" => Self::BankB.to_owned(),
             _ => folded,
         }))
     }
@@ -114,7 +131,10 @@ impl Source {
     /// Whether this is a bank the program has a parser for.
     #[must_use]
     pub fn is_parsed(&self) -> bool {
-        matches!(self.0.as_str(), Self::WALLET | Self::BankA | Self::BANK_S)
+        matches!(
+            self.0.as_str(),
+            Self::WALLET | Self::BankA | Self::BANK_S | Self::BankB
+        )
     }
 }
 
@@ -165,7 +185,7 @@ impl FromStr for TransactionKind {
         match value.trim().to_ascii_lowercase().as_str() {
             "income" => Ok(Self::Income),
             "expense" => Ok(Self::Expense),
-            _ => Err(TransactionError::UnknownSource(value.to_owned())),
+            _ => Err(TransactionError::UnknownKind(value.to_owned())),
         }
     }
 }
@@ -735,9 +755,8 @@ mod tests {
         assert_eq!("BankT".parse::<Source>(), Ok(Source::sample()));
         assert_eq!("  demo ".parse::<Source>(), Ok(Source::demo()));
         assert_eq!("Банкбанк".parse::<Source>(), Ok(Source::bank-s()));
-        assert!(
-            Source::sample().is_parsed() && Source::demo().is_parsed() && Source::bank-s().is_parsed()
-        );
+        assert_eq!("BankB Bank".parse::<Source>(), Ok(Source::demo-bank()));
+        assert!(Source::parsed().iter().all(Source::is_parsed));
 
         // A bank with no parser is still a source: a row added by hand has to
         // be able to say where it came from.
@@ -745,7 +764,28 @@ mod tests {
         assert_eq!(other.as_str(), "вклад");
         assert!(!other.is_parsed());
         assert_eq!("Cash".parse::<Source>(), "  cash  ".parse::<Source>());
-        assert!("   ".parse::<Source>().is_err());
+    }
+
+    #[test]
+    fn the_two_ways_of_failing_say_which_one_happened() {
+        // A source is an open label, so the only way to fail at naming one is
+        // to name nothing. There is no list of expected banks to recite.
+        assert_eq!("   ".parse::<Source>(), Err(TransactionError::EmptySource));
+        assert_eq!(
+            TransactionError::EmptySource.to_string(),
+            "a source needs a name"
+        );
+
+        // A direction, on the other hand, is one of exactly two words, and
+        // saying which two is the whole use of the message.
+        assert_eq!(
+            "sideways".parse::<TransactionKind>(),
+            Err(TransactionError::UnknownKind("sideways".to_owned()))
+        );
+        assert_eq!(
+            TransactionError::UnknownKind("sideways".to_owned()).to_string(),
+            "`sideways` is not a direction; expected `income` or `expense`"
+        );
     }
 
     #[test]

@@ -20,6 +20,6 @@ pub mod rates;
 pub mod text;
 
 pub use fs::FileStatementReader;
-pub use import::{CardCsvParser, SheetXlsxParser, WalletCsvParser};
+pub use import::{WorkbookXlsxParser, CardCsvParser, SheetXlsxParser, WalletCsvParser};
 pub use persistence::SqliteStore;
 pub use rates::CurrencyApi;

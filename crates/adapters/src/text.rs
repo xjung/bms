@@ -15,6 +15,13 @@ const UTF8_BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 const STATEMENT_DATE: &[time::format_description::BorrowedFormatItem<'static>] =
     format_description!("[day].[month].[year]");
 
+/// `DD/MM/YYYY`, which is how BankB writes the same date.
+///
+/// Day first either way: no statement this program reads puts the month in
+/// front, so the two forms cannot be confused for one another.
+const STATEMENT_DATE_SLASHED: &[time::format_description::BorrowedFormatItem<'static>] =
+    format_description!("[day]/[month]/[year]");
+
 /// `HH:MM:SS` as printed in statements.
 const STATEMENT_TIME: &[time::format_description::BorrowedFormatItem<'static>] =
     format_description!("[hour]:[minute]:[second]");
@@ -54,8 +61,9 @@ pub fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, ParseError> {
 
 /// Parse a statement timestamp such as `08.09.2026 12:50:11`.
 ///
-/// The time part may be omitted, in which case midnight is assumed, and may
-/// lack seconds.
+/// The day may be separated by dots or by slashes — the banks here do one or
+/// the other and all of them put the day first. The time part may be omitted,
+/// in which case midnight is assumed, and may lack seconds.
 ///
 /// # Errors
 ///
@@ -66,6 +74,7 @@ pub fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, ParseError> {
 /// ```
 /// use bms_adapters::text::parse_datetime;
 /// assert_eq!(parse_datetime("30.06.2026 09:21:45")?.to_string(), "2026-06-30 9:21:45.0");
+/// assert_eq!(parse_datetime("21/09/2026 15:33:23")?.to_string(), "2026-08-21 15:33:23.0");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn parse_datetime(text: &str) -> Result<PrimitiveDateTime, DateTimeError> {
@@ -76,7 +85,9 @@ pub fn parse_datetime(text: &str) -> Result<PrimitiveDateTime, DateTimeError> {
     };
     let error = || DateTimeError(text.to_owned());
 
-    let date = Date::parse(date_text, STATEMENT_DATE).map_err(|_| error())?;
+    let date = Date::parse(date_text, STATEMENT_DATE)
+        .or_else(|_| Date::parse(date_text, STATEMENT_DATE_SLASHED))
+        .map_err(|_| error())?;
     let time = if time_text.is_empty() {
         Time::MIDNIGHT
     } else {
@@ -131,6 +142,15 @@ mod tests {
         assert_eq!(
             parse_datetime("30.06.2026"),
             Ok(datetime!(2026-06-30 0:00:00))
+        );
+        // BankB writes the same thing with slashes, day first either way.
+        assert_eq!(
+            parse_datetime("21/09/2026 15:33:23"),
+            Ok(datetime!(2026-08-21 15:33:23))
+        );
+        assert_eq!(
+            parse_datetime("21/09/2026"),
+            Ok(datetime!(2026-08-21 0:00:00))
         );
     }
 

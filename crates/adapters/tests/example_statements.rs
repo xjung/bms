@@ -3,7 +3,9 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use bms_adapters::{CardCsvParser, FileStatementReader, SheetXlsxParser, WalletCsvParser};
+use bms_adapters::{
+    WorkbookXlsxParser, CardCsvParser, FileStatementReader, SheetXlsxParser, WalletCsvParser,
+};
 use bms_app::{StatementParser, StatementReader};
 use bms_domain::{Mcc, Transaction, TransactionKind};
 use time::macros::datetime;
@@ -248,6 +250,107 @@ fn bank-s_workbooks_take_their_sign_from_the_operation_type() {
     // source — which is what lets both be imported with `--source bank-s`.
     assert_eq!(first.source(), &bms_domain::Source::bank-s());
     assert_eq!(september.source(), &bms_domain::Source::bank-s());
+}
+
+#[test]
+fn the_demo-bank_statement_yields_every_numbered_row() {
+    let statement = parse("workbook_unencrypted.xlsx", &WorkbookXlsxParser::new());
+
+    assert!(statement.skipped.is_empty(), "{:?}", statement.skipped);
+    assert_eq!(statement.transactions.len(), 52);
+
+    // The statement adds its own rows up at the bottom, so the parse can be
+    // checked against the bank's arithmetic rather than against itself: a
+    // row read with the wrong sign, or a totals line read as a transaction,
+    // would show up here and nowhere else.
+    let (debit, credit): (i64, i64) = statement
+        .transactions
+        .iter()
+        .map(|row| row.amount().minor_units())
+        .fold((0, 0), |(out, into), minor| {
+            if minor < 0 {
+                (out - minor, into)
+            } else {
+                (out, into + minor)
+            }
+        });
+    assert_eq!(debit, 69_714_918 * 100, "the sheet's own Total Amount");
+    assert_eq!(credit, 84_479_721 * 100);
+
+    // The letterhead names the currency once; the rows never repeat it.
+    assert!(
+        statement
+            .transactions
+            .iter()
+            .all(|row| row.amount().currency().as_str() == "VND")
+    );
+    assert!(
+        statement
+            .transactions
+            .iter()
+            .all(|row| row.source() == &bms_domain::Source::demo-bank())
+    );
+    // BankB supplies no category of its own, so every row arrives for the
+    // import to ask about.
+    assert!(
+        statement
+            .transactions
+            .iter()
+            .all(|row| row.category().is_none())
+    );
+
+    let first = &statement.transactions[0];
+    assert_eq!(first.occurred_at(), datetime!(2026-08-21 15:33:23));
+    assert_eq!(first.booked_at(), Some(datetime!(2026-08-21 0:00:00)));
+    assert_eq!(first.amount().to_string(), "100000.00 VND");
+    assert_eq!(first.description(), "IVANOV IVAN");
+    assert_eq!(first.operation_type(), Some("DD"));
+
+    // The counterparty is the description, so paying the same person twice
+    // is one description and one rule covers it.
+    assert_eq!(
+        statement
+            .transactions
+            .iter()
+            .filter(|row| row.description() == "DOE KIM")
+            .count(),
+        5
+    );
+
+    // A card payment has no counterparty, so it arrives as the narrative —
+    // which carries the time of the purchase and so never repeats. These are
+    // the rows a condition rule is for.
+    let card = find(
+        &statement,
+        "Retail-000001******6076-510002-2026-08-30 22:24:37-ANTHROPIC* CLAUDE SUB",
+    );
+    assert_eq!(card.amount().to_string(), "-500000.00 VND");
+    assert_eq!(card.kind(), TransactionKind::Expense);
+
+    // The opening balance above the rows and the totals below them are
+    // labelled rather than numbered, and are not transactions.
+    assert!(
+        !statement
+            .transactions
+            .iter()
+            .any(|row| row.description().contains("balance")
+                || row.description().contains("Cộng phát sinh"))
+    );
+}
+
+#[test]
+fn a_demo-bank_statement_still_under_its_password_says_so() {
+    let bytes = FileStatementReader::new()
+        .read(&example("workbook_encrypted.xlsx"))
+        .expect("sample file is readable");
+
+    let error = WorkbookXlsxParser::new()
+        .parse(&bytes)
+        .expect_err("the bank ships these encrypted");
+
+    // The file as BankB sends it. The message has to name the remedy, because
+    // a zip reader's complaint about it names nothing a person can act on.
+    assert!(error.to_string().contains("password protected"), "{error}");
 }
 
 /// The first transaction with this description, for a spot check.

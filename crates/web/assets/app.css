@@ -771,8 +771,30 @@ tbody tr:hover {
   white-space: nowrap;
 }
 
-.desc {
-  max-width: 30rem;
+/*
+ * The table fills the page and no more, and the description is the column
+ * that gives.
+ *
+ * Every other column holds something short that should not be broken — a
+ * timestamp, a category pill, an amount — so each is left to size itself to
+ * what it holds. The description is the one that can be fifty characters of
+ * card number, code and timestamp with nothing in them to break a line at,
+ * and that is what used to push the table off the page: a column can never
+ * be narrower than its longest unbreakable word, so the table could not
+ * shrink either.
+ *
+ * `anywhere` rather than `break-word`, because only `anywhere` lowers the
+ * column's *minimum* width, and that minimum is what the table's own width
+ * is built from. With it the description takes whatever room the other
+ * columns leave and wraps inside it.
+ */
+.table--wrapping {
+  width: 100%;
+}
+
+.table--wrapping .desc,
+.table--wrapping .mono {
+  overflow-wrap: anywhere;
 }
 
 .tag {

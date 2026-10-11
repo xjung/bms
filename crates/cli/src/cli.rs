@@ -130,11 +130,12 @@ pub enum RulesCommand {
 /// Arguments of `bms import`.
 #[derive(Debug, Args)]
 pub struct ImportArgs {
-    /// Bank that produced the files: `sample` or `demo`.
+    /// Bank that produced the files: `sample`, `demo`, `bank-s` or `demo-bank`.
     #[arg(short, long, value_name = "BANK", value_parser = parse_source)]
     pub source: Source,
 
-    /// Statement files: `.csv` for BankT, `.txt` for BankA-Bank.
+    /// Statement files: `.csv` for BankT and BankA-Bank, `.xlsx` for BankS
+    /// and BankB.
     #[arg(required = true, value_name = "FILE")]
     pub files: Vec<PathBuf>,
 
