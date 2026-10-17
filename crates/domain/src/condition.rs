@@ -37,7 +37,9 @@
 //! * **Text is compared through [`label_key`]**, as every other label in this
 //!   program is, so `category = продукты` finds `Продукты`. The one exception
 //!   is `like`, whose value is a regular expression and whose case folding is
-//!   the regex engine's own.
+//!   the regex engine's own. It is still a whole-value comparison, like the
+//!   operators beside it: `description like "Uber"` is that description and
+//!   no other, and catching a word wherever it sits is `".*Uber.*"`.
 //! * **`amount` is a magnitude in the currency the operation was made in** —
 //!   `5000` for a row the bank printed as `- 5000.00 VND`, whatever that came
 //!   to in the account's euros. Which way the money went is `direction`.
@@ -514,25 +516,42 @@ impl<'a> Facts<'a> {
 
 /// A compiled `like` expression.
 ///
-/// Case insensitive and unanchored, so `Uber\*` covers every description the
-/// substring appears in, however it is capitalised.
+/// Case insensitive, and **anchored**: the pattern has to describe the whole
+/// value, not merely occur somewhere inside it. `city like "Hanoi"` is the
+/// city of Hanoi and nothing else; to catch a word wherever it appears, say
+/// so — `description like ".*Hanoi.*"`.
+///
+/// Anchored because `like` sits beside `=` and `in`, which both compare a
+/// whole value, and an operator that quietly meant something else would be a
+/// trap. It also makes the pattern readable left to right: `т*М` is a run of
+/// `т` and then `М`, which is what it looks like, rather than that sequence
+/// hidden anywhere in a longer description.
 #[derive(Debug, Clone)]
 struct Pattern(Regex);
 
 impl Pattern {
-    /// Compile `expression`.
+    /// Compile `expression`, anchored to both ends.
+    ///
+    /// The group around it is not decoration: `^a|b$` would read as "starts
+    /// with `a`, or ends with `b`", so an alternation has to be enclosed
+    /// before the anchors go on. `dot_matches_new_line` so that `.` is any
+    /// character at all, which is what `.` is documented as and what an
+    /// anchored `.*` has to be to mean "anything".
     fn new(expression: &str) -> Result<Self, ConditionError> {
-        RegexBuilder::new(expression)
+        RegexBuilder::new(&format!("^(?:{expression})$"))
             .case_insensitive(true)
+            .dot_matches_new_line(true)
             .build()
             .map(Self)
+            // The expression as it was written, not as it was wrapped: a
+            // person who typed `(` wants to read about `(`.
             .map_err(|error| ConditionError::InvalidPattern {
                 pattern: expression.to_owned(),
                 detail: error.to_string(),
             })
     }
 
-    /// Whether the pattern occurs anywhere in `text`.
+    /// Whether the pattern describes the whole of `text`.
     fn is_match(&self, text: &str) -> bool {
         self.0.is_match(text)
     }
@@ -966,7 +985,7 @@ mod tests {
         assert!(holds("type = \"БЕЗНАЛИЧНАЯ ОПЛАТА\"", &ride));
         assert!(holds("bank = BankA", &ride));
         // `like` is a regular expression, and brings its own folding.
-        assert!(holds(r#"description like "uber\*""#, &ride));
+        assert!(holds(r#"description like "uber\*.*""#, &ride));
         assert!(!holds(r#"description like "^Uber$""#, &ride));
     }
 
@@ -1079,7 +1098,66 @@ mod tests {
         // A backslash before anything else belongs to the pattern, so the
         // escapes a regular expression needs survive being quoted.
         assert!(holds(r#"description like "Кафе \"Пушкин\"""#, &shop));
-        assert!(holds(r#"description like "Каф\w""#, &shop));
+        assert!(holds(r#"description like "Каф\w.*""#, &shop));
+    }
+
+    /// Whether `pattern` describes `description` whole.
+    fn like(pattern: &str, description: &str) -> bool {
+        let row = Transaction::builder(
+            Source::sample(),
+            datetime!(2026-09-11 9:30:00),
+            Money::from_minor_units(-100, Currency::new("RUB").expect("valid code")),
+            description,
+        )
+        .build();
+        holds(&format!(r#"description like "{pattern}""#), &row)
+    }
+
+    #[test]
+    fn a_pattern_describes_the_whole_value_not_a_part_of_it() {
+        // `т*` is a run of `т`, possibly empty, and then `М` — and that is
+        // the whole description or it is not a match. Unanchored, `т*М`
+        // would have caught every description with an `М` anywhere in it,
+        // which is nearly all of them.
+        assert!(like("т*М", "М"));
+        assert!(like("т*М", "тМ"));
+        assert!(like("т*М", "ттМ"));
+        assert!(!like("т*М", "Москва"));
+        assert!(!like("т*М", "тМт"));
+        assert!(!like("т*М", "от тМ до"));
+
+        // Saying "anywhere" is still available, and now has to be said.
+        assert!(like(".*т*М.*", "Москва"));
+        assert!(like(".*т*М.*", "от тМ до"));
+    }
+
+    #[test]
+    fn an_alternation_is_anchored_as_a_whole() {
+        // The wrapping is what makes this true: anchors applied without a
+        // group would read as "starts with Uber, or ends with Bolt".
+        assert!(like("Uber|Bolt", "Uber"));
+        assert!(like("Uber|Bolt", "Bolt"));
+        assert!(!like("Uber|Bolt", "Uber* TRI"));
+        assert!(!like("Uber|Bolt", "a Bolt ride"));
+    }
+
+    #[test]
+    fn a_pattern_of_dots_covers_any_character_at_all() {
+        // `.` is documented to a reader as "any one character", so it has to
+        // be one — a description holding a line break included.
+        assert!(like(".*", "anything at all"));
+        assert!(like(".*", "two\nlines"));
+        assert!(like("...", "abc"));
+        assert!(!like("...", "abcd"));
+    }
+
+    #[test]
+    fn anchors_a_person_writes_themselves_still_read() {
+        // Redundant, but somebody will write them and they must not break
+        // the wrapping.
+        assert!(like("^Uber$", "Uber"));
+        assert!(!like("^Uber$", "Uber* TRI"));
+        assert!(like("^Uber.*$", "Uber* TRI"));
     }
 
     /// How strict `condition` is.

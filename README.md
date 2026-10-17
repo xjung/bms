@@ -309,9 +309,12 @@ city != "SOME CITY" or type like "перевод.*"
   parentheses override that. Keywords, field names and text values are matched
   **without regard to case**, and `ё` reads as `е`, as everywhere else in bms.
 * `like` is the one operator whose value is a **regular expression**, matched
-  case insensitively and unanchored — so `description like "Uber\*"` is enough
-  to cover every ride. Quote the whole condition in the shell: `*`, `?`, `(`
-  and `[` all mean something there too.
+  case insensitively and **against the whole field** — like `=` and `in`
+  beside it, which compare whole values too. `description like "Uber\*"` is
+  the description `Uber*` and nothing else; to catch a word wherever it sits,
+  say so: `description like "Uber\*.*"` or `description like ".*Hanoi.*"`.
+  Quote the whole condition in the shell: `*`, `?`, `(` and `[` all mean
+  something there too.
 * `amount` is a **magnitude in the currency the operation was made in**: `5000`
   for a row the bank printed as `- 5000.00 VND`, whatever that came to in the
   account's euros. Which way the money went is `direction`, which is `income`
@@ -853,7 +856,7 @@ Three things about the format are worth knowing:
   narrative, and a condition is the way to catch those:
 
   ```sh
-  bms rules set --condition 'description like "ANTHROPIC"' Подписки
+  bms rules set --condition 'description like ".*ANTHROPIC.*"' Подписки
   ```
 
 `Ngày giao dịch` is when it happened, to the second; `Ngày hiệu lực` is the day
@@ -867,7 +870,7 @@ so these rows arrive for the import to ask about.
 ## Development
 
 ```sh
-cargo test --workspace          # 325 tests: unit, sample-file and end-to-end
+cargo test --workspace          # 330 tests: unit, sample-file and end-to-end
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 cargo doc --workspace --no-deps

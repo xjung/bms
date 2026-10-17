@@ -1531,3 +1531,34 @@ td.share {
   background: color-mix(in srgb, var(--ledger-accent) 12%, transparent);
   padding: 0.1em 0.35em;
 }
+
+/* A table of symbols and what they mean, which is a definition list and not
+   a table: there is one thing to say about each, and the pairs should stay
+   together when the column is narrow. */
+.legend {
+  margin: 0 0 1rem;
+}
+
+.legend dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.3rem 0.9rem;
+  margin: 0;
+}
+
+.legend dl > div {
+  display: contents;
+}
+
+.legend dt {
+  margin: 0;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.legend dd {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--ledger-muted);
+}

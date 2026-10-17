@@ -873,7 +873,9 @@ fn recategorizing_by_condition_matches_inside_the_database() {
 
     let updated = repository
         .recategorize(
-            &CategoryRule::condition(r#"description like "Uber\*""#, "Такси").expect("reads"),
+            // `like` describes the whole description, so a merchant with a
+            // reference after it needs the `.*` saying so.
+            &CategoryRule::condition(r#"description like "Uber\*.*""#, "Такси").expect("reads"),
             &[],
         )
         .expect("updatable");
@@ -929,7 +931,7 @@ fn a_condition_sees_every_field_of_a_stored_row() {
     let updated = repository
         .recategorize(
             &CategoryRule::condition(
-                r#"description like "Uber\*" and amount in (5000, 10000, 20000)"#,
+                r#"description like "Uber\*.*" and amount in (5000, 10000, 20000)"#,
                 "Чаевые",
             )
             .expect("reads"),

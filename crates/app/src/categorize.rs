@@ -880,7 +880,11 @@ mod tests {
         let manage = ManageRules::new(&rules, &vocabulary, &store);
 
         let change = manage
-            .set(r#"description like "Uber\*""#, "Такси", Matching::Condition)
+            .set(
+                r#"description like "Uber\*.*""#,
+                "Такси",
+                Matching::Condition,
+            )
             .expect("a condition that reads");
 
         assert!(change.rule.is_condition());

@@ -736,8 +736,7 @@
               are description, amount, currency, bank, category, type, city, mcc
               and direction. The comparisons are =, !=, &lt;, &lt;=, &gt;, &gt;=,
               like, in and not in; "in" takes a list in brackets, and "like"
-              takes a pattern, which looks for its text anywhere in the field and
-              ignores capitals.
+              takes a pattern, which is explained just below.
             </p>
             <p data-i18n="faq.conditionC">
               Amount is the sum the merchant charged, in the currency they
@@ -745,6 +744,102 @@
               is direction, either income or expense. A field an operation has
               not got matches nothing — a row with no city is neither inside nor
               outside a condition about cities.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.pattern">How do I write a pattern for "like"?</summary>
+            <p data-i18n="faq.patternA">
+              A pattern describes the <em>whole</em> value, the way = and in
+              do — not a piece of it. <code>description like "Uber"</code> is
+              the description "Uber" and nothing else; to catch a word
+              wherever it sits, put <code>.*</code> at each end:
+              <code>description like ".*Uber.*"</code>. Capitals are ignored
+              either way.
+            </p>
+            <div class="legend">
+              <dl>
+                <div>
+                  <dt><code>.</code></dt>
+                  <dd data-i18n="pattern.dot">any one character</dd>
+                </div>
+                <div>
+                  <dt><code>.*</code></dt>
+                  <dd data-i18n="pattern.any">anything at all, including nothing</dd>
+                </div>
+                <div>
+                  <dt><code>*</code></dt>
+                  <dd data-i18n="pattern.star">
+                    none or more of what came just before
+                  </dd>
+                </div>
+                <div>
+                  <dt><code>+</code></dt>
+                  <dd data-i18n="pattern.plus">one or more of it</dd>
+                </div>
+                <div>
+                  <dt><code>?</code></dt>
+                  <dd data-i18n="pattern.maybe">none or one of it</dd>
+                </div>
+                <div>
+                  <dt><code>{2,5}</code></dt>
+                  <dd data-i18n="pattern.count">between two and five of it</dd>
+                </div>
+                <div>
+                  <dt><code>\d</code></dt>
+                  <dd data-i18n="pattern.digit">any digit</dd>
+                </div>
+                <div>
+                  <dt><code>\s</code></dt>
+                  <dd data-i18n="pattern.space">a space, a tab or a line break</dd>
+                </div>
+                <div>
+                  <dt><code>\w</code></dt>
+                  <dd data-i18n="pattern.word">a letter, a digit or an underscore</dd>
+                </div>
+                <div>
+                  <dt><code>[abc]</code></dt>
+                  <dd data-i18n="pattern.set">any one of a, b or c</dd>
+                </div>
+                <div>
+                  <dt><code>[^abc]</code></dt>
+                  <dd data-i18n="pattern.not">any one character that is not a, b or c</dd>
+                </div>
+                <div>
+                  <dt><code>[а-я]</code></dt>
+                  <dd data-i18n="pattern.range">any one letter in that range</dd>
+                </div>
+                <div>
+                  <dt><code>a|b</code></dt>
+                  <dd data-i18n="pattern.or">a or b</dd>
+                </div>
+                <div>
+                  <dt><code>(ab)+</code></dt>
+                  <dd data-i18n="pattern.group">
+                    brackets group, so this is ab, abab, ababab
+                  </dd>
+                </div>
+                <div>
+                  <dt><code>\.</code></dt>
+                  <dd data-i18n="pattern.escape">
+                    a full stop, not "any character" — a backslash takes away
+                    the special meaning of the character after it
+                  </dd>
+                </div>
+              </dl>
+            </div>
+            <p data-i18n="faq.patternB">
+              The characters that need a backslash before them to be taken
+              literally are
+              <code>. * + ? | ( ) [ ] { } ^ $ \</code> — and
+              <code>"</code>, which ends the pattern otherwise. A card
+              payment written <code>Uber* TRI</code> therefore needs
+              <code>description like "Uber\*.*"</code>: the star is part of
+              the merchant's name, not a repetition.
+            </p>
+            <p data-i18n="faq.patternC">
+              A pattern that does not read is refused when you save the rule,
+              with the part that stopped it, so a rule is never stored
+              matching something you did not mean.
             </p>
           </details>
           <details>

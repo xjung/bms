@@ -823,8 +823,8 @@ mod tests {
     #[test]
     fn a_named_description_outranks_a_condition_and_the_longest_condition_wins() {
         let rules = RuleMap::new([
-            CategoryRule::condition(r#"description like "Uber\*""#, "Такси").expect("reads"),
-            CategoryRule::condition(r#"description like "Uber\*TRIP-4821""#, "Аренда").expect("reads"),
+            CategoryRule::condition(r#"description like "Uber\*.*""#, "Такси").expect("reads"),
+            CategoryRule::condition(r#"description like "Uber\*TRIP-4821.*""#, "Аренда").expect("reads"),
             rule("Uber* EATS-2210", "Подарки"),
         ]);
 
@@ -934,7 +934,7 @@ mod tests {
 
     #[test]
     fn a_condition_replaces_the_rule_written_for_the_same_condition() {
-        let written = r#"description like "Uber\*""#;
+        let written = r#"description like "Uber\*.*""#;
         let mut rules = RuleMap::new([CategoryRule::condition(written, "Такси").expect("reads")]);
 
         rules.insert(CategoryRule::condition(written, "Аренда").expect("reads"));
