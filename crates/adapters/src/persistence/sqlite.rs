@@ -25,9 +25,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use time::Date;
 
 /// Migrations in order; the applied count is kept in `PRAGMA user_version`.
-const MIGRATIONS: [&str; 10] = [
+const MIGRATIONS: [&str; 11] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
-    SCHEMA_V9, SCHEMA_V10,
+    SCHEMA_V9, SCHEMA_V10, SCHEMA_V11,
 ];
 
 /// Connection level settings.
@@ -246,6 +246,21 @@ CREATE TABLE category_groups (
 );
 CREATE INDEX category_groups_group ON category_groups (group_key);";
 
+/// Version 11: what a month is expected to bring in.
+///
+/// One figure per month, not per group: a plan to be paid is a single number
+/// a person has in mind, and the groups money arrives through are named in a
+/// setting rather than planned one at a time. Kept beside `budgets` and in
+/// the same shape — the currency it was typed in travels with it, so
+/// changing the main currency converts nothing and loses nothing.
+const SCHEMA_V11: &str = "\
+CREATE TABLE monthly_income (
+    month        TEXT PRIMARY KEY,
+    amount_minor INTEGER NOT NULL,
+    currency     TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+);";
+
 /// Insert that silently ignores a transaction already stored.
 /// A row written by an import carries neither flag; one put back by
 /// [`SqliteStore::replace`] keeps both, which is how an edited row stays
@@ -402,6 +417,22 @@ const DELETE_BUDGET: &str = "DELETE FROM budgets WHERE month = ?1 AND group_key 
 const SELECT_BUDGETS_OF: &str = "\
 SELECT month, group_name, amount_minor, currency FROM budgets
 WHERE group_key = ?1 ORDER BY month";
+
+/// What one month is expected to bring in.
+const SELECT_INCOME: &str = "\
+SELECT amount_minor, currency FROM monthly_income WHERE month = ?1";
+
+/// Expect a figure, replacing whatever that month held.
+const UPSERT_INCOME: &str = "\
+INSERT INTO monthly_income (month, amount_minor, currency, updated_at)
+VALUES (?1, ?2, ?3, datetime('now'))
+ON CONFLICT (month) DO UPDATE SET
+    amount_minor = excluded.amount_minor,
+    currency = excluded.currency,
+    updated_at = excluded.updated_at";
+
+/// Expect nothing of a month after all.
+const DELETE_INCOME: &str = "DELETE FROM monthly_income WHERE month = ?1";
 
 /// Every group membership.
 const SELECT_GROUPS: &str = "\
@@ -1246,6 +1277,46 @@ impl BudgetRepository for SqliteStore {
         }
         written.commit().map_err(backend)?;
         Ok(moving.len())
+    }
+
+    fn income(&self, month: Month) -> Result<Option<Money>, RepositoryError> {
+        let connection = self.lock()?;
+        let found = connection
+            .prepare_cached(SELECT_INCOME)
+            .map_err(backend)?
+            .query_row(params![month.to_string()], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .optional()
+            .map_err(backend)?;
+        found
+            .map(|(minor, code)| {
+                let currency = Currency::new(&code).map_err(corrupt)?;
+                Ok(Money::from_minor_units(minor, currency))
+            })
+            .transpose()
+    }
+
+    fn set_income(&self, month: Month, amount: Option<Money>) -> Result<(), RepositoryError> {
+        let connection = self.lock()?;
+        match amount {
+            Some(amount) => connection
+                .prepare_cached(UPSERT_INCOME)
+                .map_err(backend)?
+                .execute(params![
+                    month.to_string(),
+                    amount.minor_units(),
+                    amount.currency().as_str()
+                ])
+                .map(|_| ())
+                .map_err(backend),
+            None => connection
+                .prepare_cached(DELETE_INCOME)
+                .map_err(backend)?
+                .execute(params![month.to_string()])
+                .map(|_| ())
+                .map_err(backend),
+        }
     }
 }
 

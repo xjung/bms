@@ -14,16 +14,16 @@ use axum::response::IntoResponse;
 use bms_adapters::{WorkbookXlsxParser, CardCsvParser, CurrencyApi, SheetXlsxParser, WalletCsvParser};
 use bms_app::{
     AddTransaction, ApproximateRow, ApproximateTotal, Approximation, BUDGET_EXCLUDE,
-    BackupDatabase, BudgetMonth, CategorizeTransactions, DescriptionUsage, EditTransaction, Entry,
-    EntryError, ImportReport, ImportStatements, LoadRates, MAIN_CURRENCY, ManageBudget,
-    ManageGroups, ManageRules, ParserRegistry, PinCategory, QueryTransactions, RateSource,
-    ReadBudget, Removal, Renaming, ReviewCategories, SettingsRepository, SilentProgress,
-    SilentPrompt, SummaryDimension, SummaryQuery, SummaryReport, SummaryRow, TransactionQuery,
-    VocabularyReport,
+    BackupDatabase, BudgetMonth, BudgetRepository, CategorizeTransactions, DescriptionUsage,
+    EditTransaction, Entry, EntryError, INCOME_GROUPS, ImportReport, ImportStatements, LoadRates,
+    MAIN_CURRENCY, ManageBudget, ManageGroups, ManageRules, ParserRegistry, PinCategory,
+    ProfitPoint, QueryTransactions, RateSource, ReadBudget, Removal, Renaming, ReviewCategories,
+    SettingsRepository, SilentProgress, SilentPrompt, SummaryDimension, SummaryQuery,
+    SummaryReport, SummaryRow, TransactionQuery, VocabularyReport,
 };
 use bms_domain::{
     CategoryRule, Currency, Matching, Mcc, Money, Month, Source, Transaction, TransactionKind,
-    datetime, rate,
+    datetime, label_key, rate,
 };
 use serde::{Deserialize, Serialize};
 use time::macros::format_description;
@@ -747,6 +747,9 @@ pub struct MetaView {
     /// Every budget group there is, so a filter and the group form can both
     /// offer them without asking twice.
     groups: Vec<String>,
+    /// The groups counted as income rather than spending, as the setting
+    /// holds them.
+    income_groups: Vec<String>,
     /// The currency the accounts are kept in: what reports are totalled in
     /// and what budgets are compared in, if one has been chosen.
     main_currency: Option<String>,
@@ -808,6 +811,14 @@ pub async fn meta(State(state): State<AppState>) -> Result<Json<MetaView>, AppEr
                     .report()?
                     .into_iter()
                     .map(|entry| entry.group)
+                    .collect(),
+                income_groups: store
+                    .setting(INCOME_GROUPS)?
+                    .unwrap_or_default()
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_owned)
                     .collect(),
                 main_currency: ApproximateTotal::chosen(store)?
                     .map(|currency| currency.to_string()),
@@ -898,6 +909,9 @@ pub async fn summary(
 pub struct SettingsBody {
     /// Currency to keep the accounts in, or `null` to keep them in none.
     main_currency: Option<String>,
+    /// Groups money arrives through, one per line; absent leaves the setting
+    /// alone, blank clears it.
+    income_groups: Option<String>,
 }
 
 /// Choose the currency the accounts are kept in.
@@ -923,12 +937,28 @@ pub async fn set_settings(
         .map(Currency::new)
         .transpose()
         .map_err(|error| AppError::Request(error.to_string()))?;
+    // Absent leaves the setting alone; present and blank clears it. A form
+    // that only changes the currency must not quietly forget the groups.
+    let income = body.income_groups.map(|groups| {
+        groups
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
     state
         .query(move |store| {
             store.set_setting(
                 MAIN_CURRENCY,
                 chosen.as_ref().map(|currency| currency.as_str()),
             )?;
+            if let Some(groups) = income {
+                store.set_setting(
+                    INCOME_GROUPS,
+                    Some(groups.as_str()).filter(|text| !text.is_empty()),
+                )?;
+            }
             Ok(())
         })
         .await?;
@@ -969,6 +999,12 @@ pub struct BudgetView {
     spent: MoneyView,
     /// What was spent in categories belonging to no group at all.
     ungrouped: MoneyView,
+    /// What this month is expected to bring in, in the currency it was
+    /// typed in, or `null` if nobody has said.
+    income: Option<MoneyView>,
+    /// What the income groups actually brought in, in the main currency.
+    /// Those groups are not among `lines`.
+    received: MoneyView,
     /// The categories the budget page leaves out, as the setting holds them.
     excluded: Vec<String>,
     /// Every group there is, so the form can offer them.
@@ -983,8 +1019,15 @@ pub struct BudgetView {
 
 impl BudgetView {
     /// Render a month, with what the form around it needs.
-    fn of(month: &BudgetMonth, excluded: Vec<String>, groups: Vec<String>) -> Self {
+    fn of(
+        month: &BudgetMonth,
+        excluded: Vec<String>,
+        groups: Vec<String>,
+        income: Option<Money>,
+    ) -> Self {
         Self {
+            income: income.map(MoneyView::from),
+            received: MoneyView::from(month.income),
             month: month.month.to_string(),
             currency: month.currency.to_string(),
             lines: month
@@ -1032,12 +1075,18 @@ fn budget_view(
         .filter(|line| !line.is_empty())
         .map(str::to_owned)
         .collect();
+    // The form offers only groups there is a cost to plan: a group money
+    // arrives through is not in the table, so offering it would be offering
+    // a plan nothing would ever show.
+    let income_groups = ReadBudget::income_groups(store)?;
     let groups = ManageGroups::new(store, store)
         .report()?
         .into_iter()
         .map(|entry| entry.group)
+        .filter(|group| !income_groups.contains(&label_key(group)))
         .collect();
-    Ok(BudgetView::of(&reported, excluded, groups))
+    let income = store.income(month)?;
+    Ok(BudgetView::of(&reported, excluded, groups, income))
 }
 
 /// Which month to read.
@@ -1284,6 +1333,193 @@ pub async fn rename_group(
         .query(move |store| {
             let (moved, budgets) = ManageGroups::new(store, store).rename(&body.from, &body.to)?;
             Ok(GroupRenameView { moved, budgets })
+        })
+        .await?;
+    Ok(Json(view))
+}
+
+/// What a month is expected to bring in.
+#[derive(Debug, Deserialize)]
+pub struct IncomeBody {
+    /// The month, `YYYY-MM`. This one when absent.
+    month: Option<String>,
+    /// How much. Blank or absent forgets the expectation.
+    amount: Option<String>,
+}
+
+/// Say what a month is expected to bring in.
+///
+/// One figure for the month, kept in the main currency it was typed in. The
+/// profit chart measures the month's actual income against it.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if no main currency has been chosen, if the month or
+/// the amount is unreadable, or if storage fails.
+pub async fn set_budget_income(
+    State(state): State<AppState>,
+    Json(body): Json<IncomeBody>,
+) -> Result<Json<BudgetView>, AppError> {
+    let month = MonthParams {
+        month: body.month.clone(),
+    }
+    .month(state.now().date())?;
+    let typed = body
+        .amount
+        .as_deref()
+        .map(str::trim)
+        .filter(|amount| !amount.is_empty())
+        .map(str::to_owned);
+    let view = state
+        .query(move |store| {
+            let Some(currency) = ApproximateTotal::chosen(store)? else {
+                return Err(AppError::Request(
+                    "choose a main currency first; a budget is planned in one".to_owned(),
+                ));
+            };
+            let amount = typed
+                .map(|amount| {
+                    Money::parse(&amount, currency)
+                        .map_err(|error| AppError::Request(error.to_string()))
+                })
+                .transpose()?;
+            ManageBudget::new(store).expect_income(month, amount)?;
+            budget_view(store, month, currency)
+        })
+        .await?;
+    Ok(Json(view))
+}
+
+/// Which months the profit chart covers.
+#[derive(Debug, Deserialize)]
+pub struct ProfitParams {
+    /// First month of the run, `YYYY-MM`. This one when absent.
+    month: Option<String>,
+    /// How many months to cover, that one included. Twelve when absent.
+    ///
+    /// Counted as months *shown*, not as months added: twelve from January
+    /// ends in December, not the January after. The chart's own labels say
+    /// "12 months", and showing thirteen would make a liar of them.
+    months: Option<u32>,
+}
+
+/// Longest run the chart will draw, in months.
+///
+/// Ten years of dots is not a chart anybody reads, and each month is a query.
+const MOST_MONTHS: u32 = 60;
+
+/// One month of the profit chart.
+#[derive(Debug, Serialize)]
+pub struct ProfitPointView {
+    /// The month, `YYYY-MM`.
+    month: String,
+    /// What was expected to come in.
+    planned_income: MoneyView,
+    /// What the groups that are not income groups were planned to cost.
+    planned_spend: MoneyView,
+    /// The first less the second.
+    planned_profit: MoneyView,
+    /// Whether anything was planned for this month at all, so the page can
+    /// leave a gap rather than draw a prediction of breaking even.
+    planned: bool,
+    /// What the income groups brought in.
+    actual_income: MoneyView,
+    /// What every other group cost.
+    actual_spend: MoneyView,
+    /// The first less the second.
+    actual_profit: MoneyView,
+}
+
+impl From<&ProfitPoint> for ProfitPointView {
+    fn from(point: &ProfitPoint) -> Self {
+        Self {
+            month: point.month.to_string(),
+            planned_income: MoneyView::from(point.planned_income),
+            planned_spend: MoneyView::from(point.planned_spend),
+            planned_profit: MoneyView::from(point.planned_profit),
+            planned: point.planned,
+            actual_income: MoneyView::from(point.actual_income),
+            actual_spend: MoneyView::from(point.actual_spend),
+            actual_profit: MoneyView::from(point.actual_profit),
+        }
+    }
+}
+
+/// Profit over a run of months, planned beside actual.
+#[derive(Debug, Serialize)]
+pub struct ProfitView {
+    /// The currency every figure is in.
+    currency: String,
+    /// The months, in order.
+    points: Vec<ProfitPointView>,
+    /// Everything expected across the run.
+    planned_income: MoneyView,
+    /// Everything planned to be spent across it.
+    planned_spend: MoneyView,
+    /// The first less the second.
+    planned_profit: MoneyView,
+    /// Everything that actually came in.
+    actual_income: MoneyView,
+    /// Everything that actually went out.
+    actual_spend: MoneyView,
+    /// The first less the second.
+    actual_profit: MoneyView,
+    /// Whether any figure here had to be converted to be compared.
+    converted: bool,
+    /// The groups counted as income, as the setting holds them.
+    income_groups: Vec<String>,
+}
+
+/// Profit month by month: what was planned to be left, beside what was.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if no main currency has been chosen, if the month is
+/// unreadable, or if storage fails.
+pub async fn budget_profit(
+    State(state): State<AppState>,
+    Query(params): Query<ProfitParams>,
+) -> Result<Json<ProfitView>, AppError> {
+    // The month on show is where the run *starts*, so the chart reads
+    // forward from it: a budget is about what is coming, and a plan for next
+    // March is worth seeing beside the one for this one.
+    let first = MonthParams {
+        month: params.month.clone(),
+    }
+    .month(state.now().date())?;
+    let months = params.months.unwrap_or(12).clamp(1, MOST_MONTHS);
+    let mut last = first;
+    for _ in 1..months {
+        last = last.next();
+    }
+    let view = state
+        .query(move |store| {
+            let Some(currency) = ApproximateTotal::chosen(store)? else {
+                return Err(AppError::Request(
+                    "choose a main currency first; a budget is planned in one".to_owned(),
+                ));
+            };
+            let report =
+                ReadBudget::new(store, store, store, store, store).profit(first, last, currency)?;
+            Ok(ProfitView {
+                currency: report.currency.to_string(),
+                points: report.points.iter().map(ProfitPointView::from).collect(),
+                planned_income: MoneyView::from(report.planned_income),
+                planned_spend: MoneyView::from(report.planned_spend),
+                planned_profit: MoneyView::from(report.planned_profit),
+                actual_income: MoneyView::from(report.actual_income),
+                actual_spend: MoneyView::from(report.actual_spend),
+                actual_profit: MoneyView::from(report.actual_profit),
+                converted: report.converted,
+                income_groups: store
+                    .setting(INCOME_GROUPS)?
+                    .unwrap_or_default()
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+            })
         })
         .await?;
     Ok(Json(view))

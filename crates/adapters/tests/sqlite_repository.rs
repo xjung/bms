@@ -1924,6 +1924,7 @@ fn the_currency_setting_is_carried_over_under_its_new_name() {
             .execute_batch(
                 "DROP TABLE budgets;
                  DROP TABLE category_groups;
+                 DROP TABLE monthly_income;
                  DELETE FROM settings;
                  INSERT INTO settings (key, value, updated_at)
                  VALUES ('report_currency', 'EUR', datetime('now'));

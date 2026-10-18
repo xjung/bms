@@ -59,7 +59,7 @@ const RU = {
   "budget.noCurrency":
     "Сначала выберите основную валюту в настройках: бюджет планируется в одной валюте.",
   "budget.amount": "План",
-  "budget.spent": "Потрачено",
+  "budget.spent": "Факт",
   "budget.left": "Остаток",
   "budget.save": "Запланировать",
   "budget.copy": "Скопировать прошлый месяц",
@@ -77,6 +77,31 @@ const RU = {
   "tool.settings": "Настройки",
   "settings.title": "Настройки",
   "settings.currency": "Основная валюта учёта",
+  "settings.incomeGroups": "Группы доходов",
+  "settings.incomeGroupsHint":
+    "группы, через которые приходят деньги: в графике прибыли они считаются доходом и не " +
+    "попадают в расходы",
+  "budget.income": "Ожидаемый доход",
+  "budget.received": "Пришло",
+  "budget.receivedHint": "через группы доходов",
+  "budget.expect": "Запланировать",
+  "profit.title": "Прибыль",
+  "profit.month": "мес.",
+  "profit.months": "мес.",
+  "profit.note":
+    "Сколько пришло за вычетом того, сколько ушло, начиная с месяца выше. Доход — это " +
+    "то, что принесли группы, указанные в настройках; всё остальное считается расходом.",
+  "profit.noGroups":
+    "Укажите в настройках группы, через которые приходят деньги, — тогда график сможет " +
+    "отличить доход от расходов.",
+  "profit.planned": "план",
+  "profit.actual": "факт",
+  "profit.plannedTotal": "Прибыль по плану",
+  "profit.actualTotal": "Прибыль по факту",
+  "profit.difference": "Разница план/факт",
+  "profit.in": "пришло",
+  "said.expected": "ожидаемый доход: {amount}",
+  "said.expectedNone": "доход на этот месяц не запланирован",
   "settings.currencyHint":
     "в ней считаются приблизительный итог отчёта и вся страница «Бюджет», по загруженным " +
     "вами курсам; оставьте пустым, чтобы не было ни того, ни другого",
@@ -391,6 +416,27 @@ const RU = {
     "а страница пересчитывает его для сравнения и помечает цифру знаком ≈, как это делает " +
     "отчёт. Для сравнения с тратами в другой валюте нужны загруженные курсы, и страница " +
     "говорит, на какой день они были.",
+  "faq.profit": "Как считается прибыль?",
+  "faq.profitA":
+    "Сколько пришло за вычетом того, сколько ушло, по месяцам. Укажите рядом с планом, " +
+    "сколько месяц должен принести, и назовите в настройках группы, через которые деньги " +
+    "действительно приходят, — зарплата, клиент, половина аренды от соседа. Эти группы — " +
+    "сторона дохода; все остальные — сторона расходов.",
+  "faq.profitD":
+    "Группа, названная доходной, заодно уходит из самого бюджета: она перестаёт быть " +
+    "строкой в таблице месяца, план на неё ни на что не влияет, а то, что она принесла, " +
+    "показывается как «Пришло». Группа, через которую деньги приходят, — не то, чему " +
+    "планируют стоимость.",
+  "faq.profitB":
+    "Это разделение важнее, чем кажется. Сумма группы здесь — это уже расходы за вычетом " +
+    "доходов, поэтому группа с зарплатой стоит меньше нуля; если считать её и доходом, и " +
+    "расходом, она прибавится один раз и вычтется второй как отрицательная, и прибыль " +
+    "окажется в полтора раза больше настоящей — неверное число, которое выглядит вполне " +
+    "правдоподобно. Поэтому группа всегда по одну сторону вычитания, и никогда по обе.",
+  "faq.profitC":
+    "Месяц, на который ничего не запланировано, — это разрыв в линии плана, а не точка на " +
+    "нуле: никто не предсказывал выйти в ноль, просто ничего не предсказывал. Что " +
+    "произошло в этом месяце, рисуется в любом случае.",
   "faq.group": "Что такое группа?",
   "faq.groupA":
     "Несколько категорий, которые планируются вместе, — и единственное, на что страница " +
@@ -654,6 +700,7 @@ let ratesCurrencies = null;
    is kept in the database, so it is the same wherever the page is opened. */
 let budgetExcluded = null;
 let groupCategories = null;
+let incomeGroups = null;
 
 function filterQuery() {
   // Anything still sitting in a box counts: a value typed and not turned into
@@ -1036,6 +1083,8 @@ function pickerField(
 const budget = {
   /* The month on show, as `YYYY-MM`. */
   month: null,
+  /* How many months the profit chart covers, ending at that one. */
+  span: 12,
 };
 
 /* This month, which is where the page opens. */
@@ -1118,8 +1167,12 @@ async function loadBudget() {
   $("budget-nothing").hidden = true;
   $("budget-figures").hidden = false;
   $("budget-currency").textContent = state.mainCurrency;
+  $("income-currency").textContent = state.mainCurrency;
 
   const month = await api(`/api/budget?month=${budget.month}`);
+  // Filled in from what is stored, so the box always shows the month's own
+  // figure rather than whatever was typed for the month before it.
+  $("budget-income").value = month.income ? month.income.text : "";
   const card = (key, english, text, lines = []) => {
     const box = element("dl", "total");
     box.append(element("dt", null, t(key, english)), element("dd", null, text));
@@ -1157,6 +1210,16 @@ async function loadBudget() {
     );
     totals.push(note);
   }
+  if (month.received.minor !== 0) {
+    // The income groups are not in the table below — they are not things
+    // that cost anything — so this is the only place the month says what
+    // came in.
+    totals.push(
+      card("budget.received", "Came in", month.received.text, [
+        [t("budget.receivedHint", "through the income groups"), ""],
+      ]),
+    );
+  }
   if (month.ungrouped.minor !== 0) {
     // The page is about groups, but money that went somewhere none of them
     // covers is still money, and a page that hid it would be lying.
@@ -1171,6 +1234,8 @@ async function loadBudget() {
   budgetExcluded.set(month.excluded);
 
   $("budget-chart").replaceChildren(...month.lines.map(budgetBar));
+  // The chart starts at the month on show, so stepping the month moves it.
+  await loadProfit();
 
   fill($("budget-body"), month.lines, 5, t("budget.empty", "nothing planned yet"), (line) => {
     const tr = element("tr");
@@ -1229,6 +1294,212 @@ function money(minor) {
   return `${sign}${whole}.${cents}`;
 }
 
+
+/* ---------- the profit chart ---------- */
+
+/* The drawing box, in SVG user units. The viewBox scales to whatever width
+   the page gives it, so these are proportions rather than pixels. */
+const CHART = { width: 760, height: 260, left: 84, right: 16, top: 16, bottom: 34 };
+
+/* Make an SVG element: `document.createElement` would make an unknown HTML
+   element of the same name, which draws nothing at all. */
+function svg(tag, attributes = {}) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    node.setAttribute(name, String(value));
+  }
+  return node;
+}
+
+/* A short label for an axis tick: thousands as `12k`, millions as `1.2M`.
+   A full figure every 40 pixels would be unreadable, and the totals above
+   the chart carry the exact numbers. */
+function axisFigure(minor) {
+  const units = minor / 100;
+  const size = Math.abs(units);
+  if (size >= 1_000_000) {
+    return `${Math.round(units / 100_000) / 10}M`;
+  }
+  if (size >= 1_000) {
+    return `${Math.round(units / 100) / 10}k`;
+  }
+  return String(Math.round(units));
+}
+
+/* Nice round values for the horizontal rules, covering `low` to `high`. */
+function ticks(low, high) {
+  const span = high - low || 1;
+  // Aim at six intervals and take the next nice value up, which lands at
+  // four or five lines: enough that a dot always has a rule near it to be
+  // read against — including below zero, where the losses are.
+  const rough = span / 6;
+  const power = 10 ** Math.floor(Math.log10(Math.abs(rough) || 1));
+  const step = [1, 2, 2.5, 5, 10].map((size) => size * power).find((size) => size >= rough)
+    || power * 10;
+  const marks = [];
+  for (let at = Math.ceil(low / step) * step; at <= high + step / 1000; at += step) {
+    marks.push(at);
+  }
+  return marks;
+}
+
+/* Draw the profit chart: two series of circles joined by straight lines.
+
+   Everything is laid out from the data rather than from a fixed scale,
+   because profit is signed — a run of losing months has its zero line at the
+   top, a run of good ones at the bottom, and both have to read correctly. */
+function drawProfit(report) {
+  const chart = $("profit-chart");
+  chart.replaceChildren();
+  const points = report.points;
+  if (!points.length) {
+    return;
+  }
+  chart.setAttribute("viewBox", `0 0 ${CHART.width} ${CHART.height}`);
+
+  const planned = points.filter((point) => point.planned);
+  const values = [
+    ...points.map((point) => point.actual_profit.minor),
+    ...planned.map((point) => point.planned_profit.minor),
+    // Zero is always on the chart: a profit line that never crosses it still
+    // means something different above and below.
+    0,
+  ];
+  const lowest = Math.min(...values);
+  const highest = Math.max(...values);
+  const marks = ticks(lowest, highest);
+  // Breathing room above and below, or the highest and lowest dots sit
+  // exactly on the frame: half a circle outside the plot, reading as
+  // clipped rather than as the extreme of the data.
+  const room = (Math.max(highest, ...marks) - Math.min(lowest, ...marks) || 1) * 0.1;
+  const low = Math.min(lowest, ...marks) - room;
+  const high = Math.max(highest, ...marks) + room;
+
+  const plotWidth = CHART.width - CHART.left - CHART.right;
+  const plotHeight = CHART.height - CHART.top - CHART.bottom;
+  const x = (at) =>
+    CHART.left + (points.length === 1 ? plotWidth / 2 : (at / (points.length - 1)) * plotWidth);
+  const y = (minor) =>
+    CHART.top + plotHeight - ((minor - low) / (high - low || 1)) * plotHeight;
+
+  // The rules first, so every dot and line sits above them.
+  for (const mark of marks) {
+    const at = y(mark);
+    chart.append(
+      svg("line", {
+        class: mark === 0 ? "chart-zero" : "chart-rule",
+        x1: CHART.left,
+        x2: CHART.width - CHART.right,
+        y1: at,
+        y2: at,
+      }),
+      svg("text", { class: "chart-tick", x: CHART.left - 8, y: at + 4, "text-anchor": "end" }),
+    );
+    chart.lastChild.textContent = axisFigure(mark);
+  }
+
+  // A month label every so often, so they never collide however long the run.
+  const every = Math.ceil(points.length / 12);
+  points.forEach((point, at) => {
+    if (at % every !== 0 && at !== points.length - 1) {
+      return;
+    }
+    const label = svg("text", {
+      class: "chart-month",
+      x: x(at),
+      y: CHART.height - 12,
+      "text-anchor": "middle",
+    });
+    // `2026-03` as `03/26`: the year matters on a two-year chart and the
+    // month name would not fit under a dot.
+    const [year, month] = point.month.split("-");
+    label.textContent = `${month}/${year.slice(2)}`;
+    chart.append(label);
+  });
+
+  chart.append(
+    ...series(points, planned, x, y, "planned", (point) => point.planned_profit.minor),
+    ...series(points, points, x, y, "actual", (point) => point.actual_profit.minor),
+  );
+}
+
+/* One series: the line through its points, then a circle on each.
+
+   `drawn` is the subset that has a value — a month nobody planned is a gap,
+   not a zero, so the planned line stops and starts again around it rather
+   than dipping to the axis and claiming a prediction nobody made. */
+function series(points, drawn, x, y, name, pick) {
+  const nodes = [];
+  let run = [];
+  const flush = () => {
+    if (run.length > 1) {
+      nodes.push(
+        svg("polyline", {
+          class: `chart-line chart-line--${name}`,
+          points: run.map(([at, value]) => `${x(at)},${y(value)}`).join(" "),
+        }),
+      );
+    }
+    run = [];
+  };
+  points.forEach((point, at) => {
+    if (!drawn.includes(point)) {
+      flush();
+      return;
+    }
+    run.push([at, pick(point)]);
+  });
+  flush();
+  for (const point of drawn) {
+    const at = points.indexOf(point);
+    const dot = svg("circle", {
+      class: `chart-dot chart-dot--${name}`,
+      cx: x(at),
+      cy: y(pick(point)),
+      r: 4,
+    });
+    const title = svg("title");
+    title.textContent = `${point.month} · ${money(pick(point))}`;
+    dot.append(title);
+    nodes.push(dot);
+  }
+  return nodes;
+}
+
+async function loadProfit() {
+  const params = new URLSearchParams({ month: budget.month, months: String(budget.span) });
+  const report = await api(`/api/budget/profit?${params}`);
+  // Without the setting every group counts as spending, so the chart would
+  // show a loss every month and mean nothing. Say what is missing instead.
+  $("profit-nothing").hidden = report.income_groups.length > 0;
+
+  const card = (key, english, money, hint) => {
+    const box = element("dl", "total");
+    box.append(element("dt", null, t(key, english)));
+    box.append(element("dd", money.minor < 0 ? "expense" : "income", money.text));
+    if (hint) {
+      const line = element("div", "line");
+      line.append(element("span", null, hint[0]), element("span", null, hint[1]));
+      box.append(line);
+    }
+    return box;
+  };
+  $("profit-totals").replaceChildren(
+    card("profit.plannedTotal", "Planned profit", report.planned_profit, [
+      t("profit.in", "in"),
+      report.planned_income.text,
+    ]),
+    card("profit.actualTotal", "Actual profit", report.actual_profit, [
+      t("profit.in", "in"),
+      report.actual_income.text,
+    ]),
+    card("profit.difference", "Difference", {
+      minor: report.actual_profit.minor - report.planned_profit.minor,
+      text: money(report.actual_profit.minor - report.planned_profit.minor),
+    }),
+  );
+  drawProfit(report);
+}
 
 /* ---------- groups of categories ---------- */
 
@@ -1370,6 +1641,32 @@ function initBudget() {
   );
   $("month-back").addEventListener("click", () => stepMonth(-1));
   $("month-on").addEventListener("click", () => stepMonth(1));
+
+  // How many months the chart covers. The month above is still its last, so
+  // this only widens what is already on show.
+  for (const chip of document.querySelectorAll("[data-span]")) {
+    chip.addEventListener("click", () => {
+      budget.span = Number(chip.dataset.span);
+      for (const other of document.querySelectorAll("[data-span]")) {
+        other.setAttribute("aria-pressed", String(other === chip));
+      }
+      guard(loadProfit);
+    });
+  }
+
+  $("income-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    guard(async () => {
+      const amount = $("budget-income").value.trim();
+      await send("/api/budget/income", { month: budget.month, amount });
+      say(
+        amount
+          ? t("said.expected", `expecting ${amount}`, { amount })
+          : t("said.expectedNone", "no income expected this month"),
+      );
+      await loadBudget();
+    });
+  });
 
   $("budget-form").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -2687,12 +2984,19 @@ function initRates() {
 
 function initSettings() {
   const dialog = $("settings-dialog");
+  // The dialog has a Save button, so picking a group means nothing on its
+  // own — as on the rates form.
+  incomeGroups = pickerField("income-groups", "none", "none", () => {});
   $("open-settings").addEventListener("click", () => dialog.showModal());
   $("settings-close").addEventListener("click", () => dialog.close());
   $("settings-form").addEventListener("submit", (event) => {
     event.preventDefault();
     guard(async () => {
-      await send("/api/settings", { main_currency: $("settings-currency").value.trim() || null });
+      incomeGroups.take();
+      await send("/api/settings", {
+        main_currency: $("settings-currency").value.trim() || null,
+        income_groups: incomeGroups.values.join("\n"),
+      });
       dialog.close();
       await refreshMeta();
       say(
@@ -3176,6 +3480,10 @@ async function refreshMeta() {
   // view, so this list cannot wait for `loadGroups`.
   picked.group.offer(meta.groups);
   offerOptions("known-groups", meta.groups);
+  // Both the options and the chosen ones: the setting lives in the database,
+  // so the dialog reads it from here rather than remembering it.
+  incomeGroups.offer(meta.groups);
+  incomeGroups.set(meta.income_groups);
   // The settings live in the database, so the dialog and the question asked
   // before reading rates both read them from here rather than remembering.
   state.mainCurrency = meta.main_currency;

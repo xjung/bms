@@ -17,8 +17,8 @@ pub mod review;
 pub(crate) mod testing;
 
 pub use budget::{
-    BUDGET_EXCLUDE, BudgetLine, BudgetMonth, BudgetsError, GroupEntry, ManageBudget, ManageGroups,
-    ReadBudget,
+    BUDGET_EXCLUDE, BudgetLine, BudgetMonth, BudgetsError, GroupEntry, INCOME_GROUPS, ManageBudget,
+    ManageGroups, ProfitPoint, ProfitReport, ReadBudget,
 };
 pub use categorize::{
     CategorizationError, CategorizeTransactions, CategoryOutcome, ManageRules, PinCategory,

@@ -846,6 +846,24 @@ pub trait BudgetRepository: Send + Sync {
     /// for the same month planned in different currencies — adding those
     /// would mean inventing a rate.
     fn rebudget(&self, from: &str, to: &str) -> Result<usize, RepositoryError>;
+
+    /// What `month` is expected to bring in, if anybody has said.
+    ///
+    /// One figure for the month rather than one per group: the groups money
+    /// actually arrives through are named in a setting, and planning each of
+    /// them separately would be two places to say the same thing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure or a corrupt row.
+    fn income(&self, month: Month) -> Result<Option<Money>, RepositoryError>;
+
+    /// Expect `amount` in `month`, or forget the expectation when `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure.
+    fn set_income(&self, month: Month, amount: Option<Money>) -> Result<(), RepositoryError>;
 }
 
 /// Persistence port for the handful of choices a person makes about the

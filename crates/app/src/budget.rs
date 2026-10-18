@@ -43,6 +43,21 @@ const END_OF_DAY: Time = match Time::from_hms(23, 59, 59) {
 /// a plan, and this is where it is told apart.
 pub const BUDGET_EXCLUDE: &str = "budget_exclude";
 
+/// The setting naming the groups money arrives through.
+///
+/// One per line, as every list of labels here crosses. A group named in it
+/// leaves the budget altogether: it is not a line in [`ReadBudget::of`]'s
+/// table, nothing it was planned for counts, and what it brought in is kept
+/// in [`BudgetMonth::income`] for the profit chart instead. A group money
+/// comes in through is not a thing to budget a cost for, and before this the
+/// only way to keep it out was to exclude each of its categories by hand.
+///
+/// The same split is what keeps profit honest: a group's figure is spending
+/// less income, so an income group costs less than nothing, and counting it
+/// as income *and* as spending would add the salary once and subtract it
+/// again as a negative.
+pub const INCOME_GROUPS: &str = "income_groups";
+
 /// Failure to group, to plan, or to read a month back.
 #[derive(Debug, Error)]
 pub enum BudgetsError {
@@ -179,6 +194,20 @@ impl<'a> ManageBudget<'a> {
         Ok(self.budgets.remove_budget(month, group)?)
     }
 
+    /// Expect `amount` in `month`, or forget the expectation when `None`.
+    ///
+    /// One figure for the whole month, kept in the currency it was typed in
+    /// like every plan here. It is what the profit chart measures the
+    /// month's income against; which groups the money actually arrives
+    /// through is a setting, not a plan.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BudgetsError`] if storage fails.
+    pub fn expect_income(&self, month: Month, amount: Option<Money>) -> Result<(), BudgetsError> {
+        Ok(self.budgets.set_income(month, amount)?)
+    }
+
     /// Copy every budget of `from` into `to`, leaving alone any group already
     /// planned there.
     ///
@@ -270,6 +299,14 @@ pub struct BudgetMonth {
     pub planned: Money,
     /// Everything the groups cost, in the main currency.
     pub spent: Money,
+    /// What the groups money arrives through brought in, in the main
+    /// currency.
+    ///
+    /// Those groups are *not* in `lines`: a group money comes in through is
+    /// not a thing to plan a cost for, and leaving it in the table meant
+    /// every reader excluding its categories by hand. The figure is kept
+    /// because profit is what it is for.
+    pub income: Money,
     /// What was spent in categories belonging to no group at all.
     ///
     /// Reported rather than hidden: the page is about groups, but money that
@@ -279,6 +316,54 @@ pub struct BudgetMonth {
     /// The day the rates used were read for, if any rate was needed.
     pub on: Option<Date>,
     /// Whether anything on this page had to be converted to be compared.
+    pub converted: bool,
+}
+
+/// One month of the profit chart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfitPoint {
+    /// The month.
+    pub month: Month,
+    /// What was expected to come in, converted.
+    pub planned_income: Money,
+    /// What every group other than an income group was planned to cost.
+    pub planned_spend: Money,
+    /// The first less the second.
+    pub planned_profit: Money,
+    /// Whether anything was planned for this month at all.
+    ///
+    /// A month nobody planned has a planned profit of zero, which on a chart
+    /// is a point like any other and reads as a prediction of breaking even.
+    /// This is how the page knows to leave a gap instead.
+    pub planned: bool,
+    /// What the income groups brought in.
+    pub actual_income: Money,
+    /// What every other group cost.
+    pub actual_spend: Money,
+    /// The first less the second.
+    pub actual_profit: Money,
+}
+
+/// Profit over a run of months, planned beside actual.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfitReport {
+    /// The currency every figure is in.
+    pub currency: Currency,
+    /// The months, in order.
+    pub points: Vec<ProfitPoint>,
+    /// Everything expected across the whole run.
+    pub planned_income: Money,
+    /// Everything planned to be spent across it.
+    pub planned_spend: Money,
+    /// The first less the second.
+    pub planned_profit: Money,
+    /// Everything that actually came in.
+    pub actual_income: Money,
+    /// Everything that actually went out.
+    pub actual_spend: Money,
+    /// The first less the second.
+    pub actual_profit: Money,
+    /// Whether any figure here had to be converted to be compared.
     pub converted: bool,
 }
 
@@ -318,6 +403,23 @@ impl<'a> ReadBudget<'a> {
     pub fn excluded(settings: &dyn SettingsRepository) -> Result<Vec<String>, RepositoryError> {
         Ok(settings
             .setting(BUDGET_EXCLUDE)?
+            .unwrap_or_default()
+            .lines()
+            .map(label_key)
+            .filter(|line| !line.is_empty())
+            .collect())
+    }
+
+    /// The groups money arrives through, folded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure.
+    pub fn income_groups(
+        settings: &dyn SettingsRepository,
+    ) -> Result<Vec<String>, RepositoryError> {
+        Ok(settings
+            .setting(INCOME_GROUPS)?
             .unwrap_or_default()
             .lines()
             .map(label_key)
@@ -382,9 +484,29 @@ impl<'a> ReadBudget<'a> {
             }
         }
 
+        // A group money arrives through is not a thing to budget, so it is
+        // taken out of the table here rather than left for the reader to
+        // exclude category by category. What it brought in is kept, because
+        // the profit chart is what it is for; the sign is flipped because
+        // costing less than nothing is what income looks like from the
+        // spending side.
+        let income_groups = Self::income_groups(self.settings)?;
+        let is_income = |group: &str| income_groups.contains(&label_key(group));
+        let mut income = 0_i64;
+        costs.retain(|(_, group, spent, _)| {
+            if is_income(group) {
+                income -= *spent;
+                return false;
+            }
+            true
+        });
+
         // Every group with a plan, or with spending, or both.
         let mut lines = Vec::new();
         for budget in &budgets {
+            if is_income(budget.group()) {
+                continue;
+            }
             let spending = costs.iter().find(|(key, _, _, _)| *key == budget.key());
             let (planned_converted, day) = self.convert(budget.amount(), currency, on)?;
             stale(&mut used, day);
@@ -423,9 +545,100 @@ impl<'a> ReadBudget<'a> {
             lines,
             planned: Money::from_minor_units(planned, currency),
             spent: Money::from_minor_units(spent, currency),
+            income: Money::from_minor_units(income, currency),
             ungrouped: Money::from_minor_units(ungrouped, currency),
             on: used,
             converted,
+        })
+    }
+
+    /// Profit month by month, from `from` to `to` inclusive.
+    ///
+    /// Profit is what came in less what went out, planned beside actual:
+    ///
+    /// * **planned** is the figure typed for the month, less what the month's
+    ///   groups were planned to cost;
+    /// * **actual** is what the income groups brought in, less what the rest
+    ///   of them cost.
+    ///
+    /// Both sides come straight off [`Self::of`], which has already taken the
+    /// income groups out of its table and put what they brought into
+    /// [`BudgetMonth::income`]. That is the load-bearing part, and it is done
+    /// once, there: a group's cost is already signed — spending less income —
+    /// so an income group costs less than nothing, and counting it on both
+    /// sides would add the salary once and subtract it again as a negative.
+    /// The figure would simply come out too large, which is not a mistake a
+    /// reader can catch.
+    ///
+    /// Reading each month through [`Self::of`] is also what keeps the chart
+    /// and the month's own table from drifting apart.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BudgetsError`] if storage fails, or if a month cannot be
+    /// read back.
+    pub fn profit(
+        &self,
+        from: Month,
+        to: Month,
+        currency: Currency,
+    ) -> Result<ProfitReport, BudgetsError> {
+        let mut points = Vec::new();
+        let mut month = from;
+        let mut converted = false;
+        loop {
+            // The month as the Budget page shows it: income groups already
+            // taken out of `lines`, what they brought in kept in `income`.
+            // There is no second split to get wrong here.
+            let read = self.of(month, currency)?;
+            converted |= read.converted;
+            // The typed figure, in whatever currency it was typed in.
+            let planned_income = self.budgets.income(month)?;
+            let (planned_income_converted, day) = match planned_income {
+                Some(amount) => self.convert(amount, currency, month.last_day())?,
+                None => (Some(Money::from_minor_units(0, currency)), None),
+            };
+            converted |= day.is_some();
+
+            let planned_spend = read.planned.minor_units();
+            let actual_spend = read.spent.minor_units();
+            let actual_income = read.income.minor_units();
+            let planned_income_minor =
+                planned_income_converted.map_or(0, |money| money.minor_units());
+            points.push(ProfitPoint {
+                month,
+                planned_income: Money::from_minor_units(planned_income_minor, currency),
+                planned_spend: Money::from_minor_units(planned_spend, currency),
+                planned_profit: Money::from_minor_units(
+                    planned_income_minor - planned_spend,
+                    currency,
+                ),
+                planned: planned_income.is_some() || planned_spend != 0,
+                actual_income: Money::from_minor_units(actual_income, currency),
+                actual_spend: Money::from_minor_units(actual_spend, currency),
+                actual_profit: Money::from_minor_units(actual_income - actual_spend, currency),
+            });
+            if month == to {
+                break;
+            }
+            month = month.next();
+        }
+        let sum = |pick: fn(&ProfitPoint) -> Money| {
+            Money::from_minor_units(
+                points.iter().map(|point| pick(point).minor_units()).sum(),
+                currency,
+            )
+        };
+        Ok(ProfitReport {
+            currency,
+            planned_income: sum(|point| point.planned_income),
+            planned_spend: sum(|point| point.planned_spend),
+            planned_profit: sum(|point| point.planned_profit),
+            actual_income: sum(|point| point.actual_income),
+            actual_spend: sum(|point| point.actual_spend),
+            actual_profit: sum(|point| point.actual_profit),
+            converted,
+            points,
         })
     }
 
@@ -912,5 +1125,181 @@ mod tests {
         let grouping = Grouping::new(groups.groups().expect("readable"));
         assert_eq!(grouping.group_of("Кофейни"), Some("Еда вне дома"));
         assert_eq!(grouping.group_of("Кафе"), None);
+    }
+
+    /// The whole arithmetic of the profit chart, on one month: money in from
+    /// the income groups, money out from every other, planned beside actual.
+    ///
+    /// The figure that matters is `actual_profit`. A group's cost is already
+    /// signed, so counting the salary group on both sides of the subtraction
+    /// would add 100 000 and subtract −100 000, giving 140 000 where the
+    /// truth is 40 000 — a wrong answer no reader could catch, because it is
+    /// a plausible number.
+    #[test]
+    fn profit_counts_an_income_group_on_one_side_of_the_subtraction_only() {
+        let groups = FakeGroups::default();
+        for (group, category) in [("Зарплата", "Оклад"), ("Еда вне дома", "Кафе")]
+        {
+            groups
+                .assign(&CategoryGroup::new(group, category).expect("a membership"))
+                .expect("storable");
+        }
+        let budgets = FakeBudgets::default();
+        let rub = currency("RUB");
+        let plan = ManageBudget::new(&budgets);
+        plan.set(
+            march(),
+            "Еда вне дома",
+            Money::from_minor_units(5_000_000, rub),
+        )
+        .expect("a budget");
+        plan.expect_income(march(), Some(Money::from_minor_units(10_000_000, rub)))
+            .expect("an expectation");
+        let store = FakeTransactionRepository::with_stored(vec![
+            moved("Оклад", 10_000_000, "RUB"),
+            moved("Кафе", -6_000_000, "RUB"),
+        ]);
+        let settings = FakeSettings::default();
+        settings
+            .set_setting(INCOME_GROUPS, Some("Зарплата"))
+            .expect("storable");
+
+        let report = ReadBudget::new(&budgets, &groups, &store, &FakeRates::default(), &settings)
+            .profit(march(), march(), rub)
+            .expect("readable");
+
+        assert_eq!(report.points.len(), 1);
+        let point = &report.points[0];
+        assert_eq!(point.planned_income.minor_units(), 10_000_000);
+        assert_eq!(
+            point.planned_spend.minor_units(),
+            5_000_000,
+            "the income group is not part of what was planned to be spent"
+        );
+        assert_eq!(point.planned_profit.minor_units(), 5_000_000);
+        assert_eq!(point.actual_income.minor_units(), 10_000_000);
+        assert_eq!(
+            point.actual_spend.minor_units(),
+            6_000_000,
+            "only the groups that are not income groups"
+        );
+        assert_eq!(
+            point.actual_profit.minor_units(),
+            4_000_000,
+            "ten thousand in, six out — not fourteen"
+        );
+        // The totals of one month are that month.
+        assert_eq!(report.actual_profit, point.actual_profit);
+        assert_eq!(report.planned_profit, point.planned_profit);
+    }
+
+    /// A group money arrives through has no business in a table of what
+    /// things cost. Excluding its categories by hand is what people did
+    /// before this, one category at a time.
+    #[test]
+    fn an_income_group_is_not_a_line_on_the_budget() {
+        let groups = FakeGroups::default();
+        for (group, category) in [("Зарплата", "Оклад"), ("Еда вне дома", "Кафе")]
+        {
+            groups
+                .assign(&CategoryGroup::new(group, category).expect("a membership"))
+                .expect("storable");
+        }
+        let budgets = FakeBudgets::default();
+        let rub = currency("RUB");
+        // Even a plan on an income group is left out: there is no row for it
+        // to appear on.
+        let plan = ManageBudget::new(&budgets);
+        plan.set(
+            march(),
+            "Зарплата",
+            Money::from_minor_units(-9_000_000, rub),
+        )
+        .expect("a budget");
+        plan.set(
+            march(),
+            "Еда вне дома",
+            Money::from_minor_units(5_000_000, rub),
+        )
+        .expect("a budget");
+        let store = FakeTransactionRepository::with_stored(vec![
+            moved("Оклад", 10_000_000, "RUB"),
+            moved("Кафе", -6_000_000, "RUB"),
+        ]);
+        let settings = FakeSettings::default();
+        settings
+            .set_setting(INCOME_GROUPS, Some("Зарплата"))
+            .expect("storable");
+
+        let read = ReadBudget::new(&budgets, &groups, &store, &FakeRates::default(), &settings)
+            .of(march(), rub)
+            .expect("readable");
+
+        let shown: Vec<&str> = read.lines.iter().map(|line| line.group.as_str()).collect();
+        assert_eq!(shown, ["Еда вне дома"], "the salary group is not a line");
+        assert_eq!(
+            read.income.minor_units(),
+            10_000_000,
+            "what it brought in is kept, with the sign the right way up"
+        );
+        assert_eq!(read.spent.minor_units(), 6_000_000);
+        assert_eq!(
+            read.planned.minor_units(),
+            5_000_000,
+            "a plan on an income group counts for nothing"
+        );
+        assert_eq!(read.ungrouped.minor_units(), 0);
+    }
+
+    /// A month nobody planned is not a prediction of breaking even, and the
+    /// chart has to be able to tell the two apart.
+    #[test]
+    fn a_month_with_no_plan_at_all_says_so_rather_than_predicting_zero() {
+        let budgets = FakeBudgets::default();
+        let rub = currency("RUB");
+        let store = FakeTransactionRepository::with_stored(vec![moved("Кафе", -1_000, "RUB")]);
+
+        let report = ReadBudget::new(
+            &budgets,
+            &grouped(),
+            &store,
+            &FakeRates::default(),
+            &FakeSettings::default(),
+        )
+        .profit(march(), march(), rub)
+        .expect("readable");
+
+        assert!(!report.points[0].planned);
+        assert_eq!(report.points[0].planned_profit.minor_units(), 0);
+        assert_eq!(
+            report.points[0].actual_profit.minor_units(),
+            -1_000,
+            "what happened is still reported"
+        );
+    }
+
+    /// The run of months is inclusive at both ends and in order, so a chart
+    /// drawn from it has an x axis it can trust.
+    #[test]
+    fn profit_covers_every_month_of_the_span_in_order() {
+        let budgets = FakeBudgets::default();
+        let rub = currency("RUB");
+
+        let report = ReadBudget::new(
+            &budgets,
+            &FakeGroups::default(),
+            &FakeTransactionRepository::new(),
+            &FakeRates::default(),
+            &FakeSettings::default(),
+        )
+        .profit(march(), march().next().next(), rub)
+        .expect("readable");
+
+        let months: Vec<String> = report
+            .points
+            .iter()
+            .map(|point| point.month.to_string())
+            .collect();
+        assert_eq!(months, ["2026-03", "2026-04", "2026-05"]);
     }
 }

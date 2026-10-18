@@ -1270,6 +1270,112 @@ button.tag:focus-visible {
   font-size: 0.95em;
 }
 
+/* ---------- the profit chart ---------- */
+
+#budget-profit {
+  margin-top: 2.5rem;
+}
+
+.chart-box {
+  margin-top: 0.5rem;
+  padding: 0.75rem 0.5rem 0.25rem;
+  border: 1px solid var(--ledger-line);
+  border-radius: 0.5rem;
+  background: var(--ledger-surface);
+}
+
+/* The viewBox does the scaling, so the drawing fits whatever width it is
+   given and keeps its proportions on a phone. */
+.chart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.chart-rule {
+  stroke: var(--ledger-line);
+  stroke-width: 1;
+}
+
+/* Zero is not just another rule: above it and below it mean opposite
+   things, which is the whole point of a profit chart. */
+.chart-zero {
+  stroke: var(--ledger-muted);
+  stroke-width: 1.5;
+}
+
+.chart-tick,
+.chart-month {
+  fill: var(--ledger-muted);
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+}
+
+.chart-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+/* Planned is the quieter of the two, and dashed: it is a prediction, and
+   the page has used dashes for "worked out rather than recorded" since the
+   approximate total. Actual is solid and in the accent. */
+.chart-line--planned {
+  stroke: var(--ledger-muted);
+  stroke-dasharray: 5 4;
+  opacity: 0.8;
+}
+
+.chart-line--actual {
+  stroke: var(--ledger-accent);
+}
+
+.chart-dot {
+  stroke-width: 2;
+}
+
+.chart-dot--planned {
+  fill: var(--ledger-surface);
+  stroke: var(--ledger-muted);
+}
+
+.chart-dot--actual {
+  fill: var(--ledger-accent);
+  stroke: var(--ledger-accent);
+}
+
+.chart-key {
+  display: flex;
+  gap: 1rem;
+  margin: 0.25rem 0 0;
+  padding: 0 0 0.25rem 0.5rem;
+  list-style: none;
+}
+
+.chart-key li {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.74rem;
+  color: var(--ledger-muted);
+}
+
+.key-dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+}
+
+.key-dot--planned {
+  background: var(--ledger-surface);
+  border: 2px solid var(--ledger-muted);
+}
+
+.key-dot--actual {
+  background: var(--ledger-accent);
+}
+
 /* A rule tried but not saved. Dashed like everything else in bms that is
    worked out rather than recorded, so "this has not happened" is legible
    before a word of it is read. */

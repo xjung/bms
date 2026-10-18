@@ -146,6 +146,29 @@
             placeholder="EUR"
           />
         </div>
+        <!-- Which groups are money arriving rather than money leaving. The
+             profit chart needs the two told apart; nothing else does. -->
+        <div class="field">
+          <label for="pick-income-groups">
+            <span data-i18n="settings.incomeGroups">Income groups</span>
+            <small data-i18n="settings.incomeGroupsHint">
+              groups money arrives through, counted as income in the profit
+              chart and left out of its spending
+            </small>
+          </label>
+          <div class="picker">
+            <input
+              type="text"
+              id="pick-income-groups"
+              autocomplete="off"
+              role="combobox"
+              aria-expanded="false"
+              aria-controls="options-income-groups"
+            />
+            <ul class="options" id="options-income-groups" role="listbox" hidden></ul>
+          </div>
+          <ul class="chips" id="chips-income-groups" aria-label="Income groups"></ul>
+        </div>
         <div class="dialog-actions">
           <button type="button" id="settings-close" class="secondary outline" data-i18n="close">
             Close
@@ -653,6 +676,22 @@
             <ul class="chips" id="chips-budget-exclude" aria-label="Excluded categories"></ul>
           </div>
 
+          <!-- What the month is expected to bring in: one figure, not one
+               per group. Which groups the money actually arrives through is
+               a setting, so this is the only thing to type. -->
+          <form id="income-form" class="inline-form">
+            <div class="field">
+              <label for="budget-income">
+                <span data-i18n="budget.income">Expected income</span>
+                <small id="income-currency" class="muted"></small>
+              </label>
+              <input type="text" id="budget-income" placeholder="120 000" />
+            </div>
+            <div class="field field--actions">
+              <button type="submit" data-i18n="budget.expect">Expect it</button>
+            </div>
+          </form>
+
           <form id="budget-form" class="inline-form">
             <div class="field">
               <label for="budget-group" data-i18n="groups.group">Group</label>
@@ -701,6 +740,62 @@
               <tbody id="budget-body"></tbody>
             </table>
           </div>
+
+          <!-- Profit: what came in less what went out, month by month, with
+               the plan beside it. The groups counted as income are a setting,
+               because a group is either where money arrives or where it goes
+               and counting one on both sides would inflate every figure. -->
+          <section id="budget-profit" aria-labelledby="profit-head">
+            <div class="view-head view-head--section">
+              <h2 class="section" id="profit-head" data-i18n="profit.title">Profit</h2>
+              <div class="group-by">
+                <!-- Its own word: "1 months" is not a thing anybody writes,
+                     and English has no plural rule the markup can apply. -->
+                <button type="button" class="chip" data-span="1" aria-pressed="false">
+                  1&nbsp;<span data-i18n="profit.month">month</span>
+                </button>
+                <button type="button" class="chip" data-span="3" aria-pressed="false">
+                  3&nbsp;<span data-i18n="profit.months">months</span>
+                </button>
+                <button type="button" class="chip" data-span="6" aria-pressed="false">
+                  6&nbsp;<span data-i18n="profit.months">months</span>
+                </button>
+                <button type="button" class="chip" data-span="9" aria-pressed="false">
+                  9&nbsp;<span data-i18n="profit.months">months</span>
+                </button>
+                <button type="button" class="chip" data-span="12" aria-pressed="true">
+                  12&nbsp;<span data-i18n="profit.months">months</span>
+                </button>
+                <button type="button" class="chip" data-span="24" aria-pressed="false">
+                  24&nbsp;<span data-i18n="profit.months">months</span>
+                </button>
+              </div>
+            </div>
+            <p class="note" id="profit-note" data-i18n="profit.note">
+              What came in less what went out, starting at the month above.
+              Income is whatever the groups named in Settings brought in;
+              everything else counts as spending.
+            </p>
+            <div id="profit-nothing" class="empty-note" hidden data-i18n="profit.noGroups">
+              Name the groups money arrives through in Settings, and this
+              chart can tell income from spending.
+            </div>
+            <div class="totals" id="profit-totals"></div>
+            <div class="chart-box">
+              <svg
+                id="profit-chart"
+                class="chart"
+                role="img"
+                aria-labelledby="profit-head"
+              ></svg>
+              <ul class="chart-key">
+                <li><span class="key-dot key-dot--planned"></span
+                  ><span data-i18n="profit.planned">planned</span></li>
+                <li><span class="key-dot key-dot--actual"></span
+                  ><span data-i18n="profit.actual">actual</span></li>
+              </ul>
+            </div>
+          </section>
         </div>
       </section>
 
@@ -1301,6 +1396,37 @@
               <code>≈</code> as the report does. Comparing against spending in
               another currency needs rates loaded, and the page says which
               day's it used.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.profit">How is profit worked out?</summary>
+            <p data-i18n="faq.profitA">
+              What came in, less what went out, month by month. Type what you
+              expect a month to bring in beside its plan, and name the groups
+              money actually <em>arrives</em> through in Settings — a salary,
+              a client, a flatmate's half of the rent. Those groups are the
+              income side; every other group is the spending side.
+            </p>
+            <p data-i18n="faq.profitD">
+              Naming a group as income also takes it out of the budget
+              itself: it stops being a row in the month's table, a plan on it
+              counts for nothing, and what it brought in shows as
+              <em>Came in</em> instead. A group money arrives through is not
+              a thing to budget a cost for.
+            </p>
+            <p data-i18n="faq.profitB">
+              The split matters more than it looks. A group's figure here is
+              already spending less income, so a salary group costs less than
+              nothing; counting it as income <em>and</em> as spending would
+              add it once and subtract it again as a negative, and the profit
+              would come out half as much again as it is — a wrong number
+              that looks perfectly reasonable. So a group is on one side of
+              the subtraction or the other, never both.
+            </p>
+            <p data-i18n="faq.profitC">
+              A month you planned nothing for is a gap in the planned line,
+              not a dot at zero: nobody predicted breaking even, they simply
+              did not predict. What happened that month is drawn either way.
             </p>
           </details>
           <details>

@@ -170,6 +170,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/budget", get(api::budget).post(api::set_budget))
         .route("/api/budget/copy", post(api::copy_budget))
         .route("/api/budget/exclude", post(api::set_budget_exclude))
+        .route("/api/budget/income", post(api::set_budget_income))
+        .route("/api/budget/profit", get(api::budget_profit))
         .route("/api/groups", get(api::groups).post(api::set_group))
         .route("/api/groups/rename", post(api::rename_group))
         .layer(TimeoutLayer::with_status_code(

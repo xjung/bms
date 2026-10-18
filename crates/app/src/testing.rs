@@ -691,6 +691,8 @@ fn gap(left: Date, right: Date) -> i64 {
 #[derive(Debug, Default)]
 pub struct FakeBudgets {
     held: Mutex<Vec<Budget>>,
+    /// What each month is expected to bring in, by month.
+    expected: Mutex<HashMap<String, Money>>,
 }
 
 impl BudgetRepository for FakeBudgets {
@@ -754,6 +756,19 @@ impl BudgetRepository for FakeBudgets {
             }
         }
         Ok(moved)
+    }
+
+    fn income(&self, month: Month) -> Result<Option<Money>, RepositoryError> {
+        Ok(lock(&self.expected).get(&month.to_string()).copied())
+    }
+
+    fn set_income(&self, month: Month, amount: Option<Money>) -> Result<(), RepositoryError> {
+        let mut expected = lock(&self.expected);
+        match amount {
+            Some(amount) => expected.insert(month.to_string(), amount),
+            None => expected.remove(&month.to_string()),
+        };
+        Ok(())
     }
 }
 

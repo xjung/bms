@@ -22,6 +22,7 @@ cargo build --release
 ./target/release/bms list --category "супермаркеты"          # case-insensitive
 ./target/release/bms list --category Продукты --category Кафе  # repeatable: any of them
 ./target/release/bms summary --group-by category --analytics-only
+./target/release/bms summary --group-by group    # by what the budget plans
 ./target/release/bms summary --group-by month
 
 # Categories: the approved vocabulary
@@ -109,12 +110,13 @@ are the four with a parser, and a row added by hand can come from `наличн�
 a bank this program cannot read, and still be filtered and grouped like the
 rest.
 
-Eight tables: `transactions`, `category_rules` (description or condition to
+Nine tables: `transactions`, `category_rules` (description or condition to
 category), `categories` (the approved vocabulary), `category_aliases` (bank
 label to approved category), `exchange_rates` (one day's rate per pair),
 `category_groups` (which group a category is planned under),
-`budgets` (what a month was meant to cost, per group) and `settings` (the
-handful of choices you make about the program rather than about your money).
+`budgets` (what a month was meant to cost, per group), `monthly_income` (what
+it was meant to bring in) and `settings` (the handful of choices you make
+about the program rather than about your money).
 The schema is migrated in place on open, each step in its
 own transaction, with the applied count in `PRAGMA user_version`; an older
 database upgrades without losing rows, and one written by a newer build is
@@ -384,6 +386,30 @@ either way, so the history ends up the same as a fresh import of it would. The
 count each `rules set` reports is what that one call changed, so two orders of
 the same rules can report different numbers on the way to the same place.
 
+### Trying a rule before saving it
+
+**Test**, beside **Save rule** on the Rules tab, answers what saving would do
+without doing any of it — no rule stored, no category approved, no transaction
+touched. It tests whatever is in the form, so the thing tried is the thing that
+would be saved, and it works for a plain description as well as a condition. A
+sentence that does not read is refused there and then, naming the word it
+stopped at.
+
+It reports two numbers, and the gap between them is why it exists:
+
+```
+75 match · 5 would move
+70 of them stay where they are: a stricter rule decided them, they are
+already in this category, or they were changed by hand.
+```
+
+A rule can be true of seventy-five rows and move five. Those seventy still
+appear in the table, greyed, saying *stays as it is* — so "my rule catches
+nothing" and "my rule is right but something else got there first" cannot be
+mistaken for one another. The number the preview promises is the number saving
+reports, because the two are the same SQL with `SELECT` where the one has
+`UPDATE`.
+
 ## The web interface
 
 `bms-web` serves one page over the same use cases the command line calls, so
@@ -426,11 +452,13 @@ Five views, one filter panel:
 
 * **Transactions** — the ledger, newest first, with **Add a transaction** over
   it.
-* **Report** — the same rows grouped by category, month or bank, one currency
-  at a time: a heading and a total per currency, the largest expense first
-  within each, and a bar for every group's share of what that currency bought.
-  Currencies are never added together into an exact figure, and never
-  compared; one approximate total may sit beside the exact ones.
+* **Report** — the same rows grouped by category, by budget group, by month or
+  by bank, one currency at a time: a heading and a total per currency, the
+  largest expense first within each, and a bar for every group's share of what
+  that currency bought. Currencies are never added together into an exact
+  figure, and never compared; one approximate total may sit beside the exact
+  ones, and one approximate table below them. See
+  [One total, approximately](#one-total-approximately).
 * **Budget** — one month at a time: what each *group* of categories was meant
   to cost, beside what it did. See [Planning a month](#planning-a-month).
 * **Categories** — three sides of one subject, a tab each: the categories
@@ -541,6 +569,36 @@ the form that opens. A fourth box appears in the report's totals:
   answers in both directions, so switching the report from euros to roubles
   works on the rates you already have.
 
+The same rates build one more thing: a table at the foot of every report,
+**All of it in** your main currency, which is the report again with each
+row's currencies added together.
+
+```
+┌ All of it in EUR ─────────────────────────────────────────────┐
+│ GROUP                INCOME     EXPENSE        NET      COUNT │
+│ Eating out       ≈      0.00  ≈ 3 276.79  ≈ -3 276.79      37 │
+│ no group  no rate for VND
+│                  ≈  1 100.00  ≈   935.36  ≈    164.64     115 │
+└───────────────────────────────────────────────────────────────┘
+```
+
+That is the one thing the exact tables cannot do. A category bought in euros
+and in dong is two rows there, in two tables, and nothing ranks them against
+each other — which is exactly the question "where did the money go" asks. So
+the figures are added, and then fenced off the way the total is: a dashed
+border, a `≈` on every figure, and a row short of a currency saying which
+beside its name rather than quietly being short. The exact tables above are
+untouched.
+
+### Reporting by group
+
+`--group-by group`, or **by group** on the page, summarises against the same
+memberships the Budget page plans with, so what a report says a group cost
+and what the budget compares against are the same figure arrived at the same
+way. A category in no group, and a row with no category at all, fall together
+into one bucket rather than disappearing — the same figure the Budget page
+shows as *outside the groups*.
+
 #### Reading the rates in
 
 **Load rates** opens a form rather than acting at once, because there are two
@@ -637,13 +695,66 @@ join, and what was planned for each month is **added**, because the spending is
 being added too. Forgetting a category takes it out of its group, since a
 membership names a category and there is no longer a category of that name.
 
+### Profit, predicted and actual
+
+At the foot of the Budget page is a chart of profit month by month: two lines
+of circles, what you planned beside what happened.
+
+```
+ 30k ┤                                          ○╌╌╌╌○╌╌╌╌○   planned
+ 20k ┤
+ 10k ┤
+   0 ┼──●────●────●────●────●────●────●────●────●─────────●   actual
+-10k ┤                                              ●
+      11/25  12/25  01/26 …                   08/26 09/26 10/26
+```
+
+Two things feed it. **Expected income** is typed beside the month's plan —
+one figure for the month, in the main currency. **Income groups** are named in
+Settings: the groups money actually *arrives* through, a salary or a client or
+a flatmate's half of the rent.
+
+```
+Planned profit = expected income − what every other group was planned to cost
+Actual profit  = what the income groups brought in − what every other group cost
+```
+
+**Naming a group as income takes it out of the budget altogether**: it is no
+longer a row in the month's table, a plan on it counts for nothing, the form
+stops offering it, and what it brought in appears as **Came in** instead. A
+group money arrives through is not a thing to budget a cost for, and the
+alternative was excluding each of its categories by hand.
+
+That split is doing real work beyond tidiness. A group's figure in bms is
+already spending less income, so a salary group costs *less than nothing*;
+counting it as income **and** as part of the spending would add it once and
+subtract it again as a negative, inflating profit by half as much again. A
+group is therefore on one side of the subtraction or the other, never both —
+which is also why the chart says so plainly when no income groups have been
+named, instead of drawing a loss every month and letting you believe it.
+
+A month nobody planned leaves a **gap** in the planned line rather than a dot
+at zero: not predicting and predicting break-even are different things. What
+actually happened is drawn either way. The chart **starts** at the month shown
+above it and reads forward — a budget is about what is coming, so a plan for
+next March belongs beside the one for this one — over 1, 3, 6, 9, 12 or 24
+months, that first one included. Stepping the month moves the whole run.
+Totals for it sit above the chart.
+
 ### The filters
 
-Category, currency and bank are lists you pick from: click the field, the list
-drops down, click a value and it becomes a chip. Click again for the next one —
-several values read as *any of these*, so "groceries or restaurants, in euros
-or dong" is one question. `×` takes a chip off. Direction is a switch, since
-any, expense and income are all of them.
+Category, group, currency and bank are lists you pick from: click the field,
+the list drops down, click a value and it becomes a chip. Click again for the
+next one — several values read as *any of these*, so "groceries or
+restaurants, in euros or dong" is one question. `×` takes a chip off.
+Direction is a switch, since any, expense and income are all of them.
+
+**Group** asks about a membership rather than a word on the row, so one chip
+stands for every category in the group — which is the point of having groups.
+It narrows the ledger and the report alike, whichever way the report is
+grouped. A row whose category is in no group is not in a group, so asking for
+one leaves it out, the same way asking for a category leaves out the
+uncategorised. On the command line it is `--group`, repeatable.
 
 **Period** is one field rather than two dates. It opens on the periods people
 actually ask for — this month, last month, the last 30 days, this year, all
@@ -926,7 +1037,7 @@ so these rows arrive for the import to ask about.
 ## Development
 
 ```sh
-cargo test --workspace          # 363 tests: unit, sample-file and end-to-end
+cargo test --workspace          # 388 tests: unit, sample-file and end-to-end
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 cargo doc --workspace --no-deps
