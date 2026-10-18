@@ -15,11 +15,13 @@ use crate::ports::{
     SummaryRow,
 };
 
-/// The setting naming the currency a report is totalled in.
+/// The setting naming the currency the accounts are kept in.
 ///
-/// Named here because this is where it is read: the web layer only passes it
-/// through, and the key is not a detail of any one front door.
-pub const REPORT_CURRENCY: &str = "report_currency";
+/// Reports are totalled in it and budgets are compared in it, which is why it
+/// is not called the report's any more. Named here because this is where it
+/// is read: the web layer only passes it through, and the key is not a detail
+/// of any one front door.
+pub const MAIN_CURRENCY: &str = "main_currency";
 
 /// Failure to read rates in.
 #[derive(Debug, Error)]
@@ -265,7 +267,7 @@ impl<'a> ApproximateTotal<'a> {
     ///
     /// Returns [`RepositoryError`] on backend failure.
     pub fn chosen(settings: &dyn SettingsRepository) -> Result<Option<Currency>, RepositoryError> {
-        let Some(code) = settings.setting(REPORT_CURRENCY)? else {
+        let Some(code) = settings.setting(MAIN_CURRENCY)? else {
             return Ok(None);
         };
         // A code stored by an older build, or edited by hand, is not worth an
@@ -718,7 +720,7 @@ mod tests {
 
         assert_eq!(ApproximateTotal::chosen(&settings).expect("readable"), None);
         settings
-            .set_setting(REPORT_CURRENCY, Some("eur"))
+            .set_setting(MAIN_CURRENCY, Some("eur"))
             .expect("storable");
         assert_eq!(
             ApproximateTotal::chosen(&settings).expect("readable"),
@@ -727,7 +729,7 @@ mod tests {
         );
         // Nonsense in the setting is not worth failing every report over.
         settings
-            .set_setting(REPORT_CURRENCY, Some("not a currency"))
+            .set_setting(MAIN_CURRENCY, Some("not a currency"))
             .expect("storable");
         assert_eq!(ApproximateTotal::chosen(&settings).expect("readable"), None);
     }

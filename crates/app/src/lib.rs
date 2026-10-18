@@ -5,6 +5,7 @@
 //! so the same [`import::ImportStatements`] runs against SQLite in production
 //! and against in-memory stubs in tests.
 
+pub mod budget;
 pub mod categorize;
 pub mod import;
 pub mod maintain;
@@ -15,6 +16,10 @@ pub mod review;
 #[cfg(test)]
 pub(crate) mod testing;
 
+pub use budget::{
+    BUDGET_EXCLUDE, BudgetLine, BudgetMonth, BudgetsError, GroupEntry, ManageBudget, ManageGroups,
+    ReadBudget,
+};
 pub use categorize::{
     CategorizationError, CategorizeTransactions, CategoryOutcome, ManageRules, PinCategory,
     PinChange, RuleChange, UnreviewedLabel,
@@ -25,18 +30,16 @@ pub use import::{
 };
 pub use maintain::{AddTransaction, BackupDatabase, EditTransaction, Entry, EntryError};
 pub use ports::{
-    BackupRepository, CategoryAnswer, CategoryPrompt, CategoryRequest, CategoryRuleRepository,
-    CategoryUsage, CategoryVocabularyRepository, DescriptionUsage, ExchangeRateRepository,
-    LabelDecision, LabelReview, ParseError, ParsedStatement, ProgressReporter, PromptError,
-    RateSource, RateSourceError, ReaderError, RepositoryError, RequestContext, SaveOutcome,
-    SettingsRepository, SilentProgress, SilentPrompt, SkippedRecord, StatementParser,
-    StatementReader, SummaryDimension, SummaryQuery, SummaryRow, TransactionQuery,
-    TransactionRepository,
+    BackupRepository, BudgetRepository, CategoryAnswer, CategoryGroupRepository, CategoryPrompt,
+    CategoryRequest, CategoryRuleRepository, CategoryUsage, CategoryVocabularyRepository,
+    DescriptionUsage, ExchangeRateRepository, LabelDecision, LabelReview, ParseError,
+    ParsedStatement, ProgressReporter, PromptError, RateSource, RateSourceError, ReaderError,
+    RepositoryError, RequestContext, SaveOutcome, SettingsRepository, SilentProgress, SilentPrompt,
+    SkippedRecord, StatementParser, StatementReader, SummaryDimension, SummaryQuery, SummaryRow,
+    TransactionQuery, TransactionRepository,
 };
 pub use query::{QueryTransactions, SummaryReport};
-pub use rates::{
-    ApproximateTotal, Approximation, LoadRates, REPORT_CURRENCY, RateLoad, RatesError,
-};
+pub use rates::{ApproximateTotal, Approximation, LoadRates, MAIN_CURRENCY, RateLoad, RatesError};
 pub use review::{
     CategoryRemoval, CategoryRename, LabelGroup, RelabelChange, Removal, Renaming,
     ReviewCategories, ReviewOutcome, VocabularyEntry, VocabularyReport,

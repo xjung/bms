@@ -44,6 +44,9 @@
         <button type="button" class="tab" data-view="report" data-i18n="nav.report">
           Report
         </button>
+        <button type="button" class="tab" data-view="budget" data-i18n="nav.budget">
+          Budget
+        </button>
         <button type="button" class="tab" data-view="categories" data-i18n="nav.categories">
           Categories
         </button>
@@ -129,10 +132,10 @@
         <h2 id="settings-title" data-i18n="settings.title">Settings</h2>
         <div class="field">
           <label for="settings-currency">
-            <span data-i18n="settings.currency">Total reports in</span>
+            <span data-i18n="settings.currency">Main currency</span>
             <small data-i18n="settings.currencyHint">
-              one currency for the whole report, at the rates you load; leave
-              empty for none
+              what the report's one approximate total and the whole Budget page
+              are counted in, at the rates you load; leave empty for neither
             </small>
           </label>
           <input
@@ -530,6 +533,114 @@
         </div>
       </section>
 
+      <!-- The budget: one month at a time, because a month is the unit people
+           plan in. The plan is typed on the left and what happened is drawn
+           beside it; the figures are kept in the currency they were typed in,
+           so changing the main currency converts nothing. -->
+      <section id="view-budget" class="view" hidden aria-label="Budget">
+        <div class="view-head">
+          <h1 data-i18n="nav.budget">Budget</h1>
+          <div class="month-step">
+            <button type="button" id="month-back" class="chip" aria-label="Earlier">
+              &lsaquo;
+            </button>
+            <span id="month-name" class="month-name"></span>
+            <button type="button" id="month-on" class="chip" aria-label="Later">
+              &rsaquo;
+            </button>
+          </div>
+        </div>
+        <p class="note" id="budget-note" data-i18n="budget.note">
+          Plan what a group of categories should cost this month. What you type
+          is kept in the currency you typed it in, and what came back is taken
+          off what went out.
+        </p>
+
+        <div id="budget-nothing" class="empty-note" hidden data-i18n="budget.noCurrency">
+          Choose a main currency in Settings first: a budget is planned in one.
+        </div>
+
+        <div id="budget-figures" hidden>
+          <div class="totals" id="budget-totals"></div>
+
+          <div class="budget-chart" id="budget-chart"></div>
+
+          <!-- Categories the plan ignores: a transfer between your own
+               accounts is spending to the ledger and noise to a budget. Kept
+               in the database beside the main currency, so it is the same
+               wherever the page is opened. -->
+          <div class="field budget-exclude">
+            <label for="pick-budget-exclude">
+              <span data-i18n="budget.exclude">Leave out</span>
+              <small data-i18n="budget.excludeHint">
+                categories the plan ignores, here and in the chart
+              </small>
+            </label>
+            <div class="picker">
+              <input
+                type="text"
+                id="pick-budget-exclude"
+                autocomplete="off"
+                role="combobox"
+                aria-expanded="false"
+                aria-controls="options-budget-exclude"
+              />
+              <ul class="options" id="options-budget-exclude" role="listbox" hidden></ul>
+            </div>
+            <ul class="chips" id="chips-budget-exclude" aria-label="Excluded categories"></ul>
+          </div>
+
+          <form id="budget-form" class="inline-form">
+            <div class="field">
+              <label for="budget-group" data-i18n="groups.group">Group</label>
+              <input
+                type="text"
+                id="budget-group"
+                required
+                list="known-groups"
+                autocomplete="off"
+                placeholder="Еда вне дома"
+              />
+            </div>
+            <div class="field">
+              <label for="budget-amount">
+                <span data-i18n="budget.amount">Planned</span>
+                <small id="budget-currency" class="muted"></small>
+              </label>
+              <input type="text" id="budget-amount" required placeholder="25 000" />
+            </div>
+            <div class="field field--actions">
+              <button type="submit" id="budget-save" data-i18n="budget.save">Plan it</button>
+            </div>
+            <div class="field field--actions">
+              <button
+                type="button"
+                id="budget-copy"
+                class="secondary outline"
+                data-i18n="budget.copy"
+              >
+                Copy last month
+              </button>
+            </div>
+          </form>
+
+          <div class="scroller">
+            <table class="table--wrapping">
+              <thead>
+                <tr>
+                  <th scope="col" data-i18n="groups.group">Group</th>
+                  <th scope="col" class="right" data-i18n="budget.amount">Planned</th>
+                  <th scope="col" class="right" data-i18n="budget.spent">Spent</th>
+                  <th scope="col" class="right" data-i18n="budget.left">Left</th>
+                  <th scope="col" class="right" data-i18n="forget">Forget</th>
+                </tr>
+              </thead>
+              <tbody id="budget-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <section id="view-categories" class="view" hidden aria-label="Categories">
         <div class="view-head">
           <h1 data-i18n="nav.categories">Categories</h1>
@@ -552,127 +663,202 @@
             >
               Rules
             </button>
+            <button
+              type="button"
+              class="chip"
+              data-panel="groups"
+              aria-pressed="false"
+              data-i18n="nav.groups"
+            >
+              Groups
+            </button>
           </div>
         </div>
 
         <div id="panel-vocabulary" class="panel">
           <p class="count count--panel" id="categories-count"></p>
-        <p class="note" data-i18n="categories.note">
-          Renaming a category onto one you already have merges the two.
-        </p>
-        <form id="rename-form" class="inline-form">
-          <div class="field">
-            <label for="rename-from" data-i18n="categories.from">Category or label</label>
-            <input
-              type="text"
-              id="rename-from"
-              required
-              list="known-categories"
-              placeholder="Супермаркеты"
-            />
+          <p class="note" data-i18n="categories.note">
+            Renaming a category onto one you already have merges the two.
+          </p>
+          <form id="rename-form" class="inline-form">
+            <div class="field">
+              <label for="rename-from" data-i18n="categories.from">Category or label</label>
+              <input
+                type="text"
+                id="rename-from"
+                required
+                list="known-categories"
+                placeholder="Супермаркеты"
+              />
+            </div>
+            <div class="field">
+              <label for="rename-to" data-i18n="categories.to">Becomes</label>
+              <input type="text" id="rename-to" required placeholder="Продукты" />
+            </div>
+            <div class="field field--actions">
+              <button type="submit" data-i18n="categories.rename">Rename</button>
+            </div>
+          </form>
+          <div class="scroller">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col" data-i18n="column.category">Category</th>
+                  <th scope="col" class="right" data-i18n="column.transactions">Transactions</th>
+                  <th scope="col" class="right" data-i18n="column.labels">Labels</th>
+                  <th scope="col" class="right" data-i18n="forget">Forget</th>
+                </tr>
+              </thead>
+              <tbody id="categories-body"></tbody>
+            </table>
           </div>
-          <div class="field">
-            <label for="rename-to" data-i18n="categories.to">Becomes</label>
-            <input type="text" id="rename-to" required placeholder="Продукты" />
+          <div class="view-head view-head--section">
+            <h2 class="section" data-i18n="categories.waiting">Waiting for review</h2>
+            <button type="button" id="start-review" class="primary" data-i18n="review.start">
+              Sort these out
+            </button>
           </div>
-          <div class="field field--actions">
-            <button type="submit" data-i18n="categories.rename">Rename</button>
+          <p class="note" data-i18n="categories.waitingNote">
+            Click a label to put it in the box above.
+          </p>
+          <div class="scroller">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col" data-i18n="column.label">Label</th>
+                  <th scope="col" data-i18n="column.alsoSpelled">Also spelled</th>
+                  <th scope="col" class="right" data-i18n="column.transactions">Transactions</th>
+                </tr>
+              </thead>
+              <tbody id="unreviewed-body"></tbody>
+            </table>
           </div>
-        </form>
-        <div class="scroller">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col" data-i18n="column.category">Category</th>
-                <th scope="col" class="right" data-i18n="column.transactions">Transactions</th>
-                <th scope="col" class="right" data-i18n="column.labels">Labels</th>
-                <th scope="col" class="right" data-i18n="forget">Forget</th>
-              </tr>
-            </thead>
-            <tbody id="categories-body"></tbody>
-          </table>
-        </div>
-        <div class="view-head view-head--section">
-          <h2 class="section" data-i18n="categories.waiting">Waiting for review</h2>
-          <button type="button" id="start-review" class="primary" data-i18n="review.start">
-            Sort these out
-          </button>
-        </div>
-        <p class="note" data-i18n="categories.waitingNote">
-          Click a label to put it in the box above.
-        </p>
-        <div class="scroller">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col" data-i18n="column.label">Label</th>
-                <th scope="col" data-i18n="column.alsoSpelled">Also spelled</th>
-                <th scope="col" class="right" data-i18n="column.transactions">Transactions</th>
-              </tr>
-            </thead>
-            <tbody id="unreviewed-body"></tbody>
-          </table>
-        </div>
         </div>
 
         <div id="panel-rules" class="panel" hidden>
-        <div class="view-head view-head--section">
-          <h2 class="section" data-i18n="nav.rules">Rules</h2>
-          <p class="count" id="rules-count"></p>
-        </div>
-        <p class="note" data-i18n="rules.note">
-          A rule decides the category for one description, now and in future.
-        </p>
-        <form id="rule-form" class="inline-form">
-          <div class="field field--wide">
-            <label for="rule-description" data-i18n="rules.description">
-              Description or condition
-            </label>
-            <input
-              type="text"
-              id="rule-description"
-              required
-              spellcheck="false"
-              placeholder="description like &quot;Uber\*.*&quot; and amount > 200000"
-            />
+          <div class="view-head view-head--section">
+            <h2 class="section" data-i18n="nav.rules">Rules</h2>
+            <p class="count" id="rules-count"></p>
           </div>
-          <div class="field">
-            <label for="rule-category" data-i18n="column.category">Category</label>
-            <input
-              type="text"
-              id="rule-category"
-              required
-              list="known-categories"
-              placeholder="Такси"
-            />
+          <p class="note" data-i18n="rules.note">
+            A rule decides the category for one description, now and in future.
+          </p>
+          <form id="rule-form" class="inline-form">
+            <div class="field field--wide">
+              <label for="rule-description" data-i18n="rules.description">
+                Description or condition
+              </label>
+              <input
+                type="text"
+                id="rule-description"
+                required
+                spellcheck="false"
+                placeholder="description like &quot;Uber\*.*&quot; and amount > 200000"
+              />
+            </div>
+            <div class="field">
+              <label for="rule-category" data-i18n="column.category">Category</label>
+              <input
+                type="text"
+                id="rule-category"
+                required
+                list="known-categories"
+                placeholder="Такси"
+              />
+            </div>
+            <div class="field field--check">
+              <label for="rule-condition">
+                <input type="checkbox" id="rule-condition" />
+                <span data-i18n="rules.condition">This is a condition</span>
+                <small data-i18n="rules.conditionHint">
+                  a sentence about a transaction; see About
+                </small>
+              </label>
+            </div>
+            <div class="field field--actions">
+              <button type="submit" data-i18n="rules.save">Save rule</button>
+            </div>
+          </form>
+          <div class="scroller">
+            <table class="table--wrapping">
+              <thead>
+                <tr>
+                  <th scope="col" data-i18n="column.description">Description</th>
+                  <th scope="col" data-i18n="column.category">Category</th>
+                  <th scope="col" data-i18n="column.matches">Matches</th>
+                  <th scope="col" class="right" data-i18n="forget">Forget</th>
+                </tr>
+              </thead>
+              <tbody id="rules-body"></tbody>
+            </table>
           </div>
-          <div class="field field--check">
-            <label for="rule-condition">
-              <input type="checkbox" id="rule-condition" />
-              <span data-i18n="rules.condition">This is a condition</span>
-              <small data-i18n="rules.conditionHint">
-                a sentence about a transaction; see About
-              </small>
-            </label>
-          </div>
-          <div class="field field--actions">
-            <button type="submit" data-i18n="rules.save">Save rule</button>
-          </div>
-        </form>
-        <div class="scroller">
-          <table class="table--wrapping">
-            <thead>
-              <tr>
-                <th scope="col" data-i18n="column.description">Description</th>
-                <th scope="col" data-i18n="column.category">Category</th>
-                <th scope="col" data-i18n="column.matches">Matches</th>
-                <th scope="col" class="right" data-i18n="forget">Forget</th>
-              </tr>
-            </thead>
-            <tbody id="rules-body"></tbody>
-          </table>
         </div>
 
+        <!-- Groups are what the budget is made of: a plan is set on a group,
+             never on a single category. They live here because what belongs
+             with what is a question about categories. -->
+        <div id="panel-groups" class="panel" hidden>
+          <div class="view-head view-head--section">
+            <h2 class="section" data-i18n="nav.groups">Groups</h2>
+            <p class="count" id="groups-count"></p>
+          </div>
+          <p class="note" data-i18n="groups.note">
+            A group is a few categories planned together, and the Budget page
+            is made of groups. A category belongs to one group at a time, so
+            the box below offers only the ones still in none: to move a
+            category, take it off its group with the &times; and pick it again.
+          </p>
+          <form id="group-form" class="inline-form">
+            <!-- Several categories at once: a group is almost never one
+                 category, and adding them one submit at a time was the chore
+                 that made grouping not worth doing. -->
+            <div class="field field--wide">
+              <label for="pick-group-categories">
+                <span data-i18n="groups.categories">Categories</span>
+                <small data-i18n="groups.categoriesHint">
+                  as many as belong together; only those in no group yet
+                </small>
+              </label>
+              <div class="picker">
+                <input
+                  type="text"
+                  id="pick-group-categories"
+                  autocomplete="off"
+                  role="combobox"
+                  aria-expanded="false"
+                  aria-controls="options-group-categories"
+                />
+                <ul class="options" id="options-group-categories" role="listbox" hidden></ul>
+              </div>
+              <ul class="chips" id="chips-group-categories" aria-label="Chosen categories"></ul>
+            </div>
+            <div class="field">
+              <label for="group-name" data-i18n="groups.group">Group</label>
+              <input
+                type="text"
+                id="group-name"
+                required
+                list="known-groups"
+                autocomplete="off"
+                placeholder="Еда вне дома"
+              />
+            </div>
+            <div class="field field--actions">
+              <button type="submit" data-i18n="groups.save">Put it in</button>
+            </div>
+          </form>
+          <div class="scroller">
+            <table class="table--wrapping">
+              <thead>
+                <tr>
+                  <th scope="col" data-i18n="groups.group">Group</th>
+                  <th scope="col" data-i18n="groups.members">Categories</th>
+                  <th scope="col" class="right" data-i18n="categories.rename">Rename</th>
+                </tr>
+              </thead>
+              <tbody id="groups-body"></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -736,7 +922,7 @@
               are description, amount, currency, bank, category, type, city, mcc
               and direction. The comparisons are =, !=, &lt;, &lt;=, &gt;, &gt;=,
               like, in and not in; "in" takes a list in brackets, and "like"
-              takes a pattern, which is explained just below.
+              takes a pattern, which is explained below.
             </p>
             <p data-i18n="faq.conditionC">
               Amount is the sum the merchant charged, in the currency they
@@ -745,9 +931,9 @@
               not got matches nothing — a row with no city is neither inside nor
               outside a condition about cities.
             </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.pattern">How do I write a pattern for "like"?</summary>
+            <h3 class="faq-sub" data-i18n="faq.pattern">
+              Writing a pattern for "like"
+            </h3>
             <p data-i18n="faq.patternA">
               A pattern describes the <em>whole</em> value, the way = and in
               do — not a piece of it. <code>description like "Uber"</code> is
@@ -935,6 +1121,58 @@
             </p>
           </details>
           <details>
+            <summary data-i18n="faq.budget">How does the budget work?</summary>
+            <p data-i18n="faq.budgetA">
+              A plan is made on a <em>group</em>, never on a single category.
+              Nobody budgets cafés and restaurants and deliveries apart; they
+              budget eating out. Put the categories together under Categories
+              &rarr; Groups, then pick a month here and plan what each group
+              should cost. You need not plan every group — one you leave out
+              simply has no line to stay under — and whatever belongs to no
+              group at all is totalled on its own, because money going
+              somewhere you never meant to plan for is worth seeing.
+            </p>
+            <p data-i18n="faq.budgetC">
+              What a group cost is its spending less whatever came back:
+              10 000 on dinners and 1 000 returned by a friend is 9 000. A
+              group that took in more than it spent costs less than nothing,
+              and its figure is negative — so a plan may be negative too, for
+              a group you expect to be <em>paid</em> through. Its bar then
+              turns green when you are paid more than you planned on, and red
+              when you are paid less. Categories that are only noise to a plan
+              — a transfer between your own accounts, say — go in
+              <em>Leave out</em>, which is kept in the database beside the
+              main currency rather than in this browser.
+            </p>
+            <p data-i18n="faq.budgetB">
+              A plan is kept in the currency you typed it in. Changing the
+              main currency in Settings converts nothing and loses nothing:
+              last March still says what you decided last March, and the
+              Budget page converts it to compare, marking the figure with
+              <code>≈</code> as the report does. Comparing against spending in
+              another currency needs rates loaded, and the page says which
+              day's it used.
+            </p>
+          </details>
+          <details>
+            <summary data-i18n="faq.group">What is a group?</summary>
+            <p data-i18n="faq.groupA">
+              A few categories planned together, and the only thing the Budget
+              page plans. A category belongs to one group at a time, which is
+              why the form offers only the categories that are in no group
+              yet; to move one, take it off its group with the &times; beside
+              it and pick it again. Renaming a group onto one that already
+              exists merges the two — the categories join, and what was
+              planned for each month is added together, because the spending
+              is being added together too.
+            </p>
+            <p data-i18n="faq.groupB">
+              Groups live under Categories because what belongs with what is a
+              question about categories. Renaming or merging a category on
+              that page keeps it in its group; forgetting one takes it out.
+            </p>
+          </details>
+          <details>
             <summary data-i18n="faq.rates">What does Load rates read?</summary>
             <p data-i18n="faq.ratesA">
               One reading a week across the period you give it, and one more
@@ -1022,6 +1260,7 @@
     <datalist id="known-categories"></datalist>
     <datalist id="known-sources"></datalist>
     <datalist id="known-currencies"></datalist>
+    <datalist id="known-groups"></datalist>
     <script src="/app.js" defer></script>
   </body>
 </html>

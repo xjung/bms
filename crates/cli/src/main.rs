@@ -147,7 +147,7 @@ fn summary(repository: &dyn TransactionRepository, args: SummaryArgs) -> Result<
 /// review is asked for with nobody able to answer.
 fn categories(store: &SqliteStore, command: CategoriesCommand) -> Result<()> {
     let prompt = TerminalCategoryPrompt::new();
-    let review = ReviewCategories::new(store, store, store, &prompt);
+    let review = ReviewCategories::new(store, store, store, store, &prompt);
     match command {
         CategoriesCommand::List => {
             output::print_vocabulary(&review.report().context("reading the vocabulary")?);

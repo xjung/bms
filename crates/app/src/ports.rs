@@ -8,8 +8,8 @@
 use std::path::Path;
 
 use bms_domain::{
-    Category, CategoryAlias, CategoryRule, Currency, ExchangeRate, Fingerprint, Matching, Money,
-    RateTable, Source, Transaction, TransactionKind,
+    Budget, Category, CategoryAlias, CategoryGroup, CategoryRule, Currency, ExchangeRate,
+    Fingerprint, Matching, Money, Month, RateTable, Source, Transaction, TransactionKind,
 };
 use thiserror::Error;
 use time::{Date, PrimitiveDateTime};
@@ -692,6 +692,93 @@ pub trait ExchangeRateRepository: Send + Sync {
         quote: Currency,
         on: Date,
     ) -> Result<Option<(ExchangeRate, Date)>, RepositoryError>;
+}
+
+/// Persistence port for which categories are grouped together.
+///
+/// A group is nothing but its members: it exists because categories are in
+/// it, and stops existing when the last one leaves. A category is in at most
+/// one group, which is what lets a group's spending be added up without
+/// counting a payment twice.
+pub trait CategoryGroupRepository: Send + Sync {
+    /// Every membership stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure or a corrupt row.
+    fn groups(&self) -> Result<Vec<CategoryGroup>, RepositoryError>;
+
+    /// Put a category in a group, taking it out of whichever it was in.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure.
+    fn assign(&self, member: &CategoryGroup) -> Result<(), RepositoryError>;
+
+    /// Take a category out of its group, reporting whether it was in one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure.
+    fn unassign(&self, category: &str) -> Result<bool, RepositoryError>;
+
+    /// Rename a group, merging it into `to` if that one exists. Returns how
+    /// many memberships moved.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure.
+    fn rename_group(&self, from: &str, to: &str) -> Result<usize, RepositoryError>;
+
+    /// Rewrite memberships of `alias`'s label to name its category instead.
+    ///
+    /// A renamed category keeps its place in its group; a merge leaves one
+    /// membership where there were two. Returns how many rows changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure.
+    fn regroup(&self, alias: &CategoryAlias) -> Result<usize, RepositoryError>;
+}
+
+/// Persistence port for what a month was meant to cost.
+pub trait BudgetRepository: Send + Sync {
+    /// Every budget planned for `month`, by group.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure or a corrupt row.
+    fn budgets(&self, month: Month) -> Result<Vec<Budget>, RepositoryError>;
+
+    /// Store `budget`, replacing whatever was planned for that month and
+    /// category.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure.
+    fn set_budget(&self, budget: &Budget) -> Result<(), RepositoryError>;
+
+    /// Forget what was planned for one group in one month, reporting whether
+    /// anything was.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure.
+    fn remove_budget(&self, month: Month, group: &str) -> Result<bool, RepositoryError>;
+
+    /// Move every budget of the group `from` onto the group `to`, adding the
+    /// two together where both are planned for the same month.
+    ///
+    /// A renamed group takes its plans with it; a merge adds what was planned
+    /// for each side, because the spending is being added too. Returns how
+    /// many budgets moved.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure, and on two budgets
+    /// for the same month planned in different currencies — adding those
+    /// would mean inventing a rate.
+    fn rebudget(&self, from: &str, to: &str) -> Result<usize, RepositoryError>;
 }
 
 /// Persistence port for the handful of choices a person makes about the

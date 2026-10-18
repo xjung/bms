@@ -9,14 +9,15 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use bms_app::{
-    BackupRepository, CategoryRuleRepository, CategoryUsage, CategoryVocabularyRepository,
-    DescriptionUsage, ExchangeRateRepository, RepositoryError, SaveOutcome, SettingsRepository,
-    SummaryDimension, SummaryQuery, SummaryRow, TransactionQuery, TransactionRepository,
+    BackupRepository, BudgetRepository, CategoryGroupRepository, CategoryRuleRepository,
+    CategoryUsage, CategoryVocabularyRepository, DescriptionUsage, ExchangeRateRepository,
+    RepositoryError, SaveOutcome, SettingsRepository, SummaryDimension, SummaryQuery, SummaryRow,
+    TransactionQuery, TransactionRepository,
 };
 use bms_domain::{
-    Category, CategoryAlias, CategoryRule, Condition, Currency, ExchangeRate, Facts, Fingerprint,
-    Matching, Mcc, Money, RateTable, Source, Transaction, TransactionKind, datetime, label_key,
-    rate,
+    Budget, Category, CategoryAlias, CategoryGroup, CategoryRule, Condition, Currency,
+    ExchangeRate, Facts, Fingerprint, Matching, Mcc, Money, Month, RateTable, Source, Transaction,
+    TransactionKind, datetime, label_key, rate,
 };
 use rusqlite::functions::FunctionFlags;
 use rusqlite::types::Value;
@@ -24,8 +25,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use time::Date;
 
 /// Migrations in order; the applied count is kept in `PRAGMA user_version`.
-const MIGRATIONS: [&str; 8] = [
+const MIGRATIONS: [&str; 10] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
+    SCHEMA_V9, SCHEMA_V10,
 ];
 
 /// Connection level settings.
@@ -190,6 +192,60 @@ CREATE TABLE exchange_rates (
 );
 CREATE INDEX exchange_rates_pair ON exchange_rates (base, quote, on_day);";
 
+/// Adds what a month was meant to cost, and renames the currency setting now
+/// that it is not only the report's.
+///
+/// A budget is keyed by month and folded category, the way a rule is keyed by
+/// its folded description; the spelling is kept beside the key so the page can
+/// show the category as it was approved. The amount keeps the currency it was
+/// typed in rather than the one reports are read in: a plan is a decision
+/// somebody made in a currency they were thinking in, and rewriting it at a
+/// rate would lose the round number they chose.
+const SCHEMA_V9: &str = "\
+CREATE TABLE budgets (
+    month        TEXT NOT NULL,
+    category_key TEXT NOT NULL,
+    category     TEXT NOT NULL,
+    amount_minor INTEGER NOT NULL,
+    currency     TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    PRIMARY KEY (month, category_key)
+);
+UPDATE settings SET key = 'main_currency' WHERE key = 'report_currency';";
+
+/// Groups the categories, and moves budgets onto groups.
+///
+/// A budget belongs to a group and never to a category: nobody plans
+/// `Рестораны` and `Кафе` apart, they plan eating out. v9 keyed a budget by
+/// category, which was the wrong unit, so the table is rebuilt — SQLite
+/// cannot alter a primary key — and the few rows v9 could have held are not
+/// carried over, because a category's budget is not a group's and inventing a
+/// group to hold it would be worse than starting again. v9 was only ever an
+/// unreleased step, so in practice there is nothing to carry.
+///
+/// `category_groups` is keyed by the category, which is what makes a category
+/// belong to one group at a time, and that in turn is what lets a group's
+/// spending be added up without counting a payment twice.
+const SCHEMA_V10: &str = "\
+DROP TABLE IF EXISTS budgets;
+CREATE TABLE budgets (
+    month        TEXT NOT NULL,
+    group_key    TEXT NOT NULL,
+    group_name   TEXT NOT NULL,
+    amount_minor INTEGER NOT NULL,
+    currency     TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    PRIMARY KEY (month, group_key)
+);
+CREATE TABLE category_groups (
+    category_key TEXT PRIMARY KEY,
+    category     TEXT NOT NULL,
+    group_key    TEXT NOT NULL,
+    group_name   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+);
+CREATE INDEX category_groups_group ON category_groups (group_key);";
+
 /// Insert that silently ignores a transaction already stored.
 /// A row written by an import carries neither flag; one put back by
 /// [`SqliteStore::replace`] keeps both, which is how an edited row stays
@@ -306,6 +362,57 @@ SET label = ?2, name_key = ?3, decided_at = datetime('now')";
 /// so the copy is consistent even while the page is being used, it folds the
 /// write-ahead log in, and it refuses to overwrite an existing file.
 const BACKUP: &str = "VACUUM INTO ?1";
+
+/// Every budget planned for one month.
+const SELECT_BUDGETS: &str = "\
+SELECT group_name, amount_minor, currency FROM budgets
+WHERE month = ?1 ORDER BY group_name";
+
+/// Plan a figure, replacing whatever that month and group held.
+const UPSERT_BUDGET: &str = "\
+INSERT INTO budgets (month, group_key, group_name, amount_minor, currency, updated_at)
+VALUES (?1, ?2, ?3, ?4, ?5, datetime('now'))
+ON CONFLICT (month, group_key) DO UPDATE SET
+    group_name = excluded.group_name,
+    amount_minor = excluded.amount_minor,
+    currency = excluded.currency,
+    updated_at = excluded.updated_at";
+
+/// Forget one month's plan for one group.
+const DELETE_BUDGET: &str = "DELETE FROM budgets WHERE month = ?1 AND group_key = ?2";
+
+/// Every budget filed under one group key, whatever month.
+const SELECT_BUDGETS_OF: &str = "\
+SELECT month, group_name, amount_minor, currency FROM budgets
+WHERE group_key = ?1 ORDER BY month";
+
+/// Every group membership.
+const SELECT_GROUPS: &str = "\
+SELECT group_name, category FROM category_groups ORDER BY group_name, category";
+
+/// Put a category in a group, taking it out of whichever it was in.
+const UPSERT_GROUP: &str = "\
+INSERT INTO category_groups (category_key, category, group_key, group_name, updated_at)
+VALUES (?1, ?2, ?3, ?4, datetime('now'))
+ON CONFLICT (category_key) DO UPDATE SET
+    category = excluded.category,
+    group_key = excluded.group_key,
+    group_name = excluded.group_name,
+    updated_at = excluded.updated_at";
+
+/// Take a category out of its group.
+const DELETE_GROUP: &str = "DELETE FROM category_groups WHERE category_key = ?1";
+
+/// Rename a group, which is a rewrite of every membership naming it.
+const RENAME_GROUP: &str = "\
+UPDATE category_groups SET group_key = ?1, group_name = ?2, updated_at = datetime('now')
+WHERE group_key = ?3";
+
+/// Point the memberships of one category key at another.
+const REGROUP: &str = "\
+UPDATE OR REPLACE category_groups
+SET category_key = ?1, category = ?2, updated_at = datetime('now')
+WHERE category_key = ?3";
 
 /// Read one setting.
 const SELECT_SETTING: &str = "SELECT value FROM settings WHERE key = ?1";
@@ -795,6 +902,217 @@ impl BackupRepository for SqliteStore {
     }
 }
 
+impl CategoryGroupRepository for SqliteStore {
+    fn groups(&self) -> Result<Vec<CategoryGroup>, RepositoryError> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare_cached(SELECT_GROUPS).map_err(backend)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(backend)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(backend)?;
+        rows.into_iter()
+            .map(|(group, category)| CategoryGroup::new(&group, &category).map_err(corrupt))
+            .collect()
+    }
+
+    fn assign(&self, member: &CategoryGroup) -> Result<(), RepositoryError> {
+        let connection = self.lock()?;
+        connection
+            .prepare_cached(UPSERT_GROUP)
+            .map_err(backend)?
+            .execute(params![
+                member.category_key(),
+                member.category(),
+                member.group_key(),
+                member.group()
+            ])
+            .map_err(backend)?;
+        Ok(())
+    }
+
+    fn unassign(&self, category: &str) -> Result<bool, RepositoryError> {
+        let connection = self.lock()?;
+        let removed = connection
+            .prepare_cached(DELETE_GROUP)
+            .map_err(backend)?
+            .execute(params![label_key(category)])
+            .map_err(backend)?;
+        Ok(removed > 0)
+    }
+
+    fn rename_group(&self, from: &str, to: &str) -> Result<usize, RepositoryError> {
+        let (from_key, to_key) = (label_key(from), label_key(to));
+        if from_key == to_key {
+            return Ok(0);
+        }
+        let connection = self.lock()?;
+        // Renamed onto a group that exists, the two become one, and the
+        // spelling already stored is the one that stays.
+        let named: Option<String> = connection
+            .prepare_cached("SELECT group_name FROM category_groups WHERE group_key = ?1 LIMIT 1")
+            .map_err(backend)?
+            .query_one(params![to_key], |row| row.get(0))
+            .optional()
+            .map_err(backend)?;
+        let moved = connection
+            .prepare_cached(RENAME_GROUP)
+            .map_err(backend)?
+            .execute(params![
+                to_key,
+                named.as_deref().unwrap_or(to.trim()),
+                from_key
+            ])
+            .map_err(backend)?;
+        Ok(moved)
+    }
+
+    fn regroup(&self, alias: &CategoryAlias) -> Result<usize, RepositoryError> {
+        let (from, to) = (alias.key(), label_key(alias.category()));
+        if from == to {
+            return Ok(0);
+        }
+        let connection = self.lock()?;
+        // `OR REPLACE` because a merge can bring two categories onto one key,
+        // and the primary key is what holds "one category, one group".
+        let moved = connection
+            .prepare_cached(REGROUP)
+            .map_err(backend)?
+            .execute(params![to, alias.category(), from])
+            .map_err(backend)?;
+        Ok(moved)
+    }
+}
+
+impl BudgetRepository for SqliteStore {
+    fn budgets(&self, month: Month) -> Result<Vec<Budget>, RepositoryError> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare_cached(SELECT_BUDGETS).map_err(backend)?;
+        let planned = statement
+            .query_map(params![month.to_string()], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(backend)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(backend)?;
+        planned
+            .into_iter()
+            .map(|(group, minor, code)| {
+                let currency = Currency::new(&code).map_err(corrupt)?;
+                Budget::new(month, &group, Money::from_minor_units(minor, currency))
+                    .map_err(corrupt)
+            })
+            .collect()
+    }
+
+    fn set_budget(&self, budget: &Budget) -> Result<(), RepositoryError> {
+        let connection = self.lock()?;
+        connection
+            .prepare_cached(UPSERT_BUDGET)
+            .map_err(backend)?
+            .execute(params![
+                budget.month().to_string(),
+                budget.key(),
+                budget.group(),
+                budget.amount().minor_units(),
+                budget.amount().currency().as_str()
+            ])
+            .map_err(backend)?;
+        Ok(())
+    }
+
+    fn remove_budget(&self, month: Month, group: &str) -> Result<bool, RepositoryError> {
+        let connection = self.lock()?;
+        let removed = connection
+            .prepare_cached(DELETE_BUDGET)
+            .map_err(backend)?
+            .execute(params![month.to_string(), label_key(group)])
+            .map_err(backend)?;
+        Ok(removed > 0)
+    }
+
+    fn rebudget(&self, from: &str, to: &str) -> Result<usize, RepositoryError> {
+        let (from_key, to_key) = (label_key(from), label_key(to));
+        if from_key == to_key {
+            return Ok(0);
+        }
+        // Read, merge, write, in one transaction: a merge adds two plans
+        // together and must not be able to lose one halfway through.
+        let mut connection = self.lock()?;
+        let moving = read_budgets_of(&connection, &from_key)?;
+        if moving.is_empty() {
+            return Ok(0);
+        }
+        let existing = read_budgets_of(&connection, &to_key)?;
+        let named = existing
+            .first()
+            .map_or_else(|| to.trim().to_owned(), |budget| budget.group().to_owned());
+        let written = connection.transaction().map_err(backend)?;
+        {
+            let mut delete = written.prepare_cached(DELETE_BUDGET).map_err(backend)?;
+            let mut upsert = written.prepare_cached(UPSERT_BUDGET).map_err(backend)?;
+            for budget in &moving {
+                let under = budget.under(&named);
+                let merged = match existing.iter().find(|kept| kept.month() == under.month()) {
+                    Some(kept) => kept.plus(&under).ok_or_else(|| {
+                        RepositoryError::Corrupt(format!(
+                            "budgets for {} are planned in two currencies, \
+                             which cannot be added without a rate",
+                            under.month()
+                        ))
+                    })?,
+                    None => under,
+                };
+                delete
+                    .execute(params![budget.month().to_string(), from_key])
+                    .map_err(backend)?;
+                upsert
+                    .execute(params![
+                        merged.month().to_string(),
+                        merged.key(),
+                        merged.group(),
+                        merged.amount().minor_units(),
+                        merged.amount().currency().as_str()
+                    ])
+                    .map_err(backend)?;
+            }
+        }
+        written.commit().map_err(backend)?;
+        Ok(moving.len())
+    }
+}
+
+/// Every budget filed under one group key.
+fn read_budgets_of(connection: &Connection, key: &str) -> Result<Vec<Budget>, RepositoryError> {
+    let mut statement = connection
+        .prepare_cached(SELECT_BUDGETS_OF)
+        .map_err(backend)?;
+    let rows = statement
+        .query_map(params![key], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })
+        .map_err(backend)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(backend)?;
+    rows.into_iter()
+        .map(|(month, group, minor, code)| {
+            let month = Month::parse(&month).map_err(corrupt)?;
+            let currency = Currency::new(&code).map_err(corrupt)?;
+            Budget::new(month, &group, Money::from_minor_units(minor, currency)).map_err(corrupt)
+        })
+        .collect()
+}
 impl SettingsRepository for SqliteStore {
     fn setting(&self, key: &str) -> Result<Option<String>, RepositoryError> {
         let connection = self.lock()?;

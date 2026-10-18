@@ -13,16 +13,16 @@ use axum::http::{HeaderValue, header};
 use axum::response::IntoResponse;
 use bms_adapters::{WorkbookXlsxParser, CardCsvParser, CurrencyApi, SheetXlsxParser, WalletCsvParser};
 use bms_app::{
-    AddTransaction, ApproximateTotal, Approximation, BackupDatabase, CategorizeTransactions,
-    DescriptionUsage, EditTransaction, Entry, EntryError, ImportReport, ImportStatements,
-    LoadRates, ManageRules, ParserRegistry, PinCategory, QueryTransactions, REPORT_CURRENCY,
-    RateSource, Removal, Renaming, ReviewCategories, SettingsRepository, SilentProgress,
-    SilentPrompt, SummaryDimension, SummaryQuery, SummaryReport, SummaryRow, TransactionQuery,
-    VocabularyReport,
+    AddTransaction, ApproximateTotal, Approximation, BUDGET_EXCLUDE, BackupDatabase, BudgetMonth,
+    CategorizeTransactions, DescriptionUsage, EditTransaction, Entry, EntryError, ImportReport,
+    ImportStatements, LoadRates, MAIN_CURRENCY, ManageBudget, ManageGroups, ManageRules,
+    ParserRegistry, PinCategory, QueryTransactions, RateSource, ReadBudget, Removal, Renaming,
+    ReviewCategories, SettingsRepository, SilentProgress, SilentPrompt, SummaryDimension,
+    SummaryQuery, SummaryReport, SummaryRow, TransactionQuery, VocabularyReport,
 };
 use bms_domain::{
-    CategoryRule, Currency, Matching, Mcc, Money, Source, Transaction, TransactionKind, datetime,
-    rate,
+    CategoryRule, Currency, Matching, Mcc, Money, Month, Source, Transaction, TransactionKind,
+    datetime, rate,
 };
 use serde::{Deserialize, Serialize};
 use time::macros::format_description;
@@ -701,8 +701,9 @@ pub struct MetaView {
     /// Every label a filter could name: approved categories and the labels
     /// still waiting for review.
     categories: Vec<String>,
-    /// The currency reports are totalled in, if one has been chosen.
-    report_currency: Option<String>,
+    /// The currency the accounts are kept in: what reports are totalled in
+    /// and what budgets are compared in, if one has been chosen.
+    main_currency: Option<String>,
     /// The site rates would be read from, so the page can name it in the
     /// question it asks before reading them.
     rate_site: String,
@@ -720,7 +721,8 @@ pub async fn meta(State(state): State<AppState>) -> Result<Json<MetaView>, AppEr
                 filter: TransactionQuery::default(),
                 group_by: SummaryDimension::Source,
             })?;
-            let vocabulary = ReviewCategories::new(store, store, store, &SilentPrompt).report()?;
+            let vocabulary =
+                ReviewCategories::new(store, store, store, store, &SilentPrompt).report()?;
             let mut categories: Vec<String> = vocabulary
                 .categories
                 .iter()
@@ -756,7 +758,7 @@ pub async fn meta(State(state): State<AppState>) -> Result<Json<MetaView>, AppEr
                     .map(|row| row.currency.to_string())
                     .collect(),
                 categories,
-                report_currency: ApproximateTotal::chosen(store)?
+                main_currency: ApproximateTotal::chosen(store)?
                     .map(|currency| currency.to_string()),
                 rate_site: CurrencyApi::new().site().to_owned(),
             })
@@ -836,11 +838,15 @@ pub async fn summary(
 /// The settings a person chooses about the program itself.
 #[derive(Debug, Deserialize)]
 pub struct SettingsBody {
-    /// Currency to total a report in, or `null` to total it in none.
-    report_currency: Option<String>,
+    /// Currency to keep the accounts in, or `null` to keep them in none.
+    main_currency: Option<String>,
 }
 
-/// Choose the currency reports are totalled in.
+/// Choose the currency the accounts are kept in.
+///
+/// Reports are totalled in it and budgets are compared in it. Budgets already
+/// planned are not touched: each holds the currency it was typed in, so
+/// changing this converts nothing and loses nothing.
 ///
 /// # Errors
 ///
@@ -852,7 +858,7 @@ pub async fn set_settings(
     // Blank and absent both mean "no total", which is what the empty option in
     // the picker sends.
     let chosen = body
-        .report_currency
+        .main_currency
         .as_deref()
         .map(str::trim)
         .filter(|code| !code.is_empty())
@@ -862,13 +868,415 @@ pub async fn set_settings(
     state
         .query(move |store| {
             store.set_setting(
-                REPORT_CURRENCY,
+                MAIN_CURRENCY,
                 chosen.as_ref().map(|currency| currency.as_str()),
             )?;
             Ok(())
         })
         .await?;
     meta(State(state)).await
+}
+
+/// One category's month: what was planned, and what it came to.
+#[derive(Debug, Serialize)]
+pub struct BudgetLineView {
+    /// The group, in its approved spelling.
+    group: String,
+    /// What was planned, in the currency it was planned in. `null` for a
+    /// group that was spent in without a plan.
+    planned: Option<MoneyView>,
+    /// That figure in the main currency, which is what the bar is drawn
+    /// against. `null` when no stored rate covers the two.
+    planned_converted: Option<MoneyView>,
+    /// What the group cost: spending less income, in the main currency.
+    spent: MoneyView,
+    /// Whether more was spent than planned.
+    over: bool,
+    /// Currencies this group was spent in that no rate covered.
+    missing: Vec<String>,
+}
+
+/// A month, planned against what happened.
+#[derive(Debug, Serialize)]
+pub struct BudgetView {
+    /// The month, `YYYY-MM`.
+    month: String,
+    /// The currency everything is compared in.
+    currency: String,
+    /// The groups, planned ones first and most overspent at the top.
+    lines: Vec<BudgetLineView>,
+    /// Everything planned, in the main currency.
+    planned: MoneyView,
+    /// Everything the groups cost, in the main currency.
+    spent: MoneyView,
+    /// What was spent in categories belonging to no group at all.
+    ungrouped: MoneyView,
+    /// The categories the budget page leaves out, as the setting holds them.
+    excluded: Vec<String>,
+    /// Every group there is, so the form can offer them.
+    groups: Vec<String>,
+    /// The day of the rates used, `YYYY-MM-DD`, if any were needed.
+    on: Option<String>,
+    /// Whether the month's last day is the day those rates are from.
+    exact: bool,
+    /// Whether anything here had to be converted to be compared.
+    converted: bool,
+}
+
+impl BudgetView {
+    /// Render a month, with what the form around it needs.
+    fn of(month: &BudgetMonth, excluded: Vec<String>, groups: Vec<String>) -> Self {
+        Self {
+            month: month.month.to_string(),
+            currency: month.currency.to_string(),
+            lines: month
+                .lines
+                .iter()
+                .map(|line| BudgetLineView {
+                    group: line.group.clone(),
+                    planned: line.planned.map(MoneyView::from),
+                    planned_converted: line.planned_converted.map(MoneyView::from),
+                    spent: MoneyView::from(line.spent),
+                    over: line.is_over(),
+                    missing: line.missing.iter().map(Currency::to_string).collect(),
+                })
+                .collect(),
+            planned: MoneyView::from(month.planned),
+            spent: MoneyView::from(month.spent),
+            ungrouped: MoneyView::from(month.ungrouped),
+            excluded,
+            groups,
+            on: month.on.map(rate::format_day),
+            exact: month.on.is_none_or(|on| on == month.month.last_day()),
+            converted: month.converted,
+        }
+    }
+}
+
+/// A month rendered with everything the page draws around it.
+///
+/// The groups and the exclusions are read beside the figures rather than from
+/// a route of their own: the page needs all three to draw one screen, and
+/// three requests to show one month is three chances to show a mismatched
+/// one.
+fn budget_view(
+    store: &bms_adapters::SqliteStore,
+    month: Month,
+    currency: Currency,
+) -> Result<BudgetView, AppError> {
+    let read = ReadBudget::new(store, store, store, store, store);
+    let reported = read.of(month, currency)?;
+    let excluded = store
+        .setting(BUDGET_EXCLUDE)?
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let groups = ManageGroups::new(store, store)
+        .report()?
+        .into_iter()
+        .map(|entry| entry.group)
+        .collect();
+    Ok(BudgetView::of(&reported, excluded, groups))
+}
+
+/// Which month to read.
+#[derive(Debug, Deserialize)]
+pub struct MonthParams {
+    /// The month, `YYYY-MM`. This one when absent.
+    month: Option<String>,
+}
+
+impl MonthParams {
+    /// The month asked for, or the one we are in.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::Request`] if the month is not a month.
+    fn month(&self, today: Date) -> Result<Month, AppError> {
+        match self.month.as_deref() {
+            Some(text) => Month::parse(text).map_err(|error| AppError::Request(error.to_string())),
+            None => Ok(Month::of(today)),
+        }
+    }
+}
+
+/// What a month was planned to cost, against what it cost.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if no main currency has been chosen, if the month is
+/// not a month, or if storage fails.
+pub async fn budget(
+    State(state): State<AppState>,
+    Query(params): Query<MonthParams>,
+) -> Result<Json<BudgetView>, AppError> {
+    let month = params.month(state.now().date())?;
+    let view = state
+        .query(move |store| {
+            let Some(currency) = ApproximateTotal::chosen(store)? else {
+                return Err(AppError::Request(
+                    "choose a main currency first; a budget is planned in one".to_owned(),
+                ));
+            };
+            budget_view(store, month, currency)
+        })
+        .await?;
+    Ok(Json(view))
+}
+
+/// A figure planned for one category.
+#[derive(Debug, Deserialize)]
+pub struct BudgetBody {
+    /// The month, `YYYY-MM`.
+    month: Option<String>,
+    /// The group it is planned for.
+    group: String,
+    /// How much. Negative for a group a person expects to be paid through.
+    /// Blank or absent forgets the plan.
+    amount: Option<String>,
+}
+
+/// Plan a figure for one group, or forget what was planned.
+///
+/// The figure is taken in the main currency and kept in it, whatever that is
+/// changed to later.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if no main currency has been chosen, if the month or
+/// the amount is unreadable, or if storage fails.
+pub async fn set_budget(
+    State(state): State<AppState>,
+    Json(body): Json<BudgetBody>,
+) -> Result<Json<BudgetView>, AppError> {
+    let today = state.now().date();
+    let month = MonthParams {
+        month: body.month.clone(),
+    }
+    .month(today)?;
+    // Owned, because the closure below outlives this body: a blank figure and
+    // no figure at all both mean "forget what was planned", which is what the
+    // page sends when the box is cleared.
+    let typed = body
+        .amount
+        .as_deref()
+        .map(str::trim)
+        .filter(|amount| !amount.is_empty())
+        .map(str::to_owned);
+    let view = state
+        .query(move |store| {
+            let Some(currency) = ApproximateTotal::chosen(store)? else {
+                return Err(AppError::Request(
+                    "choose a main currency first; a budget is planned in one".to_owned(),
+                ));
+            };
+            let manage = ManageBudget::new(store);
+            match typed {
+                Some(amount) => {
+                    let amount = Money::parse(&amount, currency)
+                        .map_err(|error| AppError::Request(error.to_string()))?;
+                    manage.set(month, &body.group, amount)?;
+                }
+                None => {
+                    manage.remove(month, &body.group)?;
+                }
+            }
+            budget_view(store, month, currency)
+        })
+        .await?;
+    Ok(Json(view))
+}
+
+/// Which month to copy a plan from.
+#[derive(Debug, Deserialize)]
+pub struct CopyBudgetBody {
+    /// The month to copy into, `YYYY-MM`.
+    month: Option<String>,
+}
+
+/// Copy the previous month's plan into this one, filling gaps only.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if no main currency has been chosen, if the month is
+/// not a month, or if storage fails.
+pub async fn copy_budget(
+    State(state): State<AppState>,
+    Json(body): Json<CopyBudgetBody>,
+) -> Result<Json<BudgetView>, AppError> {
+    let month = MonthParams { month: body.month }.month(state.now().date())?;
+    let view = state
+        .query(move |store| {
+            let Some(currency) = ApproximateTotal::chosen(store)? else {
+                return Err(AppError::Request(
+                    "choose a main currency first; a budget is planned in one".to_owned(),
+                ));
+            };
+            ManageBudget::new(store).copy(month.previous(), month)?;
+            budget_view(store, month, currency)
+        })
+        .await?;
+    Ok(Json(view))
+}
+
+/// One group and what is in it.
+#[derive(Debug, Serialize)]
+pub struct GroupView {
+    /// The group, in its approved spelling.
+    group: String,
+    /// The categories in it, sorted.
+    categories: Vec<String>,
+}
+
+/// Every group, with its categories.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if storage fails.
+pub async fn groups(State(state): State<AppState>) -> Result<Json<Vec<GroupView>>, AppError> {
+    let view = state
+        .query(|store| {
+            Ok(ManageGroups::new(store, store)
+                .report()?
+                .into_iter()
+                .map(|entry| GroupView {
+                    group: entry.group,
+                    categories: entry.categories,
+                })
+                .collect::<Vec<_>>())
+        })
+        .await?;
+    Ok(Json(view))
+}
+
+/// Which category goes in which group.
+#[derive(Debug, Deserialize)]
+pub struct GroupBody {
+    /// The group. Blank or absent takes the category out of its group.
+    group: Option<String>,
+    /// The category being placed.
+    category: String,
+}
+
+/// Put a category in a group, or take it out of the one it is in.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if either side is blank where it is needed, or
+/// storage fails.
+pub async fn set_group(
+    State(state): State<AppState>,
+    Json(body): Json<GroupBody>,
+) -> Result<Json<Vec<GroupView>>, AppError> {
+    let group = body
+        .group
+        .as_deref()
+        .map(str::trim)
+        .filter(|group| !group.is_empty())
+        .map(str::to_owned);
+    state
+        .query(move |store| {
+            let manage = ManageGroups::new(store, store);
+            match group {
+                Some(group) => {
+                    manage.assign(&group, &body.category)?;
+                }
+                None => {
+                    manage.unassign(&body.category)?;
+                }
+            }
+            Ok(())
+        })
+        .await?;
+    groups(State(state)).await
+}
+
+/// A group being renamed.
+#[derive(Debug, Deserialize)]
+pub struct RenameGroupBody {
+    /// The group as it is named now.
+    from: String,
+    /// What to call it. An existing group merges the two.
+    to: String,
+}
+
+/// What renaming a group did.
+#[derive(Debug, Serialize)]
+pub struct GroupRenameView {
+    /// Memberships rewritten to the new name.
+    moved: usize,
+    /// Budgets carried over, added together where both months were planned.
+    budgets: usize,
+}
+
+/// Rename a group, taking its categories and its plans with it.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if either name is blank, if two plans for one month
+/// are in different currencies, or if storage fails.
+pub async fn rename_group(
+    State(state): State<AppState>,
+    Json(body): Json<RenameGroupBody>,
+) -> Result<Json<GroupRenameView>, AppError> {
+    let view = state
+        .query(move |store| {
+            let (moved, budgets) = ManageGroups::new(store, store).rename(&body.from, &body.to)?;
+            Ok(GroupRenameView { moved, budgets })
+        })
+        .await?;
+    Ok(Json(view))
+}
+
+/// The categories the budget page leaves out.
+#[derive(Debug, Deserialize)]
+pub struct ExcludeBody {
+    /// The month to read back afterwards, `YYYY-MM`.
+    month: Option<String>,
+    /// Categories to leave out, one per line.
+    categories: Option<String>,
+}
+
+/// Choose which categories the budget page ignores.
+///
+/// A transfer between your own accounts is spending to the ledger and noise
+/// to a plan; this is where the two are told apart. It is kept beside the
+/// main currency rather than in the browser, so it is the same wherever the
+/// page is opened.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if no main currency has been chosen, or storage
+/// fails.
+pub async fn set_budget_exclude(
+    State(state): State<AppState>,
+    Json(body): Json<ExcludeBody>,
+) -> Result<Json<BudgetView>, AppError> {
+    let month = MonthParams {
+        month: body.month.clone(),
+    }
+    .month(state.now().date())?;
+    let categories = body
+        .categories
+        .as_deref()
+        .map(str::trim)
+        .filter(|lines| !lines.is_empty())
+        .map(str::to_owned);
+    let view = state
+        .query(move |store| {
+            store.set_setting(BUDGET_EXCLUDE, categories.as_deref())?;
+            let Some(currency) = ApproximateTotal::chosen(store)? else {
+                return Err(AppError::Request(
+                    "choose a main currency first; a budget is planned in one".to_owned(),
+                ));
+            };
+            budget_view(store, month, currency)
+        })
+        .await?;
+    Ok(Json(view))
 }
 
 /// Which days to read rates for, and between which currencies.
@@ -934,7 +1342,7 @@ pub async fn load_rates(
         .query(move |store| {
             let Some(base) = ApproximateTotal::chosen(store)? else {
                 return Err(AppError::Request(
-                    "choose a currency to total reports in first".to_owned(),
+                    "choose a main currency first; rates are read against it".to_owned(),
                 ));
             };
             Ok(LoadRates::new(&CurrencyApi::new(), store).run(base, &quotes, from, to)?)
@@ -958,7 +1366,9 @@ pub async fn load_rates(
 /// Returns [`AppError`] if the database cannot be read.
 pub async fn categories(State(state): State<AppState>) -> Result<Json<VocabularyView>, AppError> {
     let report = state
-        .query(|store| Ok(ReviewCategories::new(store, store, store, &SilentPrompt).report()?))
+        .query(|store| {
+            Ok(ReviewCategories::new(store, store, store, store, &SilentPrompt).report()?)
+        })
         .await?;
     Ok(Json(VocabularyView::from(&report)))
 }
@@ -1011,7 +1421,10 @@ pub async fn descriptions(
         .ok_or_else(|| AppError::Request("no label was named".to_owned()))?;
     let usage = state
         .query(move |store| {
-            Ok(ReviewCategories::new(store, store, store, &SilentPrompt).descriptions(&label)?)
+            Ok(
+                ReviewCategories::new(store, store, store, store, &SilentPrompt)
+                    .descriptions(&label)?,
+            )
         })
         .await?;
     Ok(Json(usage.iter().map(DescriptionView::from).collect()))
@@ -1063,7 +1476,7 @@ pub async fn rename_category(
 ) -> Result<Json<RenamingView>, AppError> {
     let view = state
         .query(move |store| {
-            let renaming = ReviewCategories::new(store, store, store, &SilentPrompt)
+            let renaming = ReviewCategories::new(store, store, store, store, &SilentPrompt)
                 .rename(&body.from, &body.to)?;
             Ok(match renaming {
                 Renaming::Category(renamed) => RenamingView {
@@ -1141,8 +1554,8 @@ pub async fn remove_category(
 ) -> Result<Json<RemovalView>, AppError> {
     let view = state
         .query(move |store| {
-            let removal =
-                ReviewCategories::new(store, store, store, &SilentPrompt).remove(&body.name)?;
+            let removal = ReviewCategories::new(store, store, store, store, &SilentPrompt)
+                .remove(&body.name)?;
             Ok(match removal {
                 Removal::Category(removed) => RemovalView {
                     kind: "category",

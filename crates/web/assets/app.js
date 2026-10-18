@@ -27,14 +27,59 @@ const RU = {
   "nav.categories": "Категории",
   "tool.import": "Загрузить выписку",
   "tool.export": "Выгрузить в CSV",
+  "nav.budget": "Бюджет",
+  "nav.groups": "Группы",
+  "groups.note":
+    "Группа — это несколько категорий, которые планируются вместе, и из групп состоит " +
+    "страница «Бюджет». Категория одновременно состоит только в одной группе, поэтому поле " +
+    "ниже предлагает только те, что пока ни в одной: чтобы перенести категорию, уберите её " +
+    "из группы крестиком и выберите заново.",
+  "groups.group": "Группа",
+  "groups.categories": "Категории",
+  "groups.categoriesHint":
+    "сколько угодно — все, что относятся к одному; только те, что ещё не в группе",
+  "groups.allTaken": "все категории уже в группах",
+  "groups.members": "Категории",
+  "groups.save": "Добавить в группу",
+  "groups.empty": "групп пока нет",
+  "groups.count": "групп: {n}",
+  "groups.renameTo": "Новое название группы:",
+  "groups.pick": "Кафе, Рестораны…",
+  "said.grouped": "категорий в группе «{group}»: +{n}",
+  "said.noCategories": "выберите хотя бы одну категорию",
+  "said.ungrouped": "«{name}» больше не в группе «{group}»",
+  "said.renamedGroup": "группа переименована; перенесено планов: {budgets}",
+  "budget.exclude": "Не учитывать",
+  "budget.excludeHint": "категории, которые бюджет пропускает — и в таблице, и на диаграмме",
+  "budget.ungrouped": "Вне групп",
+  "budget.ungroupedHint": "не входит ни в одну группу",
+  "budget.note":
+    "Запланируйте, сколько должна стоить группа категорий в этом месяце. Сумма сохраняется в " +
+    "той валюте, в которой вы её ввели, а возвраты вычитаются из расходов.",
+  "budget.noCurrency":
+    "Сначала выберите основную валюту в настройках: бюджет планируется в одной валюте.",
+  "budget.amount": "План",
+  "budget.spent": "Потрачено",
+  "budget.left": "Остаток",
+  "budget.save": "Запланировать",
+  "budget.copy": "Скопировать прошлый месяц",
+  "budget.empty": "пока ничего не запланировано",
+  "budget.overBy": "перерасход",
+  "budget.leftOf": "остаток",
+  "budget.ratesExact": "курсы на последний день месяца",
+  "budget.ratesNear": "ближайшие загруженные курсы",
+  "said.planned": "запланировано: {name}",
+  "said.unplanned": "план для «{name}» удалён",
+  "said.copied": "план прошлого месяца скопирован",
   "tool.add": "Добавить операцию",
   "tool.backup": "Копия базы",
   "tool.rates": "Загрузить курсы",
   "tool.settings": "Настройки",
   "settings.title": "Настройки",
-  "settings.currency": "Итог отчёта в валюте",
+  "settings.currency": "Основная валюта учёта",
   "settings.currencyHint":
-    "одна валюта на весь отчёт, по загруженным вами курсам; оставьте пустым, чтобы итога не было",
+    "в ней считаются приблизительный итог отчёта и вся страница «Бюджет», по загруженным " +
+    "вами курсам; оставьте пустым, чтобы не было ни того, ни другого",
   "settings.save": "Сохранить",
   "rates.title": "Загрузить курсы валют",
   "rates.note":
@@ -187,7 +232,7 @@ const RU = {
     "and и or. Поля: description, amount, currency, bank, category, type, city, mcc и " +
     "direction. Сравнения: =, !=, <, <=, >, >=, like, in и not in; после «in» идёт список в " +
     "скобках, а «like» принимает шаблон — о нём чуть ниже.",
-  "faq.pattern": "Как написать шаблон для «like»?",
+  "faq.pattern": "Как написать шаблон для «like»",
   "faq.patternA":
     "Шаблон описывает значение целиком, как = и in, а не его кусок. description like " +
     '"Uber" — это описание «Uber» и никакое другое; чтобы поймать слово где угодно, ' +
@@ -274,6 +319,41 @@ const RU = {
     "Пересчёт идёт по курсам на последний день выбранного периода; если курсов на этот день " +
     "нет, берётся ближайший день, и его дата появляется в скобках рядом с заголовком. Валюта, " +
     "для которой курса нет, названа под цифрой, а не молча выброшена из неё.",
+  "faq.budget": "Как устроен бюджет?",
+  "faq.budgetA":
+    "План ставится на группу, а не на отдельную категорию. Никто не планирует кафе, " +
+    "рестораны и доставку по отдельности — планируют еду вне дома. Соберите категории в " +
+    "группы на странице «Категории» → «Группы», а здесь выберите месяц и укажите, сколько " +
+    "должна стоить каждая группа. Планировать все группы не нужно — у той, что вы " +
+    "пропустили, просто не будет черты, которую нельзя переходить, — а всё, что не входит " +
+    "ни в одну группу, посчитано отдельной суммой: деньги, ушедшие туда, куда вы и не " +
+    "собирались планировать, стоит видеть.",
+  "faq.budgetC":
+    "Группа стоит столько, сколько потрачено, за вычетом того, что вернулось: 10 000 на " +
+    "ужины и 1 000, возвращённая другом, — это 9 000. Группа, которая принесла больше, чем " +
+    "забрала, стоит меньше нуля, и её сумма отрицательна — значит, и план может быть " +
+    "отрицательным, для группы, через которую вы ожидаете получать деньги. Её полоса тогда " +
+    "зеленеет, когда вам заплатили больше плана, и краснеет, когда меньше. Категории, " +
+    "которые для плана только шум — скажем, перевод между своими счетами, — укажите в поле " +
+    "«Не учитывать»: оно хранится в базе рядом с основной валютой, а не в этом браузере.",
+  "faq.budgetB":
+    "План хранится в той валюте, в которой вы его ввели. Смена основной валюты в настройках " +
+    "ничего не пересчитывает и ничего не теряет: март остаётся тем, что вы решили в марте, " +
+    "а страница пересчитывает его для сравнения и помечает цифру знаком ≈, как это делает " +
+    "отчёт. Для сравнения с тратами в другой валюте нужны загруженные курсы, и страница " +
+    "говорит, на какой день они были.",
+  "faq.group": "Что такое группа?",
+  "faq.groupA":
+    "Несколько категорий, которые планируются вместе, — и единственное, на что страница " +
+    "«Бюджет» ставит план. Категория входит ровно в одну группу, поэтому форма предлагает " +
+    "только те категории, что пока ни в одной; чтобы перенести категорию, уберите её из " +
+    "группы крестиком и выберите заново. Переименование группы в уже существующую сливает " +
+    "обе — категории объединяются, а планы на каждый месяц складываются, потому что " +
+    "складываются и траты.",
+  "faq.groupB":
+    "Группы живут на странице «Категории», потому что вопрос «что с чем вместе» — это " +
+    "вопрос о категориях. Переименование или слияние категории там оставляет её в своей " +
+    "группе; удаление — забирает.",
   "faq.rates": "Что именно загружает «Загрузить курсы»?",
   "faq.ratesA":
     "Один запрос в неделю за указанный период и ещё один на его последний день — именно на " +
@@ -329,10 +409,10 @@ const RU = {
   "said.imported": "загружено новых операций: {n}, уже были: {n2}",
   "said.backed": "копия базы сохранена: {name}",
   "said.rates": "курсов: {stored} за {days} дн.; всё к {base}",
-  "said.noCurrency": "выберите в настройках валюту, в которой считать итог отчёта",
+  "said.noCurrency": "выберите в настройках основную валюту учёта",
   "said.twoCurrencies": "выберите хотя бы две валюты",
-  "said.totalIn": "итог отчёта считается в {currency}",
-  "said.totalInNone": "отчёт больше не сводится к одной валюте",
+  "said.totalIn": "основная валюта учёта — {currency}",
+  "said.totalInNone": "основная валюта учёта не выбрана",
   "said.added": "добавлено: {name} ({amount})",
   "said.renamed": "«{from}» теперь {to}; изменено операций: {n}",
   "said.merged": "«{from}» объединено с «{to}»; изменено операций: {n}",
@@ -383,8 +463,8 @@ const state = {
   groupBy: "category",
   /* Which half of the categories view is showing. */
   panel: "vocabulary",
-  /* The currency reports are totalled in, or null. From the database. */
-  reportCurrency: null,
+  /* The currency the accounts are kept in, or null. From the database. */
+  mainCurrency: null,
   /* The site rates are read from, named in the question before reading. */
   rateSite: "",
 };
@@ -504,6 +584,11 @@ let excludedDescriptions = null;
 /* Which currencies a reading of the rates should cover. Not part of the
    panel: it belongs to the rates form, and is neither saved nor reset. */
 let ratesCurrencies = null;
+
+/* Which categories the budget page leaves out. A setting, not a filter: it
+   is kept in the database, so it is the same wherever the page is opened. */
+let budgetExcluded = null;
+let groupCategories = null;
 
 function filterQuery() {
   // Anything still sitting in a box counts: a value typed and not turned into
@@ -867,6 +952,379 @@ function pickerField(
 
   field.render();
   return field;
+}
+
+/* ---------- the budget ---------- */
+
+/*
+ * One month at a time, because a month is what people plan in.
+ *
+ * The plan is kept in whatever currency it was typed in and the spending is
+ * in whatever currencies the cards were used in, so laying one against the
+ * other needs a rate. Everything that needed one is marked: the heading says
+ * which day the rates came from, and a figure nothing could convert is named
+ * rather than quietly left out.
+ */
+const budget = {
+  /* The month on show, as `YYYY-MM`. */
+  month: null,
+};
+
+/* This month, which is where the page opens. */
+function thisMonth() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+}
+
+/* A month as a reader says it: "March 2026". */
+function monthName(month) {
+  const [year, number] = month.split("-");
+  const when = new Date(Number(year), Number(number) - 1, 1);
+  return new Intl.DateTimeFormat(LANGUAGE, { month: "long", year: "numeric" }).format(when);
+}
+
+/* Step `count` months from the one on show. */
+function stepMonth(count) {
+  const [year, number] = budget.month.split("-").map(Number);
+  const when = new Date(year, number - 1 + count, 1);
+  budget.month = `${when.getFullYear()}-${String(when.getMonth() + 1).padStart(2, "0")}`;
+  guard(loadBudget);
+}
+
+/*
+ * One category's bar: what was spent, with the plan marked across it.
+ *
+ * Each row is scaled to itself — the track is the larger of the plan and the
+ * spending — so the bar answers the question actually being asked, which is
+ * how much of *this* plan is gone. Scaled against the widest row on the page
+ * instead, a category planned at three thousand beside one planned at two
+ * hundred thousand is a bar too short to read, and comparing categories with
+ * each other is what the report's own bars are for. Past the plan the bar
+ * turns, because that is the thing worth seeing at a glance.
+ */
+function budgetBar(line) {
+  const row = element("div", "budget-row");
+  // No hint for a group with no plan: the missing mark on the track already
+  // says so, and a word beside it says it twice.
+  const name = element("div", "budget-name", line.group);
+  const track = element("div", line.over ? "budget-track is-over" : "budget-track");
+  const planned = line.planned_converted ? line.planned_converted.minor : 0;
+  // The track draws magnitudes, because a group can net out either way: a
+  // month where more came back than went out is a negative figure, and so is
+  // a plan to be paid. The signs stay on the figures beside the bar, where a
+  // reader can see them; a bar cannot point backwards.
+  const full = Math.max(Math.abs(planned), Math.abs(line.spent.minor));
+  const spent = element("div", line.spent.minor < 0 ? "budget-spent is-income" : "budget-spent");
+  spent.style.width = full > 0 ? `${(Math.abs(line.spent.minor) / full) * 100}%` : "0";
+  track.append(spent);
+  if (line.planned_converted && full > 0) {
+    // The plan as a line across the track, which is where the bar is meant
+    // to stop. On an unspent plan it sits at the far end.
+    const mark = element("div", "budget-mark");
+    mark.style.left = `${(Math.abs(planned) / full) * 100}%`;
+    mark.title = t("budget.amount", "Planned");
+    track.append(mark);
+  }
+  const figures = element("div", "budget-figures");
+  figures.append(
+    element("span", line.over ? "expense" : null, line.spent.text),
+    element(
+      "span",
+      "muted",
+      line.planned_converted ? ` / ${line.planned_converted.text}` : ` / —`,
+    ),
+  );
+  row.append(name, track, figures);
+  return row;
+}
+
+async function loadBudget() {
+  $("month-name").textContent = monthName(budget.month);
+  // No currency chosen means nothing to plan in; the page says so rather
+  // than showing an empty table nobody can fill.
+  if (!state.mainCurrency) {
+    $("budget-nothing").hidden = false;
+    $("budget-figures").hidden = true;
+    return;
+  }
+  $("budget-nothing").hidden = true;
+  $("budget-figures").hidden = false;
+  $("budget-currency").textContent = state.mainCurrency;
+
+  const month = await api(`/api/budget?month=${budget.month}`);
+  const card = (key, english, text, lines = []) => {
+    const box = element("dl", "total");
+    box.append(element("dt", null, t(key, english)), element("dd", null, text));
+    for (const [label, value] of lines) {
+      const line = element("div", "line");
+      line.append(element("span", null, label), element("span", null, value));
+      box.append(line);
+    }
+    return box;
+  };
+
+  const left = month.planned.minor - month.spent.minor;
+  const totals = [
+    card("budget.amount", "Planned", month.planned.text),
+    card("budget.spent", "Spent", month.spent.text, [
+      left < 0
+        ? [t("budget.overBy", "over by"), money(-left)]
+        : [t("budget.leftOf", "left"), money(left)],
+    ]),
+  ];
+  if (month.converted) {
+    // Something here crossed a rate, so the page says which day's and stops
+    // pretending the comparison is exact.
+    const note = element("dl", "total total--approximate");
+    note.append(
+      element("dt", null, `≈ ${month.currency}`),
+      element("dd", null, month.on || "—"),
+      element(
+        "p",
+        "total-note",
+        month.exact
+          ? t("budget.ratesExact", "rates of the month's last day")
+          : t("budget.ratesNear", "the nearest rates loaded"),
+      ),
+    );
+    totals.push(note);
+  }
+  if (month.ungrouped.minor !== 0) {
+    // The page is about groups, but money that went somewhere none of them
+    // covers is still money, and a page that hid it would be lying.
+    totals.push(
+      card("budget.ungrouped", "Outside the groups", month.ungrouped.text, [
+        [t("budget.ungroupedHint", "not in any group"), ""],
+      ]),
+    );
+  }
+  $("budget-totals").replaceChildren(...totals);
+  offerOptions("known-groups", month.groups);
+  budgetExcluded.set(month.excluded);
+
+  $("budget-chart").replaceChildren(...month.lines.map(budgetBar));
+
+  fill($("budget-body"), month.lines, 5, t("budget.empty", "nothing planned yet"), (line) => {
+    const tr = element("tr");
+    const planned = element("td", "num", line.planned ? line.planned.text : "—");
+    if (line.planned) {
+      planned.append(element("span", "code", ` ${line.planned.currency}`));
+    }
+    const spent = element("td", "num", line.spent.text);
+    const over = line.planned_converted
+      ? line.planned_converted.minor - line.spent.minor
+      : null;
+    const rest = element("td", over !== null && over < 0 ? "num expense" : "num");
+    rest.textContent = over === null ? "—" : money(over, month.currency);
+    const actions = element("td", "right");
+    if (line.planned) {
+      const forget = element("button", "link", t("forget", "forget"));
+      forget.type = "button";
+      forget.addEventListener("click", () =>
+        guard(async () => {
+          await send("/api/budget", { month: budget.month, group: line.group });
+          say(
+            t("said.unplanned", `forgot the plan for ${line.group}`, {
+              name: line.group,
+            }),
+          );
+          await loadBudget();
+        }),
+      );
+      actions.append(forget);
+    }
+    const name = element("td", null, line.group);
+    if (line.missing.length) {
+      name.append(
+        element(
+          "small",
+          "total-note",
+          t("report.missing", `no rate for ${line.missing.join(", ")}`, {
+            currencies: line.missing.join(", "),
+          }),
+        ),
+      );
+    }
+    tr.append(name, planned, spent, rest, actions);
+    return tr;
+  });
+}
+
+/* A figure in minor units, written the way the page writes money. */
+function money(minor) {
+  const sign = minor < 0 ? "-" : "";
+  const whole = String(Math.trunc(Math.abs(minor) / 100)).replace(
+    /\B(?=(\d{3})+(?!\d))/g,
+    " ",
+  );
+  const cents = String(Math.abs(minor) % 100).padStart(2, "0");
+  return `${sign}${whole}.${cents}`;
+}
+
+
+/* ---------- groups of categories ---------- */
+
+/* The same fold the database compares labels through: `label_key` in Rust,
+   `rust_label_key` in SQL. Lower case, `ё` as `е`, runs of space as one. Used
+   here to tell whether a category is already in a group, which must agree
+   with how the server decided to put it there. */
+function labelKey(label) {
+  return label.toLowerCase().replace(/ё/g, "е").trim().replace(/\s+/g, " ");
+}
+
+/* Every category there is, and the ones already spoken for. They arrive
+   separately — the whole list with the metadata, the taken ones with the
+   groups — so each is kept until the other turns up. */
+let allCategories = [];
+let groupedCategories = [];
+
+/* Offer the group form only the categories that are in no group.
+   A category belongs to one group at a time, so the rest are not choices;
+   to move one, take it off its group in the table below and pick it again. */
+function offerUngrouped() {
+  const taken = new Set(groupedCategories.map(labelKey));
+  const free = allCategories.filter((category) => !taken.has(labelKey(category)));
+  groupCategories.offer(free);
+  // Nothing left to pick is a state worth saying out loud: an empty box that
+  // drops no list when clicked looks broken, and a tidy database reaches it.
+  const box = $("pick-group-categories");
+  const nothingLeft = allCategories.length > 0 && free.length === 0;
+  box.disabled = nothingLeft;
+  if (nothingLeft) {
+    box.placeholder = t("groups.allTaken", "every category is in a group");
+  }
+}
+
+async function loadGroups() {
+  const groups = await api("/api/groups");
+  $("groups-count").textContent = t("groups.count", `${groups.length} group(s)`, {
+    n: groups.length,
+  });
+  offerOptions("known-groups", groups.map((entry) => entry.group));
+  groupedCategories = groups.flatMap((entry) => entry.categories);
+  offerUngrouped();
+  fill($("groups-body"), groups, 3, t("groups.empty", "no groups yet"), (entry) => {
+    const tr = element("tr");
+    const members = element("td");
+    // A chip each, with the × that takes the category out of the group —
+    // the same gesture as everywhere else a chip means "one of these".
+    const list = element("ul", "chips");
+    for (const category of entry.categories) {
+      list.append(
+        chip(category, () =>
+          guard(async () => {
+            await send("/api/groups", { category });
+            say(
+              t("said.ungrouped", `${category} is out of ${entry.group}`, {
+                name: category,
+                group: entry.group,
+              }),
+            );
+            await Promise.all([loadGroups(), refreshMeta()]);
+          }),
+        ),
+      );
+    }
+    members.append(list);
+    const actions = element("td", "right");
+    const rename = element("button", "link", t("categories.rename", "rename"));
+    rename.type = "button";
+    rename.addEventListener("click", () => {
+      const to = window.prompt(t("groups.renameTo", "Rename the group to:"), entry.group);
+      if (!to || to.trim() === entry.group) {
+        return;
+      }
+      guard(async () => {
+        const done = await send("/api/groups/rename", { from: entry.group, to });
+        say(
+          t("said.renamedGroup", `renamed; ${done.budgets} budget(s) moved`, {
+            n: done.moved,
+            budgets: done.budgets,
+          }),
+        );
+        await Promise.all([loadGroups(), refreshMeta()]);
+      });
+    });
+    actions.append(rename);
+    tr.append(element("td", null, entry.group), members, actions);
+    return tr;
+  });
+}
+
+function initGroups() {
+  // The form has a button of its own, so picking a category means nothing on
+  // its own — unlike the filter panel, where a chip reruns the query.
+  groupCategories = pickerField("group-categories", "groups.pick", "Кафе, Рестораны…", () => {});
+
+  $("group-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    // A category typed and not yet turned into a chip still counts, the way
+    // it does in the filter panel.
+    groupCategories.take();
+    const categories = groupCategories.values.slice();
+    const group = $("group-name").value.trim();
+    if (!categories.length) {
+      say(t("said.noCategories", "choose at least one category"), true);
+      return;
+    }
+    guard(async () => {
+      // One call each: `/api/groups` places one category, and placing several
+      // is that decision repeated, not a different one.
+      for (const category of categories) {
+        await send("/api/groups", { category, group });
+      }
+      say(
+        t("said.grouped", `${categories.length} category(ies) are in ${group}`, {
+          n: categories.length,
+          group,
+        }),
+      );
+      $("group-form").reset();
+      groupCategories.clear();
+      await Promise.all([loadGroups(), refreshMeta()]);
+    });
+  });
+}
+
+function initBudget() {
+  budget.month = thisMonth();
+  // Its own field rather than one of `picked`: that map is the filter panel,
+  // which is saved in the browser and cleared by Reset. This is a setting,
+  // and lives in the database with the main currency.
+  budgetExcluded = pickerField("budget-exclude", "none", "nothing", () =>
+    guard(async () => {
+      await send("/api/budget/exclude", {
+        month: budget.month,
+        categories: budgetExcluded.values.join("\n"),
+      });
+      await loadBudget();
+    }),
+  );
+  $("month-back").addEventListener("click", () => stepMonth(-1));
+  $("month-on").addEventListener("click", () => stepMonth(1));
+
+  $("budget-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    guard(async () => {
+      const group = $("budget-group").value.trim();
+      await send("/api/budget", {
+        month: budget.month,
+        group,
+        amount: $("budget-amount").value.trim(),
+      });
+      say(t("said.planned", `planned ${group}`, { name: group }));
+      $("budget-form").reset();
+      await Promise.all([refreshMeta(), loadBudget()]);
+    });
+  });
+
+  $("budget-copy").addEventListener("click", () =>
+    guard(async () => {
+      await send("/api/budget/copy", { month: budget.month });
+      say(t("said.copied", "copied last month's plan"));
+      await loadBudget();
+    }),
+  );
 }
 
 /* ---------- the period ---------- */
@@ -1870,8 +2328,8 @@ function initRates() {
   ratesCurrencies = pickerField("rates-currency", "rates.pick", "pick at least two", () => {});
 
   $("load-rates").addEventListener("click", () => {
-    if (!state.reportCurrency) {
-      say(t("said.noCurrency", "choose a currency to total reports in, in Settings"));
+    if (!state.mainCurrency) {
+      say(t("said.noCurrency", "choose a main currency in Settings"));
       return;
     }
     // The site is named before the form can be submitted, because submitting
@@ -1967,18 +2425,21 @@ function initSettings() {
   $("settings-form").addEventListener("submit", (event) => {
     event.preventDefault();
     guard(async () => {
-      await send("/api/settings", { report_currency: $("settings-currency").value.trim() || null });
+      await send("/api/settings", { main_currency: $("settings-currency").value.trim() || null });
       dialog.close();
       await refreshMeta();
       say(
-        state.reportCurrency
-          ? t("said.totalIn", `reports total in ${state.reportCurrency}`, {
-              currency: state.reportCurrency,
+        state.mainCurrency
+          ? t("said.totalIn", `the main currency is ${state.mainCurrency}`, {
+              currency: state.mainCurrency,
             })
-          : t("said.totalInNone", "reports no longer carry a single total"),
+          : t("said.totalInNone", "no main currency is chosen"),
       );
       if (state.view === "report") {
         await loadReport();
+      }
+      if (state.view === "budget") {
+        await loadBudget();
       }
     });
   });
@@ -2368,7 +2829,7 @@ function showPanel(panel) {
   for (const tab of document.querySelectorAll("[data-panel]")) {
     tab.setAttribute("aria-pressed", String(tab.dataset.panel === panel));
   }
-  for (const name of ["vocabulary", "rules"]) {
+  for (const name of ["vocabulary", "rules", "groups"]) {
     $(`panel-${name}`).hidden = name !== panel;
   }
 }
@@ -2376,12 +2837,13 @@ function showPanel(panel) {
 const LOADERS = {
   transactions: loadTransactions,
   report: loadReport,
+  budget: loadBudget,
   // The one view with nothing to fetch: it is the page explaining itself.
   about: async () => {},
   // Rules decide what a category means, so they are part of that view rather
   // than a section of their own.
   categories: async () => {
-    await Promise.all([loadCategories(), loadRules()]);
+    await Promise.all([loadCategories(), loadRules(), loadGroups()]);
   },
 };
 
@@ -2418,6 +2880,11 @@ async function show(view) {
   await guard(LOADERS[view]);
 }
 
+/* Fill a datalist with what the database actually holds. */
+function offerOptions(id, values) {
+  $(id).replaceChildren(...values.map((value) => new Option(value, value)));
+}
+
 async function refreshMeta() {
   const meta = await api("/api/meta");
   // What the filter fields offer, and what the plain boxes suggest: the same
@@ -2426,23 +2893,29 @@ async function refreshMeta() {
   picked["exclude-category"].offer(meta.categories);
   picked.currency.offer(meta.currencies);
   picked.source.offer(meta.sources);
-  const offer = (id, values) =>
-    $(id).replaceChildren(...values.map((value) => new Option(value, value)));
-  offer("known-categories", meta.categories);
-  offer("known-sources", meta.sources);
-  offer("known-currencies", meta.currencies);
+  offerOptions("known-categories", meta.categories);
+  offerOptions("known-sources", meta.sources);
+  offerOptions("known-currencies", meta.currencies);
+  // The budget page's exclusions and the group form pick from the same list.
+  // Offered here rather than when either page loads: this runs once and is
+  // not awaited, so a page opened straight onto #budget or #categories draws
+  // itself first — and a picker handed the empty list then would stay empty,
+  // because nothing offers it again until something is written.
+  budgetExcluded.offer(meta.categories);
+  allCategories = meta.categories;
+  offerUngrouped();
   // The settings live in the database, so the dialog and the question asked
   // before reading rates both read them from here rather than remembering.
-  state.reportCurrency = meta.report_currency;
+  state.mainCurrency = meta.main_currency;
   state.rateSite = meta.rate_site;
-  $("settings-currency").value = meta.report_currency || "";
+  $("settings-currency").value = meta.main_currency || "";
   // Rates are worth having between the currencies there are transactions in,
   // and the one reports are totalled in — the other two hundred the site
   // publishes are not this database's business. All of them to begin with,
   // since that is what somebody pressing the button almost always wants.
   const relevant = meta.currencies.slice();
-  if (meta.report_currency && !relevant.includes(meta.report_currency)) {
-    relevant.push(meta.report_currency);
+  if (meta.main_currency && !relevant.includes(meta.main_currency)) {
+    relevant.push(meta.main_currency);
   }
   ratesCurrencies.offer(relevant);
   ratesCurrencies.set(relevant);
@@ -2550,5 +3023,13 @@ initEditor();
 initReview();
 initImportExport();
 initRates();
-guard(refreshMeta);
-show(opened());
+initGroups();
+initBudget();
+// Nothing is drawn until the metadata is in. Several views read it — the
+// budget needs the main currency, the group form the list of categories — and
+// a view drawn before it arrives is not merely empty but *wrong*: the budget
+// page announcing that no currency is chosen when one is, which is what it
+// did on every reload that landed straight on `#budget`. One local request is
+// a cheaper thing to wait for than that. `guard` swallows its own failure, so
+// a server that cannot answer still gets a page rather than a blank one.
+guard(refreshMeta).then(() => show(opened()));

@@ -109,11 +109,13 @@ are the four with a parser, and a row added by hand can come from `наличн�
 a bank this program cannot read, and still be filtered and grouped like the
 rest.
 
-Six tables: `transactions`, `category_rules` (description or condition to
+Eight tables: `transactions`, `category_rules` (description or condition to
 category), `categories` (the approved vocabulary), `category_aliases` (bank
-label to approved category), `exchange_rates` (one day's rate per pair) and
-`settings` (the handful of choices you make about the program rather than
-about your money). The schema is migrated in place on open, each step in its
+label to approved category), `exchange_rates` (one day's rate per pair),
+`category_groups` (which group a category is planned under),
+`budgets` (what a month was meant to cost, per group) and `settings` (the
+handful of choices you make about the program rather than about your money).
+The schema is migrated in place on open, each step in its
 own transaction, with the applied count in `PRAGMA user_version`; an older
 database upgrades without losing rows, and one written by a newer build is
 refused rather than corrupted.
@@ -420,7 +422,7 @@ it cannot ask, so it reports. Export writes the rows the current filters
 select to a `;`-separated CSV with a byte order mark, which is what a
 spreadsheet in a comma-decimal locale opens without being argued with.
 
-Four views, one filter panel:
+Five views, one filter panel:
 
 * **Transactions** — the ledger, newest first, with **Add a transaction** over
   it.
@@ -429,10 +431,14 @@ Four views, one filter panel:
   within each, and a bar for every group's share of what that currency bought.
   Currencies are never added together into an exact figure, and never
   compared; one approximate total may sit beside the exact ones.
-* **Categories** — two halves of one subject, a tab each: the categories
+* **Budget** — one month at a time: what each *group* of categories was meant
+  to cost, beside what it did. See [Planning a month](#planning-a-month).
+* **Categories** — three sides of one subject, a tab each: the categories
   themselves, with what they cost, how many labels fold onto them and which
-  labels are still waiting for a decision; and the rules that decide them,
-  since a rule is about a category rather than a subject of its own.
+  labels are still waiting for a decision; the rules that decide them, since a
+  rule is about a category rather than a subject of its own; and the groups
+  they are planned in, since what belongs with what is a question about
+  categories.
 * **About** — the questions this page would otherwise have to answer in the
   margins.
 
@@ -509,8 +515,9 @@ figure, because adding them needs a rate and a rate is a fact about a day.
 bms will tell you the single figure if you give it the rates, and will keep
 saying that it is an estimate.
 
-Choose a currency in **Settings**, then press **Load rates** and fill in the
-form that opens. A fourth box appears in the report's totals:
+Choose a **main currency** in Settings — the one this approximate total and
+the whole Budget page are counted in — then press **Load rates** and fill in
+the form that opens. A fourth box appears in the report's totals:
 
 ```
 ┌─ EUR ──────────────┐ ┌─ RUB ──────────────┐ ┌─ Total in EUR ─────┐
@@ -580,6 +587,55 @@ CURRENCIES  [EUR ×] [RUB ×] [VND ×]
 Rates come from [Fawaz Ahmed's currency-api](https://github.com/fawazahmed0/exchange-api)
 as jsDelivr serves it: no key, about two hundred currencies, and a file per
 day, which is what lets a past day be asked about at all.
+
+### Planning a month
+
+A plan is made on a **group**, never on a single category. Nobody budgets cafés
+and restaurants and deliveries apart; they budget eating out. So the unit the
+Budget page plans is a group of categories, put together under **Categories →
+Groups**, where a category belongs to one group at a time and moving it to
+another takes it out of the one it was in. The categories box there picks as
+many as you like before you name the group, since a group is almost never one
+category and adding them one at a time is the chore that makes grouping not
+worth doing; it offers only the categories that are in no group yet, so what
+is left to do is always what the box is showing. To move a category, take it
+off its group with the `×` beside it and pick it again.
+
+The page is one month at a time, stepped with the arrows beside its heading.
+Type a group and a figure, and it joins the chart and the table underneath.
+Nothing requires every group to be planned: one you leave out has no line to
+stay under, and whatever belongs to no group at all is totalled on its own —
+money going somewhere you never meant to plan for is worth seeing. **Copy last
+month** fills the gaps from the month before and overwrites nothing, because
+copying is for the chore of retyping, not for undoing a decision.
+
+What a group cost is its spending **less whatever came back**. Ten thousand on
+dinners and a thousand returned by a friend is nine thousand, not ten and not
+eleven. A group that took in more than it spent therefore costs *less than
+nothing* and its figure is negative — which means a plan may be negative too,
+for a group you expect to be paid through, such as a flat somebody else pays
+their half of. Its bar turns green when you are paid more than you planned on,
+and red when you are paid less; the bars draw magnitudes and the figures beside
+them carry the sign, since a bar cannot point backwards. Rows are ordered by
+how far past their plan they went, as a fraction of the plan's size, so the
+trouble is at the top whichever way the money was meant to run.
+
+**Leave out** is for categories that are only noise to a plan — a transfer
+between your own accounts, most often. It is a setting kept in the database
+beside the main currency, not in the browser, so it is the same wherever the
+page is opened.
+
+A plan is kept in the currency you typed it in, and the main currency in
+Settings is what everything is compared in. Changing that currency converts
+nothing and loses nothing: last March still says what you decided last March,
+and the page converts to compare, marking the result the way the report's
+approximate total is marked. Comparing a plan against spending in another
+currency needs rates loaded, and the page names the day it used.
+
+Renaming a group onto one that already exists merges the two: the memberships
+join, and what was planned for each month is **added**, because the spending is
+being added too. Forgetting a category takes it out of its group, since a
+membership names a category and there is no longer a category of that name.
 
 ### The filters
 
@@ -870,7 +926,7 @@ so these rows arrive for the import to ask about.
 ## Development
 
 ```sh
-cargo test --workspace          # 330 tests: unit, sample-file and end-to-end
+cargo test --workspace          # 363 tests: unit, sample-file and end-to-end
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 cargo doc --workspace --no-deps

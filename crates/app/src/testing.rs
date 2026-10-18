@@ -5,17 +5,18 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use bms_domain::{
-    Category, CategoryAlias, CategoryRule, Currency, ExchangeRate, Facts, Fingerprint, Matching,
-    Money, RateTable, Source, Transaction, label_key,
+    Budget, Category, CategoryAlias, CategoryGroup, CategoryRule, Currency, ExchangeRate, Facts,
+    Fingerprint, Matching, Money, Month, RateTable, Source, Transaction, label_key,
 };
 use time::macros::datetime;
 use time::{Date, PrimitiveDateTime};
 
 use crate::ports::{
-    CategoryAnswer, CategoryPrompt, CategoryRequest, CategoryRuleRepository, CategoryUsage,
-    CategoryVocabularyRepository, DescriptionUsage, ExchangeRateRepository, LabelDecision,
-    LabelReview, PromptError, RateSource, RateSourceError, RepositoryError, SaveOutcome,
-    SettingsRepository, SummaryQuery, SummaryRow, TransactionQuery, TransactionRepository,
+    BudgetRepository, CategoryAnswer, CategoryGroupRepository, CategoryPrompt, CategoryRequest,
+    CategoryRuleRepository, CategoryUsage, CategoryVocabularyRepository, DescriptionUsage,
+    ExchangeRateRepository, LabelDecision, LabelReview, PromptError, RateSource, RateSourceError,
+    RepositoryError, SaveOutcome, SettingsRepository, SummaryQuery, SummaryRow, TransactionQuery,
+    TransactionRepository,
 };
 
 /// Add `amount` to the matching total, keeping money in and money out apart.
@@ -116,8 +117,56 @@ impl TransactionRepository for FakeTransactionRepository {
         Ok(self.stored())
     }
 
-    fn summarize(&self, _query: &SummaryQuery) -> Result<Vec<SummaryRow>, RepositoryError> {
-        Ok(Vec::new())
+    /// Group the stored rows the way the database would.
+    ///
+    /// Only the period and the grouping are honoured, which is all any use
+    /// case tested against this double asks for; the rest of a
+    /// [`TransactionQuery`] is the store's own business and is covered
+    /// against real SQLite.
+    fn summarize(&self, query: &SummaryQuery) -> Result<Vec<SummaryRow>, RepositoryError> {
+        let mut rows: Vec<SummaryRow> = Vec::new();
+        for transaction in lock(&self.stored).iter() {
+            let when = transaction.occurred_at();
+            if query.filter.from.is_some_and(|from| when < from)
+                || query.filter.to.is_some_and(|to| when > to)
+            {
+                continue;
+            }
+            let group = match query.group_by {
+                crate::ports::SummaryDimension::Category => transaction
+                    .category()
+                    .unwrap_or("(uncategorised)")
+                    .to_owned(),
+                crate::ports::SummaryDimension::Month => {
+                    crate::ports::SummaryDimension::Month.as_str().to_owned()
+                }
+                crate::ports::SummaryDimension::Source => transaction.source().to_string(),
+            };
+            let amount = transaction.amount();
+            let row = rows
+                .iter_mut()
+                .find(|row| row.group == group && row.currency == amount.currency());
+            let row = match row {
+                Some(row) => row,
+                None => {
+                    rows.push(SummaryRow {
+                        group,
+                        currency: amount.currency(),
+                        income_minor: 0,
+                        expense_minor: 0,
+                        count: 0,
+                    });
+                    rows.last_mut().expect("just pushed")
+                }
+            };
+            if amount.minor_units() < 0 {
+                row.expense_minor -= amount.minor_units();
+            } else {
+                row.income_minor += amount.minor_units();
+            }
+            row.count += 1;
+        }
+        Ok(rows)
     }
 
     fn category_usage(&self) -> Result<Vec<CategoryUsage>, RepositoryError> {
@@ -576,6 +625,149 @@ fn gap(left: Date, right: Date) -> i64 {
     (left - right).whole_days().abs()
 }
 
+/// In-memory budgets, keyed by month and group as the database keys them.
+#[derive(Debug, Default)]
+pub struct FakeBudgets {
+    held: Mutex<Vec<Budget>>,
+}
+
+impl BudgetRepository for FakeBudgets {
+    fn budgets(&self, month: Month) -> Result<Vec<Budget>, RepositoryError> {
+        Ok(lock(&self.held)
+            .iter()
+            .filter(|budget| budget.month() == month)
+            .cloned()
+            .collect())
+    }
+
+    fn set_budget(&self, budget: &Budget) -> Result<(), RepositoryError> {
+        let mut held = lock(&self.held);
+        held.retain(|kept| !(kept.month() == budget.month() && kept.key() == budget.key()));
+        held.push(budget.clone());
+        Ok(())
+    }
+
+    fn remove_budget(&self, month: Month, group: &str) -> Result<bool, RepositoryError> {
+        let mut held = lock(&self.held);
+        let key = label_key(group);
+        let before = held.len();
+        held.retain(|kept| !(kept.month() == month && kept.key() == key));
+        Ok(held.len() != before)
+    }
+
+    fn rebudget(&self, from: &str, to: &str) -> Result<usize, RepositoryError> {
+        let mut held = lock(&self.held);
+        let (from, to) = (label_key(from), label_key(to));
+        if from == to {
+            return Ok(0);
+        }
+        let moving: Vec<Budget> = held
+            .iter()
+            .filter(|budget| budget.key() == from)
+            .cloned()
+            .collect();
+        held.retain(|budget| budget.key() != from);
+        let named = held
+            .iter()
+            .find(|budget| budget.key() == to)
+            .map(|budget| budget.group().to_owned());
+        let moved = moving.len();
+        for budget in moving {
+            let under = budget.under(named.as_deref().unwrap_or(&to));
+            let existing = held
+                .iter()
+                .position(|kept| kept.month() == under.month() && kept.key() == under.key());
+            match existing {
+                // Two plans for one month are added: the spending is being
+                // added too.
+                Some(at) => {
+                    held[at] = held[at].plus(&under).ok_or_else(|| {
+                        RepositoryError::Corrupt(format!(
+                            "budgets for {} are in two currencies",
+                            under.month()
+                        ))
+                    })?;
+                }
+                None => held.push(under),
+            }
+        }
+        Ok(moved)
+    }
+}
+
+/// In-memory group memberships.
+#[derive(Debug, Default)]
+pub struct FakeGroups {
+    held: Mutex<Vec<CategoryGroup>>,
+}
+
+impl CategoryGroupRepository for FakeGroups {
+    fn groups(&self) -> Result<Vec<CategoryGroup>, RepositoryError> {
+        Ok(lock(&self.held).clone())
+    }
+
+    fn assign(&self, member: &CategoryGroup) -> Result<(), RepositoryError> {
+        let mut held = lock(&self.held);
+        // One category, one group: assigning it again moves it.
+        held.retain(|kept| kept.category_key() != member.category_key());
+        held.push(member.clone());
+        Ok(())
+    }
+
+    fn unassign(&self, category: &str) -> Result<bool, RepositoryError> {
+        let mut held = lock(&self.held);
+        let key = label_key(category);
+        let before = held.len();
+        held.retain(|kept| kept.category_key() != key);
+        Ok(held.len() != before)
+    }
+
+    fn rename_group(&self, from: &str, to: &str) -> Result<usize, RepositoryError> {
+        let mut held = lock(&self.held);
+        let (from, to) = (label_key(from), label_key(to));
+        if from == to {
+            return Ok(0);
+        }
+        let named = held
+            .iter()
+            .find(|member| member.group_key() == to)
+            .map(|member| member.group().to_owned());
+        let mut moved = 0;
+        for member in held.iter_mut() {
+            if member.group_key() != from {
+                continue;
+            }
+            *member = CategoryGroup::new(named.as_deref().unwrap_or(&to), member.category())
+                .map_err(|error| RepositoryError::Corrupt(error.to_string()))?;
+            moved += 1;
+        }
+        Ok(moved)
+    }
+
+    fn regroup(&self, alias: &CategoryAlias) -> Result<usize, RepositoryError> {
+        let mut held = lock(&self.held);
+        let (from, to) = (alias.key(), label_key(alias.category()));
+        if from == to {
+            return Ok(0);
+        }
+        let mut moved = 0;
+        for at in (0..held.len()).rev() {
+            if held[at].category_key() != from {
+                continue;
+            }
+            let group = held[at].group().to_owned();
+            held.remove(at);
+            // A merge leaves one membership where there were two.
+            held.retain(|kept| kept.category_key() != to);
+            held.push(
+                CategoryGroup::new(&group, alias.category())
+                    .map_err(|error| RepositoryError::Corrupt(error.to_string()))?,
+            );
+            moved += 1;
+        }
+        Ok(moved)
+    }
+}
 /// In-memory settings.
 #[derive(Debug, Default)]
 pub struct FakeSettings {

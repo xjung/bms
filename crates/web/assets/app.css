@@ -635,7 +635,11 @@ h2.section {
   resize: vertical;
 }
 
-.inline-form button {
+/* Every button in the form except the × on a chip. A form holding a picker
+   has chips inside it, and `.inline-form button` would outrank `.chip-x` by
+   the element in it — dressing each remove button as a submit, which is the
+   same trap `.filters button` fell into. Style a chip by its class. */
+.inline-form button:not(.chip-x) {
   margin: 0;
   width: auto;
   font-size: 0.86rem;
@@ -645,7 +649,7 @@ h2.section {
   color: #fff;
 }
 
-.inline-form button:hover {
+.inline-form button:not(.chip-x):hover {
   background: color-mix(in srgb, var(--ledger-accent) 85%, black);
   border-color: color-mix(in srgb, var(--ledger-accent) 85%, black);
 }
@@ -698,6 +702,98 @@ button.primary:focus-visible {
 
 .group-head:first-child th {
   padding-top: 0.2rem;
+}
+
+/* ---------- the budget ---------- */
+
+/* The month on show, stepped a month at a time. */
+.month-step {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.month-name {
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  min-width: 10rem;
+  text-align: center;
+}
+
+/*
+ * One row per category: what was spent as a bar, the plan as a line across
+ * it. Horizontal because a category name is a word, and a word under a
+ * vertical column has to be turned on its side or cut short.
+ *
+ * Every bar is scaled against the widest figure on the page rather than
+ * against its own plan, so the categories can be compared with each other.
+ */
+.budget-chart {
+  display: grid;
+  grid-template-columns: minmax(6rem, 12rem) 1fr auto;
+  align-items: center;
+  gap: 0.35rem 0.8rem;
+  margin-bottom: 1.2rem;
+}
+
+.budget-row {
+  display: contents;
+}
+
+.budget-name {
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.budget-track {
+  position: relative;
+  height: 0.75rem;
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--ledger-line) 45%, transparent);
+}
+
+.budget-spent {
+  height: 100%;
+  border-radius: 1rem;
+  background: var(--ledger-bar);
+}
+
+.budget-track.is-over .budget-spent {
+  background: color-mix(in srgb, var(--ledger-expense) 45%, transparent);
+}
+
+/* A group that brought more back than it cost. The bar always runs left to
+   right — it draws magnitudes — so the colour is what says which way the
+   money went. The over-plan rule above names three classes to this one's
+   two, so it wins wherever both apply, which is deliberate: a group planned
+   to be paid through that was paid too little is trouble, and trouble is
+   what the chart is read for. */
+.budget-spent.is-income {
+  background: color-mix(in srgb, var(--ledger-income) 55%, transparent);
+}
+
+/* The plan, as a line the bar is meant to stop at. */
+.budget-mark {
+  position: absolute;
+  top: -0.15rem;
+  bottom: -0.15rem;
+  width: 2px;
+  background: var(--ledger-accent);
+}
+
+.budget-figures {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.empty-note {
+  padding: 1.2rem;
+  border: 1px dashed var(--ledger-line);
+  border-radius: 0.5rem;
+  color: var(--ledger-muted);
+  font-size: 0.9rem;
 }
 
 /* ---------- tables ---------- */
@@ -1523,6 +1619,18 @@ td.share {
   font-size: 0.88rem;
   line-height: 1.6;
   color: var(--ledger-muted);
+}
+
+/* A heading inside one answer. The patterns for `like` belong to the question
+   about conditions — `like` is one of its nine comparisons — but they are a
+   page of symbols, and a reader who opened "what is a condition" should be
+   able to see where the sentence ends and the pattern reference begins. */
+.faq-sub {
+  margin: 1.4rem 0 0.7rem;
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--ledger-ink);
 }
 
 .faq code {

@@ -2,12 +2,13 @@
 
 use bms_adapters::SqliteStore;
 use bms_app::{
-    BackupRepository, CategoryRuleRepository, CategoryVocabularyRepository, ExchangeRateRepository,
-    SettingsRepository, SummaryDimension, SummaryQuery, TransactionQuery, TransactionRepository,
+    BackupRepository, BudgetRepository, CategoryGroupRepository, CategoryRuleRepository,
+    CategoryVocabularyRepository, ExchangeRateRepository, SettingsRepository, SummaryDimension,
+    SummaryQuery, TransactionQuery, TransactionRepository,
 };
 use bms_domain::{
-    Category, CategoryAlias, CategoryRule, Currency, Matching, Mcc, Money, RateTable, Source,
-    Transaction, TransactionKind,
+    Budget, Category, CategoryAlias, CategoryGroup, CategoryRule, Currency, Grouping, Matching,
+    Mcc, Money, Month, RateTable, Source, Transaction, TransactionKind,
 };
 use time::PrimitiveDateTime;
 use time::macros::{date, datetime};
@@ -1433,6 +1434,262 @@ fn the_nearest_day_answers_and_a_tie_goes_to_the_earlier_one() {
         .expect("readable")
         .expect("stored");
     assert!((corrected.units() - 29_111.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_budget_is_stored_by_month_and_group() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let march = Month::parse("2026-03").expect("a month");
+    let rub = currency("RUB");
+    let plan = |month, group, minor| {
+        Budget::new(month, group, Money::from_minor_units(minor, rub)).expect("a budget")
+    };
+
+    repository
+        .set_budget(&plan(march, "Еда вне дома", 1_800_000))
+        .expect("storable");
+    repository
+        .set_budget(&plan(march.next(), "Еда вне дома", 2_000_000))
+        .expect("storable");
+
+    let planned = repository.budgets(march).expect("readable");
+    assert_eq!(planned.len(), 1, "only March's");
+    assert_eq!(planned[0].group(), "Еда вне дома");
+    assert_eq!(planned[0].amount().minor_units(), 1_800_000);
+    assert_eq!(planned[0].amount().currency(), rub);
+
+    // Planning the same month and group again changes the plan.
+    repository
+        .set_budget(&plan(march, "еда вне дома", 1_000_000))
+        .expect("storable");
+    let planned = repository.budgets(march).expect("readable");
+    assert_eq!(planned.len(), 1, "the key is folded, as every label is");
+    assert_eq!(planned[0].amount().minor_units(), 1_000_000);
+
+    assert!(
+        repository
+            .remove_budget(march, "ЕДА ВНЕ ДОМА")
+            .expect("removable")
+    );
+    assert!(
+        !repository
+            .remove_budget(march, "Еда вне дома")
+            .expect("gone")
+    );
+    assert!(repository.budgets(march).expect("readable").is_empty());
+    assert_eq!(
+        repository.budgets(march.next()).expect("readable").len(),
+        1,
+        "April was never touched"
+    );
+}
+
+#[test]
+fn a_budget_keeps_the_currency_it_was_planned_in() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let march = Month::parse("2026-03").expect("a month");
+
+    repository
+        .set_budget(
+            &Budget::new(
+                march,
+                "Еда вне дома",
+                Money::from_minor_units(1_000_000, currency("RUB")),
+            )
+            .expect("a budget"),
+        )
+        .expect("storable");
+
+    // Reading it back says roubles however the accounts are read now: a plan
+    // is a decision somebody made, not a figure to be restated.
+    let planned = repository.budgets(march).expect("readable");
+    assert_eq!(planned[0].amount().currency(), currency("RUB"));
+}
+
+#[test]
+fn a_budget_may_be_negative_because_a_group_may_cost_less_than_nothing() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let march = Month::parse("2026-03").expect("a month");
+
+    repository
+        .set_budget(
+            &Budget::new(
+                march,
+                "Общие расходы",
+                Money::from_minor_units(-50_000, currency("RUB")),
+            )
+            .expect("a plan can run either way"),
+        )
+        .expect("storable");
+
+    assert_eq!(
+        repository.budgets(march).expect("readable")[0]
+            .amount()
+            .minor_units(),
+        -50_000
+    );
+}
+
+#[test]
+fn a_category_belongs_to_one_group_and_follows_its_rename() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let member = |group, category| CategoryGroup::new(group, category).expect("a membership");
+    repository
+        .assign(&member("Еда вне дома", "Кафе"))
+        .expect("storable");
+    repository
+        .assign(&member("Еда вне дома", "Рестораны"))
+        .expect("storable");
+
+    // Assigning it again moves it rather than putting it in both.
+    repository
+        .assign(&member("Развлечения", "кафе"))
+        .expect("storable");
+    let grouping = Grouping::new(repository.groups().expect("readable"));
+    assert_eq!(grouping.len(), 2);
+    assert_eq!(grouping.group_of("Кафе"), Some("Развлечения"));
+
+    // A renamed category keeps its place in whatever group it was in.
+    assert_eq!(
+        repository
+            .regroup(&alias("Рестораны", "Рестораны и бары"))
+            .expect("movable"),
+        1
+    );
+    let grouping = Grouping::new(repository.groups().expect("readable"));
+    assert_eq!(grouping.group_of("Рестораны и бары"), Some("Еда вне дома"));
+    assert_eq!(grouping.group_of("Рестораны"), None);
+
+    assert!(repository.unassign("КАФЕ").expect("removable"));
+    assert!(!repository.unassign("Кафе").expect("already out"));
+    assert_eq!(repository.groups().expect("readable").len(), 1);
+}
+
+#[test]
+fn merging_two_categories_leaves_one_membership() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let member = |group, category| CategoryGroup::new(group, category).expect("a membership");
+    repository
+        .assign(&member("Еда вне дома", "Кафе"))
+        .expect("storable");
+    repository
+        .assign(&member("Еда вне дома", "Кофейни"))
+        .expect("storable");
+
+    repository
+        .regroup(&alias("Кофейни", "Кафе"))
+        .expect("movable");
+
+    // The primary key is what holds "one category, one group", so a merge
+    // cannot leave two rows claiming the same category.
+    let grouping = Grouping::new(repository.groups().expect("readable"));
+    assert_eq!(grouping.len(), 1);
+    assert_eq!(grouping.group_of("Кафе"), Some("Еда вне дома"));
+}
+
+#[test]
+fn renaming_a_group_carries_its_plans_and_adds_them_on_a_merge() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let march = Month::parse("2026-03").expect("a month");
+    let rub = currency("RUB");
+    let plan = |month, group, minor| {
+        Budget::new(month, group, Money::from_minor_units(minor, rub)).expect("a budget")
+    };
+    repository
+        .set_budget(&plan(march, "Кафе и бары", 1_000_000))
+        .expect("storable");
+    repository
+        .set_budget(&plan(march, "Еда вне дома", 1_500_000))
+        .expect("storable");
+    // April has the old name only, so there is nothing to add it to.
+    repository
+        .set_budget(&plan(march.next(), "Кафе и бары", 800_000))
+        .expect("storable");
+
+    let moved = repository
+        .rebudget("Кафе и бары", "Еда вне дома")
+        .expect("movable");
+
+    assert_eq!(moved, 2, "both months moved");
+    let march_plans = repository.budgets(march).expect("readable");
+    assert_eq!(march_plans.len(), 1, "two groups are now one");
+    assert_eq!(
+        march_plans[0].amount().minor_units(),
+        2_500_000,
+        "and what was planned for each is planned for the result"
+    );
+    let april_plans = repository.budgets(march.next()).expect("readable");
+    assert_eq!(april_plans[0].group(), "Еда вне дома");
+    assert_eq!(april_plans[0].amount().minor_units(), 800_000);
+}
+
+#[test]
+fn two_budgets_in_two_currencies_are_not_merged_behind_a_rate() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let march = Month::parse("2026-03").expect("a month");
+    repository
+        .set_budget(
+            &Budget::new(
+                march,
+                "Кафе и бары",
+                Money::from_minor_units(1_000_000, currency("RUB")),
+            )
+            .expect("a budget"),
+        )
+        .expect("storable");
+    repository
+        .set_budget(
+            &Budget::new(
+                march,
+                "Еда вне дома",
+                Money::from_minor_units(10_000, currency("EUR")),
+            )
+            .expect("a budget"),
+        )
+        .expect("storable");
+
+    let error = repository
+        .rebudget("Кафе и бары", "Еда вне дома")
+        .expect_err("these cannot be added");
+
+    assert!(error.to_string().contains("two currencies"), "{error}");
+    // And nothing moved: the transaction rolled back, so both plans stand.
+    assert_eq!(repository.budgets(march).expect("readable").len(), 2);
+}
+#[test]
+fn the_currency_setting_is_carried_over_under_its_new_name() {
+    let path = std::env::temp_dir().join(format!("bms-v8-{}.sqlite", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    {
+        // A database as version 8 left it: the setting under its old key.
+        let store = SqliteStore::open(&path).expect("a database");
+        store.set_setting("main_currency", None).expect("storable");
+        let connection = rusqlite::Connection::open(&path).expect("openable");
+        // Wound back to what v8 really looked like: the setting under its old
+        // key and no budgets table at all, so migration 9 has work to do.
+        connection
+            .execute_batch(
+                "DROP TABLE budgets;
+                 DROP TABLE category_groups;
+                 DELETE FROM settings;
+                 INSERT INTO settings (key, value, updated_at)
+                 VALUES ('report_currency', 'EUR', datetime('now'));
+                 PRAGMA user_version = 8;",
+            )
+            .expect("the old shape is writable");
+    }
+
+    let store = SqliteStore::open(&path).expect("it migrates on open");
+
+    assert_eq!(
+        store.setting("main_currency").expect("readable"),
+        Some("EUR".to_owned()),
+        "the choice survives the rename of the key"
+    );
+    assert_eq!(store.setting("report_currency").expect("readable"), None);
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
 }
 
 #[test]

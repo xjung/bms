@@ -404,7 +404,7 @@ fn reviewing_the_sample_labels_settles_them_for_good() {
     import_samples(&database.path);
     let store = SqliteStore::open(&database.path).expect("database reopens");
 
-    let pending = ReviewCategories::new(&store, &store, &store, &SilentPrompt)
+    let pending = ReviewCategories::new(&store, &store, &store, &store, &SilentPrompt)
         .report()
         .expect("readable");
     let labels: Vec<(&str, u64)> = pending
@@ -433,7 +433,7 @@ fn reviewing_the_sample_labels_settles_them_for_good() {
         LabelDecision::Keep,
         LabelDecision::Rename("Продукты".to_owned()),
     ]);
-    let review = ReviewCategories::new(&store, &store, &store, &prompt);
+    let review = ReviewCategories::new(&store, &store, &store, &store, &prompt);
 
     let outcome = review.run().expect("the decisions are usable");
 
@@ -506,7 +506,7 @@ fn a_merge_under_the_wrong_name_can_be_renamed_afterwards() {
     let database = TempDatabase::new("rename");
     import_samples(&database.path);
     let store = SqliteStore::open(&database.path).expect("database reopens");
-    let review = ReviewCategories::new(&store, &store, &store, &SilentPrompt);
+    let review = ReviewCategories::new(&store, &store, &store, &store, &SilentPrompt);
     let rules = ManageRules::new(&store, &store, &store);
     rules
         .set("Маркет", "Супермаркеты", Matching::Literal)

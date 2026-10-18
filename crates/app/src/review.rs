@@ -14,9 +14,10 @@ use bms_domain::{Category, CategoryAlias, CategoryRule, Vocabulary, label_key};
 
 use crate::categorize::CategorizationError;
 use crate::ports::{
-    CategoryAnswer, CategoryPrompt, CategoryRequest, CategoryRuleRepository, CategoryUsage,
-    CategoryVocabularyRepository, DescriptionUsage, LabelDecision, LabelReview, PromptError,
-    RepositoryError, RequestContext, TransactionRepository,
+    CategoryAnswer, CategoryGroupRepository, CategoryPrompt, CategoryRequest,
+    CategoryRuleRepository, CategoryUsage, CategoryVocabularyRepository, DescriptionUsage,
+    LabelDecision, LabelReview, PromptError, RepositoryError, RequestContext,
+    TransactionRepository,
 };
 
 /// One category label, with every spelling of it in use.
@@ -103,6 +104,9 @@ pub struct CategoryRename {
     pub updated: usize,
     /// Rules that named the old category and now name the new one.
     pub rules: usize,
+    /// Group memberships rewritten to the new name, so a renamed category
+    /// keeps its place in whatever group it was in.
+    pub grouped: usize,
 }
 
 /// What a rename did, which depends on what was named.
@@ -143,6 +147,7 @@ pub struct ReviewCategories<'a> {
     transactions: &'a dyn TransactionRepository,
     vocabulary: &'a dyn CategoryVocabularyRepository,
     rules: &'a dyn CategoryRuleRepository,
+    groups: &'a dyn CategoryGroupRepository,
     prompt: &'a dyn CategoryPrompt,
 }
 
@@ -153,12 +158,14 @@ impl<'a> ReviewCategories<'a> {
         transactions: &'a dyn TransactionRepository,
         vocabulary: &'a dyn CategoryVocabularyRepository,
         rules: &'a dyn CategoryRuleRepository,
+        groups: &'a dyn CategoryGroupRepository,
         prompt: &'a dyn CategoryPrompt,
     ) -> Self {
         Self {
             transactions,
             vocabulary,
             rules,
+            groups,
             prompt,
         }
     }
@@ -322,6 +329,11 @@ impl<'a> ReviewCategories<'a> {
     /// they carry, which simply stops resolving, so
     /// [`Self::run`] offers it again.
     ///
+    /// Its place in a budget group goes with it. A membership names a
+    /// category, and there is no longer a category of that name; leaving the
+    /// row would have the Groups page listing something the vocabulary has
+    /// never heard of.
+    ///
     /// # Errors
     ///
     /// Returns [`CategorizationError`] if the vocabulary cannot be read or
@@ -361,6 +373,7 @@ impl<'a> ReviewCategories<'a> {
             .collect();
 
         self.vocabulary.remove_category(&category)?;
+        self.groups.unassign(category.name())?;
         Ok(Removal::Category(CategoryRemoval {
             category,
             labels,
@@ -398,12 +411,16 @@ impl<'a> ReviewCategories<'a> {
         self.vocabulary.rename(from, &target)?;
         let mut updated = 0;
         let mut rules = 0;
+        let mut grouped = 0;
         for label in &labels {
             // The key stands in for the label: it matches every spelling of
             // it, which is exactly what the stored rows need rewriting by.
             let alias = CategoryAlias::new(label, target.name())?;
             updated += self.transactions.relabel(&alias)?;
             rules += self.rules.reassign(&alias)?;
+            // A renamed category keeps its place in its group, as it keeps
+            // its rows and its rules.
+            grouped += self.groups.regroup(&alias)?;
         }
 
         Ok(CategoryRename {
@@ -413,6 +430,7 @@ impl<'a> ReviewCategories<'a> {
             labels: labels.len(),
             updated,
             rules,
+            grouped,
         })
     }
 
@@ -540,10 +558,12 @@ fn group(usage: &[CategoryUsage], vocabulary: &Vocabulary) -> Vec<LabelGroup> {
 mod tests {
     use time::macros::datetime;
 
+    use bms_domain::CategoryGroup;
+
     use super::*;
     use crate::ports::{CategoryAnswer, SilentPrompt};
     use crate::testing::{
-        FakeRuleRepository, FakeTransactionRepository, FakeVocabulary, ScriptedPrompt,
+        FakeGroups, FakeRuleRepository, FakeTransactionRepository, FakeVocabulary, ScriptedPrompt,
         dated_transaction, transaction,
     };
 
@@ -579,10 +599,11 @@ mod tests {
         let store = store();
         let vocabulary = FakeVocabulary::default();
         let rules = FakeRuleRepository::default();
+        let groups = FakeGroups::default();
         let prompt =
             ScriptedPrompt::default().reviewing(vec![LabelDecision::Keep, LabelDecision::Skip]);
 
-        let outcome = ReviewCategories::new(&store, &vocabulary, &rules, &prompt)
+        let outcome = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &prompt)
             .run()
             .expect("the decisions are usable");
 
@@ -622,12 +643,13 @@ mod tests {
         let store = store();
         let vocabulary = FakeVocabulary::with(vec![category("Продукты")], Vec::new());
         let rules = FakeRuleRepository::default();
+        let groups = FakeGroups::default();
         let prompt = ScriptedPrompt::default().reviewing(vec![
             LabelDecision::Rename("продукты".to_owned()),
             LabelDecision::StopAsking,
         ]);
 
-        let outcome = ReviewCategories::new(&store, &vocabulary, &rules, &prompt)
+        let outcome = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &prompt)
             .run()
             .expect("the decisions are usable");
 
@@ -647,9 +669,10 @@ mod tests {
             vec![alias("Супермаркеты", "Продукты")],
         );
         let rules = FakeRuleRepository::default();
+        let groups = FakeGroups::default();
         let prompt = ScriptedPrompt::default().reviewing(vec![LabelDecision::Keep]);
 
-        let outcome = ReviewCategories::new(&store, &vocabulary, &rules, &prompt)
+        let outcome = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &prompt)
             .run()
             .expect("the decision is usable");
 
@@ -670,13 +693,14 @@ mod tests {
         ]);
         let vocabulary = FakeVocabulary::default();
         let rules = FakeRuleRepository::default();
+        let groups = FakeGroups::default();
         let prompt = ScriptedPrompt::new(vec![
             CategoryAnswer::Category("Кафе".to_owned()),
             CategoryAnswer::Skip,
         ])
         .reviewing(vec![LabelDecision::Split]);
 
-        let outcome = ReviewCategories::new(&store, &vocabulary, &rules, &prompt)
+        let outcome = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &prompt)
             .run()
             .expect("the decisions are usable");
 
@@ -699,7 +723,7 @@ mod tests {
         assert_eq!(labels, [Some("Кафе"), Some("Кафе"), Some("Переводы")]);
         // The label keeps the row nobody decided about, so the next walk
         // offers it again.
-        let left = ReviewCategories::new(&store, &vocabulary, &rules, &SilentPrompt)
+        let left = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt)
             .report()
             .expect("readable");
         assert_eq!(left.unreviewed.len(), 1);
@@ -715,8 +739,9 @@ mod tests {
             vec![alias("Супермаркеты", "Продукты")],
         );
         let rules = FakeRuleRepository::default();
+        let groups = FakeGroups::default();
 
-        let report = ReviewCategories::new(&store, &vocabulary, &rules, &SilentPrompt)
+        let report = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt)
             .report()
             .expect("readable");
 
@@ -740,7 +765,8 @@ mod tests {
         let store = store();
         let vocabulary = FakeVocabulary::default();
         let rules = FakeRuleRepository::default();
-        let review = ReviewCategories::new(&store, &vocabulary, &rules, &SilentPrompt);
+        let groups = FakeGroups::default();
+        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt);
 
         let renaming = review
             .rename("супермаркеты", "Продукты")
@@ -785,7 +811,8 @@ mod tests {
     #[test]
     fn renaming_a_category_takes_its_labels_rules_and_history_with_it() {
         let (store, vocabulary, rules) = merged_by_mistake();
-        let review = ReviewCategories::new(&store, &vocabulary, &rules, &SilentPrompt);
+        let groups = FakeGroups::default();
+        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt);
 
         let renaming = review
             .rename("В долг", "Долг")
@@ -838,7 +865,8 @@ mod tests {
             ],
         );
         let rules = FakeRuleRepository::default();
-        let review = ReviewCategories::new(&store, &vocabulary, &rules, &SilentPrompt);
+        let groups = FakeGroups::default();
+        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt);
 
         let renaming = review
             .rename("Супермаркеты", "Продукты")
@@ -862,7 +890,8 @@ mod tests {
             FakeTransactionRepository::with_stored(vec![transaction("Соседи", Some("еда"))]);
         let vocabulary = FakeVocabulary::with(vec![category("еда")], vec![alias("еда", "еда")]);
         let rules = FakeRuleRepository::default();
-        let review = ReviewCategories::new(&store, &vocabulary, &rules, &SilentPrompt);
+        let groups = FakeGroups::default();
+        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt);
 
         let renaming = review.rename("ЕДА", "Еда").expect("both sides are filled");
 
@@ -882,7 +911,8 @@ mod tests {
     #[test]
     fn removing_a_category_puts_its_labels_back_up_for_review() {
         let (store, vocabulary, rules) = merged_by_mistake();
-        let review = ReviewCategories::new(&store, &vocabulary, &rules, &SilentPrompt);
+        let groups = FakeGroups::default();
+        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt);
 
         let removal = review.remove("в долг").expect("readable");
 
@@ -902,10 +932,31 @@ mod tests {
         assert_eq!(report.unreviewed[0].transactions, 2);
     }
 
+    /// A membership names a category, so forgetting the category has to take
+    /// the membership with it — otherwise the Groups page goes on listing
+    /// something the vocabulary has never heard of.
+    #[test]
+    fn forgetting_a_category_takes_it_out_of_its_group() {
+        let (store, vocabulary, rules) = merged_by_mistake();
+        let groups = FakeGroups::default();
+        groups
+            .assign(&CategoryGroup::new("Займы", "В долг").expect("a membership"))
+            .expect("storable");
+        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt);
+
+        review.remove("в долг").expect("readable");
+
+        assert!(
+            groups.groups().expect("readable").is_empty(),
+            "no group goes on naming a category that is gone"
+        );
+    }
+
     #[test]
     fn removing_a_label_forgets_only_what_it_resolved_to() {
         let (store, vocabulary, rules) = merged_by_mistake();
-        let review = ReviewCategories::new(&store, &vocabulary, &rules, &SilentPrompt);
+        let groups = FakeGroups::default();
+        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt);
 
         let removal = review.remove("ДОЛГ").expect("readable");
 
@@ -927,8 +978,9 @@ mod tests {
         let store = store();
         let vocabulary = FakeVocabulary::default();
         let rules = FakeRuleRepository::default();
+        let groups = FakeGroups::default();
 
-        let error = ReviewCategories::new(&store, &vocabulary, &rules, &SilentPrompt)
+        let error = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt)
             .run()
             .expect_err("there is nothing a silent review could decide");
 
@@ -942,8 +994,9 @@ mod tests {
             FakeTransactionRepository::with_stored(vec![transaction("Магазин 21", Some("Продукты"))]);
         let vocabulary = FakeVocabulary::with(vec![category("Продукты")], Vec::new());
         let rules = FakeRuleRepository::default();
+        let groups = FakeGroups::default();
 
-        let outcome = ReviewCategories::new(&store, &vocabulary, &rules, &SilentPrompt)
+        let outcome = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt)
             .run()
             .expect("there is nothing to ask about");
 

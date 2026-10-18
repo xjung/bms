@@ -166,6 +166,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/rules", get(api::rules).post(api::set_rule))
         .route("/api/rules/remove", post(api::remove_rule))
         .route("/api/settings", post(api::set_settings))
+        .route("/api/budget", get(api::budget).post(api::set_budget))
+        .route("/api/budget/copy", post(api::copy_budget))
+        .route("/api/budget/exclude", post(api::set_budget_exclude))
+        .route("/api/groups", get(api::groups).post(api::set_group))
+        .route("/api/groups/rename", post(api::rename_group))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             TIMEOUT,
@@ -1107,12 +1112,12 @@ mod tests {
 
         let (status, meta) = call(
             router.clone(),
-            post("/api/settings", r#"{"report_currency":"eur"}"#),
+            post("/api/settings", r#"{"main_currency":"eur"}"#),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
         let meta: serde_json::Value = serde_json::from_str(&meta).expect("valid JSON");
-        assert_eq!(meta["report_currency"], "EUR");
+        assert_eq!(meta["main_currency"], "EUR");
         // The page names the site in the question it asks before reading any.
         assert!(
             meta["rate_site"]
@@ -1132,7 +1137,7 @@ mod tests {
         // And unchoosing it takes the figure away again.
         call(
             router.clone(),
-            post("/api/settings", r#"{"report_currency":""}"#),
+            post("/api/settings", r#"{"main_currency":""}"#),
         )
         .await;
         let (_, body) = call(router, get("/api/summary")).await;
@@ -1164,7 +1169,7 @@ mod tests {
         let router = served();
         call(
             router.clone(),
-            post("/api/settings", r#"{"report_currency":"EUR"}"#),
+            post("/api/settings", r#"{"main_currency":"EUR"}"#),
         )
         .await;
         let asking = |body: &str| call(router.clone(), post("/api/rates", body));
@@ -1192,11 +1197,8 @@ mod tests {
     async fn a_currency_that_is_not_one_is_refused_with_the_code_in_the_message() {
         let router = served();
 
-        let (status, body) = call(
-            router,
-            post("/api/settings", r#"{"report_currency":"euro"}"#),
-        )
-        .await;
+        let (status, body) =
+            call(router, post("/api/settings", r#"{"main_currency":"euro"}"#)).await;
 
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(body.contains("euro"), "{body}");

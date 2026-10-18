@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use bms_app::{CategorizationError, RatesError, RepositoryError};
+use bms_app::{BudgetsError, CategorizationError, RatesError, RepositoryError};
 use serde::Serialize;
 use thiserror::Error;
 
@@ -25,6 +25,9 @@ pub enum AppError {
     /// Exchange rates could not be read in.
     #[error(transparent)]
     Rates(#[from] RatesError),
+    /// A month could not be planned, or read back.
+    #[error(transparent)]
+    Budget(#[from] BudgetsError),
     /// The rows could not be written as a file to download.
     #[error("cannot write the export: {0}")]
     Export(String),
@@ -58,7 +61,10 @@ impl AppError {
                 | RatesError::Backwards
                 | RatesError::TooLong { .. }
                 | RatesError::TooFewCurrencies { .. },
-            ) => StatusCode::BAD_REQUEST,
+            )
+            | Self::Budget(BudgetsError::Invalid(_) | BudgetsError::NoCurrency) => {
+                StatusCode::BAD_REQUEST
+            }
             Self::Rates(RatesError::Source(_)) => StatusCode::BAD_GATEWAY,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }

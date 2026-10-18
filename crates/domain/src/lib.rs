@@ -26,6 +26,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod budget;
 mod category;
 mod condition;
 pub mod datetime;
@@ -33,6 +34,7 @@ mod money;
 pub mod rate;
 mod transaction;
 
+pub use budget::{Budget, BudgetError, CategoryGroup, Grouping, Month};
 pub use category::{
     Category, CategoryAlias, CategoryError, CategoryRule, Matching, RuleMap, Vocabulary, label_key,
 };
