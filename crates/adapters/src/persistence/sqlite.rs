@@ -11,8 +11,8 @@ use std::sync::Mutex;
 use bms_app::{
     BackupRepository, BudgetRepository, CategoryGroupRepository, CategoryRuleRepository,
     CategoryUsage, CategoryVocabularyRepository, DescriptionUsage, ExchangeRateRepository,
-    RepositoryError, SaveOutcome, SettingsRepository, SummaryDimension, SummaryQuery, SummaryRow,
-    TransactionQuery, TransactionRepository,
+    RepositoryError, RuleMatch, RuleMatches, SaveOutcome, SettingsRepository, SummaryDimension,
+    SummaryQuery, SummaryRow, TransactionQuery, TransactionRepository,
 };
 use bms_domain::{
     Budget, Category, CategoryAlias, CategoryGroup, CategoryRule, Condition, Currency,
@@ -261,14 +261,31 @@ INSERT OR IGNORE INTO transactions (
 )";
 
 /// Columns read back, in the order [`transaction_from_row`] expects.
-const SELECT: &str = "\
-SELECT source, account, card, occurred_at, booked_at, amount_minor, currency,
+///
+/// A macro rather than a constant because `concat!` takes literals only, and
+/// two statements need this list: the plain read below, and the rule preview,
+/// which appends a column of its own after it. Spelling seventeen column
+/// names twice is how the two quietly drift apart.
+macro_rules! transaction_columns {
+    () => {
+        "source, account, card, occurred_at, booked_at, amount_minor, currency,
        original_amount_minor, original_currency, description, category, mcc, city,
-       include_in_analytics, operation_type, pinned, manual
-FROM transactions";
+       include_in_analytics, operation_type, pinned, manual"
+    };
+}
+
+/// Every stored transaction, columns in the order the mapper expects.
+const SELECT: &str = concat!("SELECT ", transaction_columns!(), "\nFROM transactions");
 
 /// Label used for transactions the bank left uncategorised.
 const UNCATEGORISED: &str = "(uncategorised)";
+
+/// Label used, in a report by group, for everything in no group at all.
+///
+/// One bucket for two cases — a category belonging to no group, and a row
+/// carrying no category — because both answer "not planned for" the same way,
+/// and it is the same figure the Budget page shows beside its groups.
+const UNGROUPED: &str = "(no group)";
 
 /// Name of the label folding function registered on the connection.
 ///
@@ -513,6 +530,67 @@ WHERE rust_condition(?2,
     sql
 }
 
+/// Whether applying a rule would actually move the row, as a SQL expression.
+///
+/// Exactly the conditions [`recategorize_condition`] puts after its own
+/// match — the stricter rules, a literal rule's claim, the category it
+/// already has, the pin — but asked about rather than acted on. Written from
+/// the same pieces so the preview and the update cannot answer differently.
+fn would_move(stricter: usize) -> String {
+    // The newline is load-bearing: the constant's own leading space is eaten
+    // by its line continuation, and its other caller supplies one too.
+    let mut sql = format!("1 = 1\n{A_NAMED_DESCRIPTION}");
+    for parameter in 0..stricter {
+        let index = parameter + 3;
+        sql.push_str(&format!(
+            "\n  AND NOT rust_condition(?{index},\n{CONDITION_ROW}\n      )"
+        ));
+    }
+    sql.push_str("\n  AND (category IS NULL OR category <> ?1)\n  AND pinned = 0");
+    sql
+}
+
+/// Rows a condition is true of, each flagged with whether it would move.
+///
+/// `?1` is the category and `?2` the sentence, as [`recategorize_condition`]
+/// takes them, so the two are built from one set of parameters.
+fn preview_condition(stricter: usize, counting: bool) -> String {
+    let matches = format!("rust_condition(?2,\n{CONDITION_ROW}\n      )");
+    let moves = would_move(stricter);
+    if counting {
+        return format!(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN {moves} THEN 1 ELSE 0 END), 0)
+             FROM transactions WHERE {matches}"
+        );
+    }
+    format!(
+        "SELECT {}, CASE WHEN {moves} THEN 1 ELSE 0 END
+         FROM transactions WHERE {matches}
+         ORDER BY occurred_at DESC, description LIMIT ?{}",
+        transaction_columns!(),
+        stricter + 3
+    )
+}
+
+/// The same, for a rule naming one description: nothing outranks it, so the
+/// only questions left are the category it already has and the pin.
+fn preview_literal(counting: bool) -> String {
+    let matches = "rust_label_key(description) = ?2";
+    let moves = "(category IS NULL OR category <> ?1) AND pinned = 0";
+    if counting {
+        return format!(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN {moves} THEN 1 ELSE 0 END), 0)
+             FROM transactions WHERE {matches}"
+        );
+    }
+    format!(
+        "SELECT {}, CASE WHEN {moves} THEN 1 ELSE 0 END
+         FROM transactions WHERE {matches}
+         ORDER BY occurred_at DESC, description LIMIT ?3",
+        transaction_columns!()
+    )
+}
+
 /// Set the category of one transaction by hand and keep the rules off it.
 const PIN_CATEGORY: &str = "\
 UPDATE transactions SET category = ?1, pinned = 1 WHERE fingerprint = ?2";
@@ -652,6 +730,16 @@ impl TransactionRepository for SqliteStore {
         let (filter, values) = filter_clause(&query.filter);
         let group = match query.group_by {
             SummaryDimension::Category => format!("COALESCE(category, '{UNCATEGORISED}')"),
+            // The membership is keyed by the folded category, the way every
+            // other label comparison in this schema is, so the lookup goes
+            // through `rust_label_key` rather than SQLite's ASCII-only
+            // `lower()`. A row with no category cannot match any membership
+            // and falls to the same bucket as a category in no group.
+            SummaryDimension::Group => format!(
+                "COALESCE((SELECT group_name FROM category_groups
+                           WHERE category_key = {LABEL_KEY}(transactions.category)),
+                          '{UNGROUPED}')"
+            ),
             SummaryDimension::Month => "substr(occurred_at, 1, 7)".to_owned(),
             SummaryDimension::Source => "source".to_owned(),
         };
@@ -661,7 +749,7 @@ impl TransactionRepository for SqliteStore {
         // useful ordered by how much was spent.
         let order = match query.group_by {
             SummaryDimension::Month => "currency, \"group\"",
-            SummaryDimension::Category | SummaryDimension::Source => {
+            SummaryDimension::Category | SummaryDimension::Group | SummaryDimension::Source => {
                 "currency, expense_minor DESC, \"group\""
             }
         };
@@ -803,6 +891,79 @@ impl TransactionRepository for SqliteStore {
             .map_err(backend)?
             .execute(params_from_iter(arguments))
             .map_err(backend)
+    }
+
+    fn matching(
+        &self,
+        rule: &CategoryRule,
+        outranking: &[CategoryRule],
+        limit: usize,
+    ) -> Result<RuleMatches, RepositoryError> {
+        let connection = self.lock()?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        // The parameters are the ones `recategorize` passes, in the same
+        // order, with the row limit last: one list, so the preview cannot be
+        // asking a differently-shaped question.
+        let stricter: Vec<&str> = if rule.is_condition() {
+            outranking
+                .iter()
+                .filter(|above| above.is_condition())
+                .map(CategoryRule::description)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let key = rule.key();
+        let subject: &str = if rule.is_condition() {
+            rule.description()
+        } else {
+            &key
+        };
+        let category = rule.category();
+        let mut arguments: Vec<&dyn rusqlite::ToSql> = vec![&category, &subject];
+        arguments.extend(stricter.iter().map(|text| text as &dyn rusqlite::ToSql));
+
+        let counting = if rule.is_condition() {
+            preview_condition(stricter.len(), true)
+        } else {
+            preview_literal(true)
+        };
+        let (matched, moving): (i64, i64) = connection
+            .prepare_cached(&counting)
+            .map_err(backend)?
+            .query_row(params_from_iter(arguments.iter().copied()), |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .map_err(backend)?;
+
+        let listing = if rule.is_condition() {
+            preview_condition(stricter.len(), false)
+        } else {
+            preview_literal(false)
+        };
+        arguments.push(&limit);
+        let mut statement = connection.prepare_cached(&listing).map_err(backend)?;
+        let rows = statement
+            .query_map(params_from_iter(arguments.iter().copied()), |row| {
+                Ok((transaction_from_row(row), row.get::<_, i64>(17)?))
+            })
+            .map_err(backend)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(backend)?
+            .into_iter()
+            .map(|(transaction, moves)| {
+                transaction.map(|transaction| RuleMatch {
+                    transaction,
+                    would_move: moves != 0,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(RuleMatches {
+            rows,
+            matched: usize::try_from(matched).unwrap_or(0),
+            moving: usize::try_from(moving).unwrap_or(0),
+        })
     }
 
     fn relabel(&self, alias: &CategoryAlias) -> Result<usize, RepositoryError> {
@@ -1482,6 +1643,19 @@ fn filter_clause(query: &TransactionQuery) -> (String, Vec<Value>) {
         let holes = vec![format!("{LABEL_KEY}(?)"); query.categories.len()].join(", ");
         clauses.push(format!("{LABEL_KEY}(category) IN ({holes})"));
         values.extend(query.categories.iter().cloned().map(Value::Text));
+    }
+    if !query.groups.is_empty() {
+        // Membership rather than a name on the row: the group lives in
+        // `category_groups`, so this asks whether the row's category is in
+        // one of the named groups. A row with no category matches no
+        // membership and is left out, which is what asking for a group means.
+        let holes = vec![format!("{LABEL_KEY}(?)"); query.groups.len()].join(", ");
+        clauses.push(format!(
+            "EXISTS (SELECT 1 FROM category_groups
+                     WHERE category_key = {LABEL_KEY}(transactions.category)
+                       AND group_key IN ({holes}))"
+        ));
+        values.extend(query.groups.iter().cloned().map(Value::Text));
     }
     if let Some(kind) = query.kind {
         clauses.push(

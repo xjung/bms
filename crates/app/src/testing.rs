@@ -1,7 +1,7 @@
 //! In-memory test doubles for the ports, shared by the use case tests.
 
 use std::cmp::Reverse;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
 use bms_domain::{
@@ -15,8 +15,8 @@ use crate::ports::{
     BudgetRepository, CategoryAnswer, CategoryGroupRepository, CategoryPrompt, CategoryRequest,
     CategoryRuleRepository, CategoryUsage, CategoryVocabularyRepository, DescriptionUsage,
     ExchangeRateRepository, LabelDecision, LabelReview, PromptError, RateSource, RateSourceError,
-    RepositoryError, SaveOutcome, SettingsRepository, SummaryQuery, SummaryRow, TransactionQuery,
-    TransactionRepository,
+    RepositoryError, RuleMatch, RuleMatches, SaveOutcome, SettingsRepository, SummaryQuery,
+    SummaryRow, TransactionQuery, TransactionRepository,
 };
 
 /// Add `amount` to the matching total, keeping money in and money out apart.
@@ -70,6 +70,12 @@ pub fn dated_transaction(
 #[derive(Default)]
 pub struct FakeTransactionRepository {
     stored: Mutex<Vec<Transaction>>,
+    /// Which group each category is in, folded key to group name.
+    ///
+    /// The real store reads this from `category_groups`; here it is seeded by
+    /// a test, because summarising by group has to resolve it somehow and the
+    /// port offers one method, not two.
+    grouping: Mutex<HashMap<String, String>>,
 }
 
 impl FakeTransactionRepository {
@@ -84,6 +90,15 @@ impl FakeTransactionRepository {
     pub fn with_stored(transactions: Vec<Transaction>) -> Self {
         Self {
             stored: Mutex::new(transactions),
+            grouping: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Say which group each of `memberships` puts its category in.
+    pub fn group(&self, memberships: &[(&str, &str)]) {
+        let mut grouping = lock(&self.grouping);
+        for (group, category) in memberships {
+            grouping.insert(label_key(category), (*group).to_owned());
         }
     }
 
@@ -140,6 +155,10 @@ impl TransactionRepository for FakeTransactionRepository {
                 crate::ports::SummaryDimension::Month => {
                     crate::ports::SummaryDimension::Month.as_str().to_owned()
                 }
+                crate::ports::SummaryDimension::Group => transaction
+                    .category()
+                    .and_then(|category| lock(&self.grouping).get(&label_key(category)).cloned())
+                    .unwrap_or_else(|| "(no group)".to_owned()),
                 crate::ports::SummaryDimension::Source => transaction.source().to_string(),
             };
             let amount = transaction.amount();
@@ -230,6 +249,49 @@ impl TransactionRepository for FakeTransactionRepository {
             },
             rule.category(),
         ))
+    }
+
+    /// The same question [`Self::recategorize`] answers, without the write.
+    ///
+    /// Deliberately the same predicate, written the same way round: if these
+    /// two ever disagree, a preview is promising something the save will not
+    /// do, which is the one thing a preview must not do.
+    fn matching(
+        &self,
+        rule: &CategoryRule,
+        outranking: &[CategoryRule],
+        limit: usize,
+    ) -> Result<RuleMatches, RepositoryError> {
+        let mut rows = Vec::new();
+        let mut matched = 0;
+        let mut moving = 0;
+        let stored = lock(&self.stored);
+        let mut hits: Vec<&Transaction> = stored
+            .iter()
+            .filter(|transaction| rule.covers(&Facts::of(transaction)))
+            .collect();
+        hits.sort_by_key(|transaction| Reverse(transaction.occurred_at()));
+        for transaction in hits {
+            let facts = Facts::of(transaction);
+            let would_move = !transaction.is_pinned()
+                && transaction.category() != Some(rule.category())
+                && !outranking.iter().any(|above| above.covers(&facts));
+            matched += 1;
+            if would_move {
+                moving += 1;
+            }
+            if rows.len() < limit {
+                rows.push(RuleMatch {
+                    transaction: transaction.clone(),
+                    would_move,
+                });
+            }
+        }
+        Ok(RuleMatches {
+            rows,
+            matched,
+            moving,
+        })
     }
 
     fn pin_category(

@@ -358,6 +358,24 @@
           </div>
           <ul class="chips" id="chips-category" aria-label="Chosen categories"></ul>
         </div>
+        <!-- One chip here stands for every category in the group, which is
+             the point of having groups at all. -->
+        <div class="field">
+          <label for="pick-group" data-i18n="filter.group">Group</label>
+          <div class="picker">
+            <input
+              type="text"
+              id="pick-group"
+              role="combobox"
+              aria-expanded="false"
+              aria-controls="options-group"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <ul class="options" id="options-group" role="listbox" hidden></ul>
+          </div>
+          <ul class="chips" id="chips-group" aria-label="Chosen groups"></ul>
+        </div>
         <div class="field">
           <label for="pick-currency" data-i18n="filter.currency">Currency</label>
           <div class="picker">
@@ -498,6 +516,15 @@
             <button
               type="button"
               class="chip"
+              data-group="group"
+              aria-pressed="false"
+              data-i18n="report.byGroup"
+            >
+              by group
+            </button>
+            <button
+              type="button"
+              class="chip"
               data-group="month"
               aria-pressed="false"
               data-i18n="report.byMonth"
@@ -531,6 +558,42 @@
             <tbody id="report-body"></tbody>
           </table>
         </div>
+
+        <!-- The one table that crosses currencies, and therefore the one
+             table in the report that is not a record of anything. Everything
+             about it is built to say so: its own heading, a dashed border,
+             and a ≈ on every figure. The exact tables above are untouched. -->
+        <section id="report-converted" class="converted" hidden aria-labelledby="converted-head">
+          <div class="view-head view-head--section">
+            <h2 class="section" id="converted-head">
+              <span data-i18n="report.converted">All of it in</span>
+              <span id="converted-currency" class="code"></span>
+              <small id="converted-on" class="muted"></small>
+            </h2>
+          </div>
+          <p class="note" data-i18n="report.convertedNote">
+            Every row above converted at the rates you loaded, the currencies
+            of a row added together. Approximate, and the only figures here
+            that no bank ever said.
+          </p>
+          <div class="scroller">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col" id="converted-dimension" data-i18n="column.category">
+                    Category
+                  </th>
+                  <th scope="col" class="right" data-i18n="column.income">Income</th>
+                  <th scope="col" class="right" data-i18n="column.expense">Expense</th>
+                  <th scope="col" class="right" data-i18n="column.net">Net</th>
+                  <th scope="col" class="right" data-i18n="column.count">Count</th>
+                  <th scope="col" class="share" data-i18n="column.share">Share of spending</th>
+                </tr>
+              </thead>
+              <tbody id="converted-body"></tbody>
+            </table>
+          </div>
+        </section>
       </section>
 
       <!-- The budget: one month at a time, because a month is the unit people
@@ -778,7 +841,54 @@
             <div class="field field--actions">
               <button type="submit" data-i18n="rules.save">Save rule</button>
             </div>
+            <!-- Tests what is typed above rather than a box of its own, so
+                 the thing tried is the thing that would be saved. -->
+            <div class="field field--actions">
+              <button
+                type="button"
+                id="rule-test"
+                class="secondary outline"
+                data-i18n="rules.test"
+              >
+                Test
+              </button>
+            </div>
           </form>
+
+          <!-- What saving would do. Dashed, like every other figure in bms
+               that is worked out rather than recorded. -->
+          <section id="rule-preview" class="preview" hidden aria-labelledby="preview-head">
+            <div class="view-head view-head--section">
+              <h2 class="section" id="preview-head" data-i18n="rules.preview">
+                What this rule would do
+              </h2>
+              <button
+                type="button"
+                id="preview-close"
+                class="link"
+                data-i18n="close"
+              >
+                Close
+              </button>
+            </div>
+            <p class="count" id="preview-count"></p>
+            <p class="note" id="preview-note" hidden></p>
+            <div class="scroller">
+              <table class="table--wrapping">
+                <thead>
+                  <tr>
+                    <th scope="col" data-i18n="column.date">Date</th>
+                    <th scope="col" data-i18n="column.description">Description</th>
+                    <th scope="col" class="right" data-i18n="column.amount">Amount</th>
+                    <th scope="col" data-i18n="preview.now">Now</th>
+                    <th scope="col" data-i18n="preview.wouldBe">Would be</th>
+                  </tr>
+                </thead>
+                <tbody id="preview-body"></tbody>
+              </table>
+            </div>
+          </section>
+
           <div class="scroller">
             <table class="table--wrapping">
               <thead>
@@ -1029,6 +1139,26 @@
             </p>
           </details>
           <details>
+            <summary data-i18n="faq.try">Can I try a rule before saving it?</summary>
+            <p data-i18n="faq.tryA">
+              <em>Test</em>, beside <em>Save rule</em>, shows what saving
+              would do without doing any of it. Nothing is written: no rule,
+              no category, no transaction touched. A sentence that does not
+              read is refused there, naming the word it stopped at, which is
+              the same refusal saving would give.
+            </p>
+            <p data-i18n="faq.tryB">
+              It reports two numbers, and the gap between them is the point.
+              A rule can be true of a hundred rows and move three, because a
+              stricter rule's rows stay that rule's, a row changed by hand
+              answers to nobody, and a row already in the category has
+              nowhere to go. Those rows are still listed, greyed, saying
+              <em>stays as it is</em> — so "my rule catches nothing" and "my
+              rule is right but something else got there first" do not look
+              alike. The number it promises is the number saving reports.
+            </p>
+          </details>
+          <details>
             <summary data-i18n="faq.strict">
               What if two conditions both fit?
             </summary>
@@ -1100,6 +1230,14 @@
               Yes, in this browser, so the page opens where you left it. Reset
               clears them. They apply to the ledger and the report alike.
             </p>
+            <p data-i18n="faq.filtersB">
+              <em>Group</em> is the one filter that does not ask about
+              anything written on the row: it asks whether the row's category
+              is in one of the groups you picked, so one chip stands for every
+              category in the group. A row whose category is in no group is
+              left out of it, the way an uncategorised row is left out by a
+              category filter.
+            </p>
           </details>
           <details>
             <summary data-i18n="faq.currencies">Why is there a figure per currency?</summary>
@@ -1118,6 +1256,17 @@
               date appears in brackets beside the heading. A currency no rate
               covers is named under the figure rather than quietly left out of
               it.
+            </p>
+            <p data-i18n="faq.currenciesC">
+              The same rates build the one table at the foot of every report,
+              <em>All of it in</em> your main currency. It is the report again
+              with each row's currencies added together, which is the one
+              thing the exact tables cannot do — a category bought in euros
+              and in dong is two rows there, and nothing can rank them against
+              each other. It is derived, so it is fenced off: its own dashed
+              border, a <code>≈</code> on every figure, and any row short of a
+              currency saying so beside its name. The exact tables above it
+              never change.
             </p>
           </details>
           <details>

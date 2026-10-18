@@ -105,6 +105,7 @@ const RU = {
   "period.last30": "Последние 30 дней",
   "period.thisYear": "Этот год",
   "filter.category": "Категория",
+  "filter.group": "Группа",
   "filter.currency": "Валюта",
   "filter.bank": "Банк",
   "filter.direction": "Приход или расход",
@@ -132,6 +133,7 @@ const RU = {
   "column.edit": "Правка",
   "column.alsoSpelled": "Другие написания",
   "dimension.category": "Категория",
+  "dimension.group": "Группа",
   "dimension.month": "Месяц",
   "dimension.source": "Банк",
   "matching.literal": "по описанию",
@@ -140,8 +142,14 @@ const RU = {
   edit: "исправить",
   "said.notOnTheList": "«{name}» нет в списке",
   "report.byCategory": "по категориям",
+  "report.byGroup": "по группам",
   "report.byMonth": "по месяцам",
   "report.byBank": "по банкам",
+  "report.noGroup": "вне групп",
+  "report.converted": "Всё это в",
+  "report.convertedNote":
+    "Каждая строка выше, пересчитанная по загруженным вами курсам; валюты одной строки " +
+    "сложены. Приблизительно — и это единственные цифры здесь, которых не называл ни один банк.",
   "report.in": "приход",
   "report.out": "расход",
   "report.rows": "операций",
@@ -153,6 +161,22 @@ const RU = {
   "rules.condition": "Это условие",
   "rules.conditionHint": "предложение об операции; см. «Справка»",
   "rules.save": "Сохранить правило",
+  "rules.test": "Проверить",
+  "rules.preview": "Что сделает это правило",
+  "preview.now": "Сейчас",
+  "preview.wouldBe": "Станет",
+  "preview.count": "подходит: {n} · изменится: {moving}",
+  "preview.kept":
+    "Из них {n} останутся как есть: их решило более строгое правило, они уже в этой " +
+    "категории или изменены вручную.",
+  "preview.unchanged": "останется как есть",
+  "preview.emptyCondition": "ни одна операция не подходит под это условие",
+  "preview.emptyLiteral": "ни у одной операции нет ровно такого описания",
+  "preview.notTicked":
+    "Это читается как условие, но проверялось как обычное описание. Отметьте выше «Это " +
+    "условие» и проверьте ещё раз.",
+  "preview.more": "и ещё {n}",
+  "said.nothingToTest": "сначала введите описание или условие",
   "categories.note": "Если переименовать категорию в уже существующую, две сольются в одну.",
   "categories.from": "Категория или название от банка",
   "categories.to": "Новое название",
@@ -268,6 +292,19 @@ const RU = {
     "не отрицательная: куда пошли деньги, говорит direction — income или expense. Поле, " +
     "которого у операции нет, не подходит ни под что: строка без города не попадает ни в " +
     "условие о городе, ни в обратное ему.",
+  "faq.try": "Можно ли проверить правило до сохранения?",
+  "faq.tryA":
+    "Кнопка «Проверить» рядом с «Сохранить правило» показывает, что сделало бы сохранение, " +
+    "ничего при этом не делая: не создаётся ни правило, ни категория, ни одна операция не " +
+    "меняется. Предложение, которое не читается, тут же отклоняется с указанием слова, на " +
+    "котором разбор остановился, — тем же отказом, что и при сохранении.",
+  "faq.tryB":
+    "Показываются два числа, и важна именно разница между ними. Правило может подходить к ста " +
+    "строкам и изменить три: строки более строгого правила остаются за ним, строка, " +
+    "изменённая вручную, не подчиняется никому, а строке, которая уже в этой категории, " +
+    "некуда переходить. Такие строки всё равно перечислены — серым, с пометкой «останется " +
+    "как есть», — чтобы «правило ничего не ловит» и «правило верное, но его опередили» не " +
+    "выглядели одинаково. Обещанное число совпадает с тем, что сообщит сохранение.",
   "faq.strict": "А если подходят сразу два условия?",
   "faq.strictA":
     "Решает более строгое, поэтому короткое предложение само становится запасным под " +
@@ -309,6 +346,11 @@ const RU = {
   "faq.filtersA":
     "Да, в этом браузере, так что страница открывается там же, где вы её оставили. Кнопка " +
     "«Сбросить» их забывает. Фильтры действуют и на список операций, и на отчёт.",
+  "faq.filtersB":
+    "«Группа» — единственный фильтр, который спрашивает не о том, что написано в строке: он " +
+    "проверяет, входит ли категория строки в одну из выбранных групп, так что одна метка " +
+    "заменяет все категории группы. Строка, категория которой ни в одной группе, в такой " +
+    "выбор не попадает — так же, как операция без категории не попадает в фильтр по категории.",
   "faq.currencies": "Почему итог считается по каждой валюте отдельно?",
   "faq.currenciesA":
     "Потому что каждый из них точен. Чтобы их сложить, нужен курс, а курс — это факт об " +
@@ -319,6 +361,13 @@ const RU = {
     "Пересчёт идёт по курсам на последний день выбранного периода; если курсов на этот день " +
     "нет, берётся ближайший день, и его дата появляется в скобках рядом с заголовком. Валюта, " +
     "для которой курса нет, названа под цифрой, а не молча выброшена из неё.",
+  "faq.currenciesC":
+    "По тем же курсам строится таблица в конце каждого отчёта — «Всё это в» вашей основной " +
+    "валюте. Это тот же отчёт, но валюты каждой строки сложены, а этого точные таблицы не " +
+    "умеют: категория, оплаченная и в евро, и в донгах, — это там две строки, и сравнить их " +
+    "между собой нечем. Таблица производная, поэтому она отделена: пунктирная рамка, знак ≈ " +
+    "у каждой цифры и пометка рядом со строкой, которой не хватило курса. Точные таблицы " +
+    "выше остаются прежними.",
   "faq.budget": "Как устроен бюджет?",
   "faq.budgetA":
     "План ставится на группу, а не на отдельную категорию. Никто не планирует кафе, " +
@@ -474,10 +523,26 @@ const $ = (id) => document.getElementById(id);
 /* Columns in the report table, for the rows that span all of them. */
 const REPORT_COLUMNS = 6;
 
-/* What the store calls a group of rows nobody has categorised.
-   `UNCATEGORISED` in `sqlite.rs`; it is a label, not a message, so the page
-   says it in its own language. */
-const NO_CATEGORY = "(uncategorised)";
+/* Stands in for the category when a rule is tested without one. "What does
+   this catch" is a fair question with no answer yet about where it goes, but
+   a rule needs both sides, so the preview supplies one that cannot be
+   mistaken for a decision. It is never stored: a preview writes nothing. */
+const PREVIEW_CATEGORY = "?";
+
+/* What the store calls the two buckets that are not really names: rows
+   nobody has categorised, and categories in no budget group. `UNCATEGORISED`
+   and `UNGROUPED` in `sqlite.rs`. They are labels, not messages, so the page
+   says them in its own language. */
+const BUCKETS = {
+  "(uncategorised)": ["unreviewed", "uncategorised"],
+  "(no group)": ["report.noGroup", "no group"],
+};
+
+/* A row's name as a reader should see it. */
+function groupName(group) {
+  const bucket = BUCKETS[group];
+  return bucket ? t(bucket[0], bucket[1]) : group;
+}
 
 /* ---------- theme ---------- */
 
@@ -609,6 +674,9 @@ function filterQuery() {
   const lines = (values) => values.join("\n");
   if (picked.category.values.length) {
     params.set("category", lines(picked.category.values));
+  }
+  if (picked.group.values.length) {
+    params.set("group", lines(picked.group.values));
   }
   if (picked.currency.values.length) {
     params.set("currency", lines(picked.currency.values));
@@ -1574,7 +1642,7 @@ function initPeriod() {
 }
 
 function initFilters() {
-  for (const name of ["category", "currency", "source"]) {
+  for (const name of ["category", "group", "currency", "source"]) {
     picked[name] = pickerField(name);
   }
   // An empty exclusion leaves nothing out, which is not the same "any".
@@ -1973,6 +2041,7 @@ async function loadReport() {
   body.replaceChildren();
   if (!report.rows.length) {
     emptyRow(body, REPORT_COLUMNS, t("empty.rows", "nothing matched these filters"));
+    $("report-converted").hidden = true;
     return;
   }
 
@@ -1996,6 +2065,79 @@ async function loadReport() {
     fragment.append(reportRow(row, widest[currency]));
   }
   body.append(fragment);
+  showConverted(report);
+}
+
+/* Every row of the report in the main currency, under the exact tables.
+   Hidden when there is no main currency or no rate to do it with: an empty
+   approximate table says less than no table at all. */
+function showConverted(report) {
+  const section = $("report-converted");
+  if (!report.converted.length) {
+    section.hidden = true;
+    return;
+  }
+  section.hidden = false;
+  $("converted-currency").textContent = report.approximate
+    ? report.approximate.currency
+    : state.mainCurrency || "";
+  $("converted-dimension").textContent = t(
+    `dimension.${report.group_by}`,
+    report.group_by,
+  );
+  // The same day, and the same silence when it is the period's own end, as
+  // the approximate total card: they are converted at one moment or neither.
+  $("converted-on").textContent =
+    report.approximate && !report.approximate.exact ? ` (${report.approximate.on})` : "";
+
+  // One currency now, so one scale: this is the ranking the per-currency
+  // tables cannot show, and it is the whole reason the table exists.
+  const widest = report.converted.reduce(
+    (most, row) => Math.max(most, row.expense.minor),
+    0,
+  );
+  const body = $("converted-body");
+  body.replaceChildren(...report.converted.map((row) => convertedRow(row, widest)));
+}
+
+/* One converted group. Every figure carries ≈, and a row short of a currency
+   says which, because a figure missing a currency is not that figure. */
+function convertedRow(row, widest) {
+  const tr = element("tr");
+  const name = element("td");
+  name.append(document.createTextNode(groupName(row.group)));
+  if (row.missing.length) {
+    name.append(
+      element(
+        "small",
+        "missing",
+        ` ${t("report.missing", `no rate for ${row.missing.join(", ")}`, {
+          currencies: row.missing.join(", "),
+        })}`,
+      ),
+    );
+  }
+  const approx = (money, colour = true) => {
+    const cell = element("td", colour && money.minor < 0 ? "num expense" : "num");
+    cell.textContent = `≈ ${money.text}`;
+    return cell;
+  };
+  tr.append(
+    name,
+    approx(row.income, false),
+    approx(row.expense, false),
+    approx(row.net),
+    element("td", "num", String(row.count)),
+  );
+  const share = element("td", "share");
+  if (widest > 0 && row.expense.minor > 0) {
+    const bar = element("span", "bar");
+    bar.style.width = `${Math.max(2, (row.expense.minor / widest) * 100)}%`;
+    bar.title = `≈ ${row.expense.text}`;
+    share.append(bar);
+  }
+  tr.append(share);
+  return tr;
 }
 
 /* The heading that opens one currency's half of a report. */
@@ -2014,7 +2156,7 @@ function reportRow(row, widest) {
   tr.append(
     // The currency is the heading above and the code beside every figure; a
     // column of its own would be the third time of asking.
-    element("td", null, row.group === NO_CATEGORY ? t("unreviewed", "uncategorised") : row.group),
+    element("td", null, groupName(row.group)),
     moneyCell(row.income, false),
     moneyCell(row.expense, false),
     moneyCell(row.net),
@@ -2032,6 +2174,131 @@ function reportRow(row, widest) {
 }
 
 /* ---------- rules ---------- */
+
+/* Try the rule in the form against the stored history, and show what saving
+   it would do. Nothing is written: this is the same question `Save rule`
+   answers, asked without committing to the answer. */
+async function previewRule() {
+  const section = $("rule-preview");
+  const description = $("rule-description").value.trim();
+  if (!description) {
+    say(t("said.nothingToTest", "type a description or a condition first"), true);
+    return;
+  }
+  let preview;
+  try {
+    preview = await send("/api/rules/preview", {
+      description,
+      // A test needs no category to be useful — "what does this catch" is
+      // the question — but the server wants one, and this is the one the
+      // rule would assign anyway.
+      category: $("rule-category").value.trim() || PREVIEW_CATEGORY,
+      condition: $("rule-condition").checked,
+    });
+  } catch (error) {
+    // Shown here rather than only in the corner: a sentence that does not
+    // read is the answer to the question just asked, and belongs under it.
+    section.hidden = false;
+    $("preview-count").textContent = "";
+    $("preview-body").replaceChildren();
+    const note = $("preview-note");
+    note.hidden = false;
+    note.className = "note preview-bad";
+    note.textContent = error.message;
+    return;
+  }
+  section.hidden = false;
+  $("preview-note").hidden = true;
+  $("preview-count").textContent = t(
+    "preview.count",
+    `${preview.matched} match · ${preview.moving} would move`,
+    { n: preview.matched, moving: preview.moving },
+  );
+  const note = $("preview-note");
+  if (preview.meant_a_condition) {
+    // A sentence tried as a description finds nothing and says nothing about
+    // why. This is the likeliest why, so it is said rather than left to be
+    // worked out.
+    note.hidden = false;
+    note.className = "note preview-hint";
+    note.textContent = t(
+      "preview.notTicked",
+      "This reads as a condition, but it was tried as a plain description. " +
+        'Tick "This is a condition" above and test again.',
+    );
+  } else if (preview.matched !== preview.moving) {
+    // The gap between the two numbers is the thing worth explaining: a rule
+    // can be true of a hundred rows and move three, because a stricter rule's
+    // rows stay that rule's.
+    note.hidden = false;
+    note.className = "note";
+    note.textContent = t(
+      "preview.kept",
+      `${preview.matched - preview.moving} of them stay where they are: ` +
+        `a stricter rule decided them, they are already in this category, ` +
+        `or they were changed by hand.`,
+      { n: preview.matched - preview.moving },
+    );
+  }
+
+  const body = $("preview-body");
+  // Cleared first: `emptyRow` appends, so without this every press of Test
+  // leaves another "nothing matches" behind the last one.
+  body.replaceChildren();
+  if (!preview.rows.length) {
+    emptyRow(
+      body,
+      5,
+      preview.rule.matching === "condition"
+        ? t("preview.emptyCondition", "no transaction matches this condition")
+        : t("preview.emptyLiteral", "no transaction has exactly this description"),
+    );
+    return;
+  }
+  const would = preview.rule.category;
+  body.replaceChildren(
+    ...preview.rows.map((row) => previewRow(row, would)),
+    ...(preview.truncated ? [moreRow(preview.matched - preview.rows.length)] : []),
+  );
+}
+
+/* One row a rule would match, and what it would become. */
+function previewRow(row, would) {
+  const transaction = row.transaction;
+  const tr = element("tr", row.would_move ? null : "is-kept");
+  // The same `.tag` the ledger dresses a category in, so a category looks
+  // like a category wherever it is read; not a button, because nothing here
+  // is editable yet.
+  const now = element("td");
+  now.append(
+    transaction.category
+      ? element("span", "tag", transaction.category)
+      : element("span", "tag tag--none", t("unreviewed", "unreviewed")),
+  );
+  const next = element("td");
+  next.append(
+    row.would_move
+      ? element("span", "tag tag--new", would)
+      : element("span", "muted", t("preview.unchanged", "stays as it is")),
+  );
+  tr.append(
+    element("td", "stamp", transaction.occurred_at.slice(0, 10)),
+    element("td", "desc", transaction.description),
+    moneyCell(transaction.amount),
+    now,
+    next,
+  );
+  return tr;
+}
+
+/* The tail of a long preview, said rather than silently cut off. */
+function moreRow(rest) {
+  const tr = element("tr");
+  const cell = element("td", "muted", t("preview.more", `and ${rest} more`, { n: rest }));
+  cell.colSpan = 5;
+  tr.append(cell);
+  return tr;
+}
 
 async function loadRules() {
   const rules = await api("/api/rules");
@@ -2904,6 +3171,11 @@ async function refreshMeta() {
   budgetExcluded.offer(meta.categories);
   allCategories = meta.categories;
   offerUngrouped();
+  // The filter panel's groups, and the datalist the two group boxes suggest
+  // from. Both pages that filter are reached without loading the Categories
+  // view, so this list cannot wait for `loadGroups`.
+  picked.group.offer(meta.groups);
+  offerOptions("known-groups", meta.groups);
   // The settings live in the database, so the dialog and the question asked
   // before reading rates both read them from here rather than remembering.
   state.mainCurrency = meta.main_currency;
@@ -2985,6 +3257,16 @@ function initForms() {
       $("rule-category").value = "";
       await Promise.all([loadRules(), refreshMeta()]);
     });
+  });
+
+  $("rule-test").addEventListener("click", () => guard(previewRule));
+  $("preview-close").addEventListener("click", () => {
+    $("rule-preview").hidden = true;
+  });
+  // A rule just saved is no longer a question, and the answer above it is
+  // about a history that has since changed.
+  $("rule-form").addEventListener("submit", () => {
+    $("rule-preview").hidden = true;
   });
 
   $("rename-form").addEventListener("submit", (event) => {

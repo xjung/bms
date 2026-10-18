@@ -13,12 +13,13 @@ use axum::http::{HeaderValue, header};
 use axum::response::IntoResponse;
 use bms_adapters::{WorkbookXlsxParser, CardCsvParser, CurrencyApi, SheetXlsxParser, WalletCsvParser};
 use bms_app::{
-    AddTransaction, ApproximateTotal, Approximation, BUDGET_EXCLUDE, BackupDatabase, BudgetMonth,
-    CategorizeTransactions, DescriptionUsage, EditTransaction, Entry, EntryError, ImportReport,
-    ImportStatements, LoadRates, MAIN_CURRENCY, ManageBudget, ManageGroups, ManageRules,
-    ParserRegistry, PinCategory, QueryTransactions, RateSource, ReadBudget, Removal, Renaming,
-    ReviewCategories, SettingsRepository, SilentProgress, SilentPrompt, SummaryDimension,
-    SummaryQuery, SummaryReport, SummaryRow, TransactionQuery, VocabularyReport,
+    AddTransaction, ApproximateRow, ApproximateTotal, Approximation, BUDGET_EXCLUDE,
+    BackupDatabase, BudgetMonth, CategorizeTransactions, DescriptionUsage, EditTransaction, Entry,
+    EntryError, ImportReport, ImportStatements, LoadRates, MAIN_CURRENCY, ManageBudget,
+    ManageGroups, ManageRules, ParserRegistry, PinCategory, QueryTransactions, RateSource,
+    ReadBudget, Removal, Renaming, ReviewCategories, SettingsRepository, SilentProgress,
+    SilentPrompt, SummaryDimension, SummaryQuery, SummaryReport, SummaryRow, TransactionQuery,
+    VocabularyReport,
 };
 use bms_domain::{
     CategoryRule, Currency, Matching, Mcc, Money, Month, Source, Transaction, TransactionKind,
@@ -73,6 +74,8 @@ pub struct FilterParams {
     source: Option<String>,
     /// Approved categories or bank labels to keep, one per line.
     category: Option<String>,
+    /// Budget groups to keep, one per line: every category in any of them.
+    group: Option<String>,
     /// Three letter currency codes of the account amount, one per line.
     currency: Option<String>,
     /// `income` or `expense`.
@@ -106,6 +109,7 @@ impl FilterParams {
                 Source::from_str(text).map_err(|error| error.to_string())
             })?,
             categories: lines(self.category.as_deref()),
+            groups: lines(self.group.as_deref()),
             currencies: parse_lines(self.currency.as_deref(), |text| {
                 Currency::new(text).map_err(|error| error.to_string())
             })?,
@@ -556,6 +560,9 @@ pub struct SummaryView {
     /// All of them together in one currency, when one has been chosen and
     /// there are rates to do it with.
     approximate: Option<ApproximateView>,
+    /// Every row converted into that currency, the currencies of a group
+    /// added together. Empty when nothing could be converted.
+    converted: Vec<ApproximateRowView>,
 }
 
 impl From<&SummaryReport> for SummaryView {
@@ -565,6 +572,42 @@ impl From<&SummaryReport> for SummaryView {
             rows: report.rows.iter().map(SummaryRowView::from).collect(),
             totals: report.totals.iter().map(SummaryRowView::from).collect(),
             approximate: None,
+            converted: Vec::new(),
+        }
+    }
+}
+
+/// One group of a report in the main currency, across every currency it was
+/// bought in.
+///
+/// Approximate, like everything converted: the page marks it so, and the
+/// exact per-currency tables beside it are untouched.
+#[derive(Debug, Serialize)]
+pub struct ApproximateRowView {
+    /// The group, spelled as the exact rows spell it.
+    group: String,
+    /// Converted income.
+    income: MoneyView,
+    /// Converted expenses, as a positive magnitude.
+    expense: MoneyView,
+    /// Income less expenses.
+    net: MoneyView,
+    /// Transactions behind it, across every currency.
+    count: u64,
+    /// Currencies of this group no stored rate covered, so the figures above
+    /// are short of them.
+    missing: Vec<String>,
+}
+
+impl From<&ApproximateRow> for ApproximateRowView {
+    fn from(row: &ApproximateRow) -> Self {
+        Self {
+            group: row.group.clone(),
+            income: MoneyView::from(row.income),
+            expense: MoneyView::from(row.expense),
+            net: MoneyView::from(row.net),
+            count: row.count,
+            missing: row.missing.iter().map(Currency::to_string).collect(),
         }
     }
 }
@@ -701,6 +744,9 @@ pub struct MetaView {
     /// Every label a filter could name: approved categories and the labels
     /// still waiting for review.
     categories: Vec<String>,
+    /// Every budget group there is, so a filter and the group form can both
+    /// offer them without asking twice.
+    groups: Vec<String>,
     /// The currency the accounts are kept in: what reports are totalled in
     /// and what budgets are compared in, if one has been chosen.
     main_currency: Option<String>,
@@ -758,6 +804,11 @@ pub async fn meta(State(state): State<AppState>) -> Result<Json<MetaView>, AppEr
                     .map(|row| row.currency.to_string())
                     .collect(),
                 categories,
+                groups: ManageGroups::new(store, store)
+                    .report()?
+                    .into_iter()
+                    .map(|entry| entry.group)
+                    .collect(),
                 main_currency: ApproximateTotal::chosen(store)?
                     .map(|currency| currency.to_string()),
                 rate_site: CurrencyApi::new().site().to_owned(),
@@ -787,7 +838,7 @@ pub async fn transactions(
 /// How a summary is grouped, as the query string carries it.
 #[derive(Debug, Deserialize)]
 pub struct GroupParams {
-    /// `category`, `month` or `source`.
+    /// `category`, `group`, `month` or `source`.
     group_by: Option<String>,
 }
 
@@ -804,11 +855,12 @@ pub async fn summary(
 ) -> Result<Json<SummaryView>, AppError> {
     let group_by = match grouping.group_by.as_deref() {
         None | Some("category") => SummaryDimension::Category,
+        Some("group") => SummaryDimension::Group,
         Some("month") => SummaryDimension::Month,
         Some("source") => SummaryDimension::Source,
         Some(other) => {
             return Err(AppError::Request(format!(
-                "`{other}` is not a grouping; expected category, month or source"
+                "`{other}` is not a grouping; expected category, group, month or source"
             )));
         }
     };
@@ -825,9 +877,15 @@ pub async fn summary(
             let report = QueryTransactions::new(store).summarize(&query)?;
             let mut view = SummaryView::from(&report);
             if let Some(currency) = ApproximateTotal::chosen(store)? {
-                view.approximate = ApproximateTotal::new(store)
+                let totals = ApproximateTotal::new(store);
+                view.approximate = totals
                     .of(&report.totals, currency, ends)?
                     .map(|approximation| ApproximateView::of(&approximation, ends));
+                view.converted = totals
+                    .rows(&report, currency, ends)?
+                    .iter()
+                    .map(ApproximateRowView::from)
+                    .collect();
             }
             Ok(view)
         })
@@ -1653,6 +1711,78 @@ pub async fn set_rule(
             Ok(RuleChangeView {
                 rule: RuleView::from(&change.rule),
                 updated: change.updated,
+            })
+        })
+        .await?;
+    Ok(Json(view))
+}
+
+/// How many rows a preview lists. The counts cover every match regardless.
+const PREVIEW_ROWS: usize = 100;
+
+/// One row a rule would match, with what the rule would make of it.
+#[derive(Debug, Serialize)]
+pub struct RuleMatchView {
+    /// The row as it stands.
+    transaction: TransactionView,
+    /// Whether saving the rule would actually change its category.
+    would_move: bool,
+}
+
+/// What saving a rule would do, asked before deciding to.
+#[derive(Debug, Serialize)]
+pub struct RulePreviewView {
+    /// The rule as it would be stored.
+    rule: RuleView,
+    /// The first matching rows, newest first.
+    rows: Vec<RuleMatchView>,
+    /// How many rows the rule's sentence is true of.
+    matched: usize,
+    /// How many of those saving it would move.
+    moving: usize,
+    /// Whether `rows` is short of `matched` because of the row limit.
+    truncated: bool,
+    /// Whether this was tried as a description, found nothing, and reads as
+    /// a condition — so the page can point at the box that says so.
+    meant_a_condition: bool,
+}
+
+/// Try a rule against the stored history without writing anything.
+///
+/// The same body `set_rule` takes, so what is tested is what would be saved,
+/// and the same refusal for a sentence that does not read — which is most of
+/// the point of asking first.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if either side is blank, a condition does not read,
+/// or the database cannot be read.
+pub async fn preview_rule(
+    State(state): State<AppState>,
+    Json(body): Json<SetRuleBody>,
+) -> Result<Json<RulePreviewView>, AppError> {
+    let view = state
+        .query(move |store| {
+            let preview = ManageRules::new(store, store, store).preview(
+                &body.description,
+                &body.category,
+                matching(body.condition),
+                PREVIEW_ROWS,
+            )?;
+            Ok(RulePreviewView {
+                rule: RuleView::from(&preview.rule),
+                rows: preview
+                    .rows
+                    .iter()
+                    .map(|row| RuleMatchView {
+                        transaction: TransactionView::from(&row.transaction),
+                        would_move: row.would_move,
+                    })
+                    .collect(),
+                truncated: preview.rows.len() < preview.matched,
+                matched: preview.matched,
+                moving: preview.moving,
+                meant_a_condition: preview.meant_a_condition,
             })
         })
         .await?;

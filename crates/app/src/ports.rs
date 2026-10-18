@@ -157,6 +157,14 @@ pub struct TransactionQuery {
     /// Restrict to any of these category labels, matched through
     /// [`bms_domain::label_key`].
     pub categories: Vec<String>,
+    /// Restrict to rows whose category belongs to any of these budget
+    /// groups, matched through [`bms_domain::label_key`].
+    ///
+    /// Membership, not spelling: a group names several categories and this
+    /// asks for all of them at once, which is the point of having groups.
+    /// A row in no group matches no name here, so it is left out — the same
+    /// way an uncategorised row is left out by a category filter.
+    pub groups: Vec<String>,
     /// Restrict to any of these currencies of the account amount.
     pub currencies: Vec<Currency>,
     /// Restrict to income or expense.
@@ -187,6 +195,13 @@ pub struct TransactionQuery {
 pub enum SummaryDimension {
     /// Group by bank supplied category label.
     Category,
+    /// Group by the budget group the category belongs to.
+    ///
+    /// The same membership the Budget page plans against, so a report by
+    /// group and a month's plan are about the same thing. A category in no
+    /// group, and a row with no category, fall together into one bucket
+    /// rather than disappearing.
+    Group,
     /// Group by calendar month of the operation.
     Month,
     /// Group by bank.
@@ -199,6 +214,7 @@ impl SummaryDimension {
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::Category => "category",
+            Self::Group => "group",
             Self::Month => "month",
             Self::Source => "source",
         }
@@ -238,6 +254,31 @@ impl SummaryRow {
     pub const fn net_minor(&self) -> i64 {
         self.income_minor - self.expense_minor
     }
+}
+
+/// One transaction a rule's sentence is true of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleMatch {
+    /// The transaction as stored.
+    pub transaction: Transaction,
+    /// Whether saving the rule would actually change this row's category.
+    ///
+    /// False when a stricter rule has already claimed the row, when it is
+    /// pinned, or when it already carries the category the rule assigns. The
+    /// row is still listed: "this matches but stays where it is" is the
+    /// answer somebody testing a rule most needs to see.
+    pub would_move: bool,
+}
+
+/// What a rule would do to the history already stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleMatches {
+    /// The first rows, newest first, up to the limit asked for.
+    pub rows: Vec<RuleMatch>,
+    /// How many rows the sentence is true of, the limit notwithstanding.
+    pub matched: usize,
+    /// How many of those saving the rule would move.
+    pub moving: usize,
 }
 
 /// Persistence port for transactions.
@@ -313,6 +354,32 @@ pub trait TransactionRepository: Send + Sync {
         rule: &CategoryRule,
         outranking: &[CategoryRule],
     ) -> Result<usize, RepositoryError>;
+
+    /// What [`Self::recategorize`] would do, without doing it.
+    ///
+    /// The same question asked the same way: a row counts as matched when the
+    /// rule's sentence is true of it, and as moving when the rule would
+    /// actually claim it — which is a narrower thing, because a stricter
+    /// rule's rows stay that rule's, a pinned row answers to nobody, and a row
+    /// already in the category has nowhere to move to. Reporting only the
+    /// first number would overstate what saving does, sometimes by most of it.
+    ///
+    /// # Arguments
+    ///
+    /// * `rule` - the rule to try
+    /// * `outranking` - as [`Self::recategorize`] takes it
+    /// * `limit` - how many rows to return; the counts cover every match,
+    ///   not only the rows returned
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure.
+    fn matching(
+        &self,
+        rule: &CategoryRule,
+        outranking: &[CategoryRule],
+        limit: usize,
+    ) -> Result<RuleMatches, RepositoryError>;
 
     /// Set the category of one transaction by hand and pin it there.
     ///

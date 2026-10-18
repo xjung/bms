@@ -34,12 +34,14 @@ pub use ports::{
     CategoryRequest, CategoryRuleRepository, CategoryUsage, CategoryVocabularyRepository,
     DescriptionUsage, ExchangeRateRepository, LabelDecision, LabelReview, ParseError,
     ParsedStatement, ProgressReporter, PromptError, RateSource, RateSourceError, ReaderError,
-    RepositoryError, RequestContext, SaveOutcome, SettingsRepository, SilentProgress, SilentPrompt,
-    SkippedRecord, StatementParser, StatementReader, SummaryDimension, SummaryQuery, SummaryRow,
-    TransactionQuery, TransactionRepository,
+    RepositoryError, RequestContext, RuleMatch, RuleMatches, SaveOutcome, SettingsRepository,
+    SilentProgress, SilentPrompt, SkippedRecord, StatementParser, StatementReader,
+    SummaryDimension, SummaryQuery, SummaryRow, TransactionQuery, TransactionRepository,
 };
 pub use query::{QueryTransactions, SummaryReport};
-pub use rates::{ApproximateTotal, Approximation, LoadRates, MAIN_CURRENCY, RateLoad, RatesError};
+pub use rates::{
+    ApproximateRow, ApproximateTotal, Approximation, LoadRates, MAIN_CURRENCY, RateLoad, RatesError,
+};
 pub use review::{
     CategoryRemoval, CategoryRename, LabelGroup, RelabelChange, Removal, Renaming,
     ReviewCategories, ReviewOutcome, VocabularyEntry, VocabularyReport,

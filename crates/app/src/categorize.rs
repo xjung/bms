@@ -12,7 +12,7 @@ use thiserror::Error;
 
 use crate::ports::{
     CategoryAnswer, CategoryPrompt, CategoryRequest, CategoryRuleRepository,
-    CategoryVocabularyRepository, PromptError, RepositoryError, RequestContext,
+    CategoryVocabularyRepository, PromptError, RepositoryError, RequestContext, RuleMatch,
     TransactionRepository,
 };
 
@@ -364,6 +364,31 @@ pub struct RuleChange {
     pub updated: usize,
 }
 
+/// What setting a rule *would* do, asked before deciding to.
+///
+/// Two numbers, not one, and the difference between them is the whole reason
+/// this exists: a sentence can be true of a hundred rows and move three,
+/// because a stricter rule's rows stay that rule's. A preview reporting only
+/// the hundred would be a confident wrong answer about somebody's money.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RulePreview {
+    /// The rule as it would be stored.
+    pub rule: CategoryRule,
+    /// The first matching rows, newest first, up to the limit asked for.
+    pub rows: Vec<RuleMatch>,
+    /// How many rows the rule's sentence is true of.
+    pub matched: usize,
+    /// How many of those saving it would actually move.
+    pub moving: usize,
+    /// Whether this was tried as a description, found nothing, and would
+    /// have read as a condition.
+    ///
+    /// Almost certainly somebody who wrote a sentence and left the box
+    /// unticked: the honest answer is still "nothing matches", but saying
+    /// only that answers a question they did not ask.
+    pub meant_a_condition: bool,
+}
+
 impl<'a> ManageRules<'a> {
     /// Wire the use case to its ports.
     #[must_use]
@@ -425,6 +450,50 @@ impl<'a> ManageRules<'a> {
         let outranking = RuleMap::new(self.rules.all()?).outranking(&rule);
         let updated = self.transactions.recategorize(&rule, &outranking)?;
         Ok(RuleChange { rule, updated })
+    }
+
+    /// What [`Self::set`] would do, without doing any of it.
+    ///
+    /// Nothing is written: a category nobody has approved yet is reported as
+    /// it was typed rather than approved into the vocabulary, because testing
+    /// a rule must not leave a category behind. A sentence that does not read
+    /// fails here exactly as it would on saving, with the word it stopped at.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CategorizationError`] if either side is blank, the condition
+    /// does not read, or the store cannot be read.
+    pub fn preview(
+        &self,
+        description: &str,
+        category: &str,
+        matching: Matching,
+        limit: usize,
+    ) -> Result<RulePreview, CategorizationError> {
+        let vocabulary = Vocabulary::new(self.vocabulary.categories()?, self.vocabulary.aliases()?);
+        // Resolved if the vocabulary knows it, taken as typed if not. `set`
+        // would approve it; a test has no business adding to the vocabulary
+        // of somebody who has not decided yet.
+        let approved = vocabulary.resolve(category).unwrap_or(category).to_owned();
+        let rule = CategoryRule::matching(description, &approved, matching)?;
+        // The rule is not stored, so the map is the rules as they stand; what
+        // outranks it is the same question `set` asks after storing it.
+        let outranking = RuleMap::new(self.rules.all()?).outranking(&rule);
+        let matches = self.transactions.matching(&rule, &outranking, limit)?;
+        // A sentence tested as a description matches nothing, and says so
+        // without saying why — somebody who wrote a condition and left the
+        // box unticked gets a blank answer to a good question. Worth one
+        // parse to be able to point at the box.
+        let meant_a_condition = matching == Matching::Literal
+            && matches.matched == 0
+            && bms_domain::Condition::parse(description).is_ok();
+        Ok(RulePreview {
+            rule,
+            rows: matches.rows,
+            matched: matches.matched,
+            moving: matches.moving,
+            meant_a_condition,
+        })
     }
 
     /// Forget the rule for `description`, reporting whether one existed.
@@ -1127,5 +1196,214 @@ mod tests {
             manage.set(" ", "Кафе", Matching::Literal),
             Err(CategorizationError::Invalid(_))
         ));
+    }
+
+    /// Three Uber rows: one a stricter stored rule already claims, one free,
+    /// one already in the category the rule would assign. A preview that
+    /// reported "three" would be promising two moves that will not happen.
+    #[test]
+    fn a_preview_counts_what_would_move_apart_from_what_matches() {
+        let rules = FakeRuleRepository::default();
+        rules
+            .save(
+                &CategoryRule::matching(
+                    "description like \".*Uber.*\" and amount > 20000",
+                    "Такси",
+                    Matching::Condition,
+                )
+                .expect("a stricter sentence"),
+            )
+            .expect("storable");
+        let vocabulary = FakeVocabulary::default();
+        // A condition's `amount` is written the way money is written, so
+        // `> 20000` is twenty thousand dong: 2 000 000 minor units.
+        let store = FakeTransactionRepository::with_stored(vec![
+            spent("Uber* TRI", 2_500_000, None),
+            spent("Uber* CAB-01", 500_000, None),
+            spent("Uber* CAB-02", 700_000, Some("Доставка")),
+        ]);
+
+        let preview = ManageRules::new(&rules, &vocabulary, &store)
+            .preview(
+                "description like \".*Uber.*\"",
+                "Доставка",
+                Matching::Condition,
+                10,
+            )
+            .expect("the sentence reads");
+
+        assert_eq!(preview.matched, 3, "the sentence is true of all three");
+        assert_eq!(
+            preview.moving, 1,
+            "one is a stricter rule's, one is already there"
+        );
+        let moving: Vec<&str> = preview
+            .rows
+            .iter()
+            .filter(|row| row.would_move)
+            .map(|row| row.transaction.description())
+            .collect();
+        assert_eq!(moving, ["Uber* CAB-01"]);
+        assert_eq!(
+            preview.rows.len(),
+            3,
+            "every match is listed, moving or not"
+        );
+    }
+
+    /// The number a preview promises has to be the number saving reports,
+    /// or the preview is worse than nothing.
+    #[test]
+    fn what_a_preview_promises_is_what_saving_does() {
+        let build = || {
+            let rules = FakeRuleRepository::default();
+            rules
+                .save(
+                    &CategoryRule::matching(
+                        "description like \".*Uber.*\" and amount > 20000",
+                        "Такси",
+                        Matching::Condition,
+                    )
+                    .expect("a stricter sentence"),
+                )
+                .expect("storable");
+            let store = FakeTransactionRepository::with_stored(vec![
+                spent("Uber* TRI", 2_500_000, None),
+                spent("Uber* CAB-01", 500_000, None),
+                spent("Uber* CAB-02", 700_000, Some("Доставка")),
+            ]);
+            (rules, FakeVocabulary::default(), store)
+        };
+
+        let (rules, vocabulary, store) = build();
+        let promised = ManageRules::new(&rules, &vocabulary, &store)
+            .preview(
+                "description like \".*Uber.*\"",
+                "Доставка",
+                Matching::Condition,
+                10,
+            )
+            .expect("the sentence reads")
+            .moving;
+
+        let (rules, vocabulary, store) = build();
+        let done = ManageRules::new(&rules, &vocabulary, &store)
+            .set(
+                "description like \".*Uber.*\"",
+                "Доставка",
+                Matching::Condition,
+            )
+            .expect("the sentence reads")
+            .updated;
+
+        assert_eq!(promised, done);
+    }
+
+    /// A test must leave nothing behind: approving the category would mean
+    /// trying a rule and finding a category you never decided to keep.
+    #[test]
+    fn previewing_a_rule_writes_nothing() {
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let store = FakeTransactionRepository::with_stored(vec![spent("Uber* TRI", 1_000, None)]);
+
+        ManageRules::new(&rules, &vocabulary, &store)
+            .preview("Uber* TRI", "Совершенно новая", Matching::Literal, 10)
+            .expect("a literal rule is always readable");
+
+        assert!(
+            vocabulary.categories().expect("readable").is_empty(),
+            "no category was approved"
+        );
+        assert!(rules.all().expect("readable").is_empty(), "no rule stored");
+        assert_eq!(
+            store.stored()[0].category(),
+            None,
+            "no transaction re-categorised"
+        );
+    }
+
+    /// The same refusal `rules set` gives, at the same word, before anything
+    /// is stored — which is the point of testing a sentence first.
+    #[test]
+    fn a_sentence_that_does_not_read_is_refused_by_the_preview_too() {
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let store = FakeTransactionRepository::new();
+
+        let refused = ManageRules::new(&rules, &vocabulary, &store).preview(
+            "description like",
+            "Доставка",
+            Matching::Condition,
+            10,
+        );
+
+        assert!(matches!(refused, Err(CategorizationError::Invalid(_))));
+    }
+
+    /// Writing a sentence and leaving the box unticked tests it as a
+    /// description, which matches nothing and says nothing about why. The
+    /// preview has to be able to point at the box.
+    #[test]
+    fn a_sentence_tried_as_a_description_says_it_reads_as_a_condition() {
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let store =
+            FakeTransactionRepository::with_stored(vec![spent("Uber* TRI", 500_000, None)]);
+        let manage = ManageRules::new(&rules, &vocabulary, &store);
+
+        let as_text = manage
+            .preview(
+                "description like \".*Uber.*\"",
+                "Доставка",
+                Matching::Literal,
+                10,
+            )
+            .expect("a literal is always readable");
+
+        assert_eq!(as_text.matched, 0, "no row is described by that sentence");
+        assert!(as_text.meant_a_condition);
+
+        // Ticked, the same text finds the row, and there is nothing to warn
+        // about.
+        let as_condition = manage
+            .preview(
+                "description like \".*Uber.*\"",
+                "Доставка",
+                Matching::Condition,
+                10,
+            )
+            .expect("the sentence reads");
+        assert_eq!(as_condition.matched, 1);
+        assert!(!as_condition.meant_a_condition);
+    }
+
+    /// A description that finds nothing and is not a sentence gets no such
+    /// hint: there is nothing to suggest.
+    #[test]
+    fn a_plain_description_that_matches_nothing_is_not_mistaken_for_a_sentence() {
+        let rules = FakeRuleRepository::default();
+        let vocabulary = FakeVocabulary::default();
+        let store = FakeTransactionRepository::new();
+
+        let preview = ManageRules::new(&rules, &vocabulary, &store)
+            .preview("Магазин 21", "Продукты", Matching::Literal, 10)
+            .expect("a literal is always readable");
+
+        assert_eq!(preview.matched, 0);
+        assert!(!preview.meant_a_condition);
+    }
+
+    /// A spent row with a description, a magnitude and whatever category it
+    /// already carries.
+    fn spent(description: &str, minor: i64, category: Option<&str>) -> Transaction {
+        Transaction::builder(
+            Source::sample(),
+            datetime!(2026-09-11 12:04:50),
+            Money::from_minor_units(-minor, Currency::new("VND").expect("valid code")),
+            description,
+        )
+        .category(category.map(str::to_owned))
+        .build()
     }
 }

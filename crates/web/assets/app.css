@@ -909,6 +909,14 @@ tbody tr:hover {
   opacity: 0.75;
 }
 
+/* The category a row would get, in a preview: not yet true of anything, so
+   it is the accent rather than the quiet grey a stored category wears. */
+.tag--new {
+  border-color: var(--ledger-accent);
+  color: var(--ledger-accent);
+  background: color-mix(in srgb, var(--ledger-accent) 10%, transparent);
+}
+
 /* A category is a decision, so it is a control: the cell opens an editor. */
 button.tag {
   cursor: pointer;
@@ -1260,6 +1268,78 @@ button.tag:focus-visible {
 .total--approximate dt small {
   letter-spacing: normal;
   font-size: 0.95em;
+}
+
+/* A rule tried but not saved. Dashed like everything else in bms that is
+   worked out rather than recorded, so "this has not happened" is legible
+   before a word of it is read. */
+.preview {
+  margin: 0 0 1.5rem;
+  padding: 1rem 1rem 0.25rem;
+  border: 1px dashed var(--ledger-accent);
+  border-radius: 0.5rem;
+}
+
+.preview .view-head--section {
+  margin-top: 0;
+}
+
+.preview .count {
+  margin: 0 0 0.4rem;
+}
+
+/* A hundred rows would push the rules themselves off the screen, and the
+   rules are what the reader came here to work on. The preview scrolls inside
+   its own box instead. */
+.preview .scroller {
+  max-height: 26rem;
+  overflow-y: auto;
+}
+
+/* A row the rule matches but would not move. Quieter, because the answer
+   for that row is "nothing happens". */
+.preview .is-kept td {
+  opacity: 0.6;
+}
+
+/* A sentence that does not read, answered where it was asked. */
+.preview-bad {
+  color: var(--ledger-expense);
+}
+
+/* Not a failure — the test ran and the answer is "nothing" — but the answer
+   to a question that was probably not the one meant. Accent rather than the
+   expense red, which in this page means something went wrong. */
+.preview-hint {
+  color: var(--ledger-accent);
+  font-weight: 500;
+}
+
+/* The converted table, fenced off the way the approximate total card is: a
+   dashed border says "derived" before a single figure is read, and the ≈ on
+   each of them says it again. The exact tables above carry neither. */
+.converted {
+  margin-top: 2rem;
+  padding: 1rem 1rem 0.25rem;
+  border: 1px dashed var(--ledger-line);
+  border-radius: 0.5rem;
+}
+
+.converted .view-head--section {
+  margin-top: 0;
+}
+
+.converted .section {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+
+/* Which currencies a row is short of. Beside the name rather than in a column
+   of its own: most rows have nothing to say here. */
+.missing {
+  color: var(--ledger-expense);
+  font-size: 0.74rem;
 }
 
 /* A currency the rates do not cover is missing from the figure above it, so

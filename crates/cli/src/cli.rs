@@ -191,6 +191,11 @@ pub struct FilterArgs {
     #[arg(long, value_name = "NAME")]
     pub category: Vec<String>,
 
+    /// Only transactions whose category is in this budget group, matched
+    /// ignoring case; repeatable.
+    #[arg(long, value_name = "NAME")]
+    pub group: Vec<String>,
+
     /// Only transactions in this currency, e.g. `EUR`; repeatable.
     #[arg(long, value_name = "CODE", value_parser = parse_currency)]
     pub currency: Vec<Currency>,
@@ -223,6 +228,7 @@ impl FilterArgs {
             to: self.to,
             sources: self.source.clone(),
             categories: self.category.clone(),
+            groups: self.group.clone(),
             currencies: self.currency.clone(),
             kind: self.kind.map(TransactionKind::from),
             exclude_categories: self.excluded_categories.clone(),
@@ -256,6 +262,8 @@ impl From<KindArg> for TransactionKind {
 pub enum GroupByArg {
     /// Group by category label.
     Category,
+    /// Group by the budget group the category belongs to.
+    Group,
     /// Group by calendar month.
     Month,
     /// Group by bank.
@@ -266,6 +274,7 @@ impl From<GroupByArg> for SummaryDimension {
     fn from(value: GroupByArg) -> Self {
         match value {
             GroupByArg::Category => Self::Category,
+            GroupByArg::Group => Self::Group,
             GroupByArg::Month => Self::Month,
             GroupByArg::Source => Self::Source,
         }

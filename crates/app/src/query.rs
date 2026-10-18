@@ -118,4 +118,54 @@ mod tests {
     fn empty_input_has_no_totals() {
         assert!(total_per_currency(&[]).is_empty());
     }
+
+    /// Summarising by group asks the store to resolve a membership, which is
+    /// a different question from any other dimension: the rest read a column
+    /// off the row itself.
+    #[test]
+    fn a_report_by_group_follows_the_memberships() {
+        use bms_domain::{Money, Source, Transaction};
+        use time::macros::datetime;
+
+        use crate::testing::FakeTransactionRepository;
+
+        let eur = Currency::new("EUR").expect("valid code");
+        let spent = |category: &str, minor: i64| {
+            Transaction::builder(
+                Source::sample(),
+                datetime!(2026-07-19 10:00:00),
+                Money::from_minor_units(minor, eur),
+                format!("{category} {minor}"),
+            )
+            .category(Some(category.to_owned()))
+            .build()
+        };
+        let store = FakeTransactionRepository::with_stored(vec![
+            spent("Кафе", -1_000),
+            spent("Рестораны", -4_000),
+            spent("Такси", -800),
+        ]);
+        store.group(&[("Еда вне дома", "Кафе"), ("Еда вне дома", "Рестораны")]);
+
+        let report = QueryTransactions::new(&store)
+            .summarize(&SummaryQuery {
+                filter: TransactionQuery::default(),
+                group_by: SummaryDimension::Group,
+            })
+            .expect("readable");
+
+        let food = report
+            .rows
+            .iter()
+            .find(|row| row.group == "Еда вне дома")
+            .expect("the two categories are one group");
+        assert_eq!(food.expense_minor, 5_000);
+        assert_eq!(food.count, 2);
+        let rest = report
+            .rows
+            .iter()
+            .find(|row| row.group == "(no group)")
+            .expect("what belongs to no group is not dropped");
+        assert_eq!(rest.expense_minor, 800);
+    }
 }

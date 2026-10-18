@@ -164,6 +164,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/categories/rename", post(api::rename_category))
         .route("/api/categories/remove", post(api::remove_category))
         .route("/api/rules", get(api::rules).post(api::set_rule))
+        .route("/api/rules/preview", post(api::preview_rule))
         .route("/api/rules/remove", post(api::remove_rule))
         .route("/api/settings", post(api::set_settings))
         .route("/api/budget", get(api::budget).post(api::set_budget))

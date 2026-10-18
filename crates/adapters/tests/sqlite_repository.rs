@@ -221,6 +221,190 @@ fn filters_by_category_ignoring_cyrillic_case() {
     assert_eq!(rows.len(), 2);
 }
 
+/// Filtering by group asks about a membership, not about a word on the row,
+/// which is what makes one chip stand for every category in the group.
+#[test]
+fn filters_by_group_through_the_memberships() {
+    let repository = populated();
+    for (group, category) in [("Дом", "Супермаркеты"), ("Доход", "Зарплата")]
+    {
+        repository
+            .assign(&CategoryGroup::new(group, category).expect("a membership"))
+            .expect("storable");
+    }
+
+    let home = repository
+        .list(&TransactionQuery {
+            groups: vec!["дом".to_owned()],
+            ..TransactionQuery::default()
+        })
+        .expect("listing works");
+    assert_eq!(home.len(), 2, "both supermarket rows, and nothing else");
+
+    // Two groups read as "any of these", like every other list in a filter.
+    let either = repository
+        .list(&TransactionQuery {
+            groups: vec!["Дом".to_owned(), "Доход".to_owned()],
+            ..TransactionQuery::default()
+        })
+        .expect("listing works");
+    assert_eq!(either.len(), 3);
+
+    // A category in no group is in no group: asking for one leaves it out,
+    // the same way asking for a category leaves out the uncategorised.
+    let unknown = repository
+        .list(&TransactionQuery {
+            groups: vec!["Нет такой".to_owned()],
+            ..TransactionQuery::default()
+        })
+        .expect("listing works");
+    assert!(unknown.is_empty());
+}
+
+/// The filter has to narrow a summary as well as a listing, or the report
+/// would answer a different question from the ledger beside it.
+#[test]
+fn a_group_filter_narrows_a_summary_too() {
+    let repository = populated();
+    repository
+        .assign(&CategoryGroup::new("Дом", "Супермаркеты").expect("a membership"))
+        .expect("storable");
+
+    let rows = repository
+        .summarize(&SummaryQuery {
+            filter: TransactionQuery {
+                groups: vec!["Дом".to_owned()],
+                ..TransactionQuery::default()
+            },
+            group_by: SummaryDimension::Category,
+        })
+        .expect("summary works");
+
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].group, "Супермаркеты");
+    assert_eq!(rows[0].expense_minor, 150_000);
+}
+
+/// The preview and the update are two statements built from one set of
+/// fragments, and this is the assertion that keeps them that way: whatever
+/// the preview promises, applying the rule has to do.
+#[test]
+fn a_preview_promises_exactly_what_recategorising_does() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    // A condition's `amount` is written the way money is, so `> 20000` is
+    // twenty thousand: 2 000 000 minor units.
+    let rows = [
+        transaction(datetime!(2026-09-11 10:00:00), -2_500_000, "VND", "Такси"),
+        transaction(datetime!(2026-09-12 10:00:00), -500_000, "VND", "Еда"),
+        transaction(datetime!(2026-09-13 10:00:00), -700_000, "VND", "Доставка"),
+    ];
+    repository.save_all(&rows).expect("storable");
+    let stricter = CategoryRule::matching(
+        "description like \".*row.*\" and amount > 20000",
+        "Такси",
+        Matching::Condition,
+    )
+    .expect("a stricter sentence");
+    repository.save(&stricter).expect("storable");
+    let rule = CategoryRule::matching(
+        "description like \".*row.*\"",
+        "Доставка",
+        Matching::Condition,
+    )
+    .expect("a looser sentence");
+    let outranking = vec![stricter];
+
+    let preview = repository
+        .matching(&rule, &outranking, 10)
+        .expect("previewable");
+
+    assert_eq!(preview.matched, 3, "the sentence is true of all three");
+    assert_eq!(
+        preview.moving, 1,
+        "one is the stricter rule's, one is already in the category"
+    );
+    assert_eq!(preview.rows.len(), 3, "every match is listed");
+    // Newest first, as the ledger reads.
+    assert_eq!(
+        preview.rows[0].transaction.occurred_at(),
+        datetime!(2026-09-13 10:00:00)
+    );
+    let moving: Vec<i64> = preview
+        .rows
+        .iter()
+        .filter(|row| row.would_move)
+        .map(|row| row.transaction.amount().minor_units())
+        .collect();
+    assert_eq!(moving, [-500_000]);
+
+    let updated = repository
+        .recategorize(&rule, &outranking)
+        .expect("applicable");
+    assert_eq!(updated, preview.moving, "the promise and the deed agree");
+}
+
+/// A rule naming one description has nothing above it, so the only questions
+/// left are the category the row already has and the pin.
+#[test]
+fn a_preview_of_a_literal_rule_counts_the_rows_it_names() {
+    let repository = populated();
+    let rule = CategoryRule::new("row -62492 Супермаркеты", "Продукты").expect("a rule");
+
+    let preview = repository.matching(&rule, &[], 10).expect("previewable");
+
+    assert_eq!(preview.matched, 1);
+    assert_eq!(preview.moving, 1);
+    assert_eq!(
+        preview.rows[0].transaction.category(),
+        Some("Супермаркеты"),
+        "the row is listed as it stands, not as it would be"
+    );
+    assert_eq!(
+        repository.recategorize(&rule, &[]).expect("applicable"),
+        preview.moving
+    );
+}
+
+/// A pinned row answers to nobody, and the preview has to say so rather than
+/// counting it among the rows that would move.
+#[test]
+fn a_preview_leaves_a_pinned_row_where_it_is() {
+    let repository = populated();
+    let pinned = repository
+        .list(&TransactionQuery::default())
+        .expect("listing works")
+        .into_iter()
+        .find(|row| row.category() == Some("Супермаркеты"))
+        .expect("a supermarket row");
+    repository
+        .pin_category(pinned.fingerprint(), "Продукты")
+        .expect("pinnable");
+    let rule = CategoryRule::matching("category = \"Продукты\"", "Еда", Matching::Condition)
+        .expect("a sentence");
+
+    let preview = repository.matching(&rule, &[], 10).expect("previewable");
+
+    assert_eq!(preview.matched, 1, "the sentence is true of the pinned row");
+    assert_eq!(preview.moving, 0, "but nothing would move it");
+    assert!(!preview.rows[0].would_move);
+    assert_eq!(repository.recategorize(&rule, &[]).expect("applicable"), 0);
+}
+
+/// The limit bounds the table, never the counts: a sentence catching
+/// thousands still has to report how many.
+#[test]
+fn a_previews_limit_does_not_change_what_it_counts() {
+    let repository = populated();
+    let rule = CategoryRule::matching("description like \".*\"", "Разное", Matching::Condition)
+        .expect("a sentence");
+
+    let preview = repository.matching(&rule, &[], 2).expect("previewable");
+
+    assert_eq!(preview.rows.len(), 2, "only two rows asked for");
+    assert_eq!(preview.matched, 4, "but all four counted");
+    assert_eq!(preview.moving, 4);
+}
+
 #[test]
 fn several_values_in_one_filter_read_as_any_of_them() {
     let repository = populated();
@@ -290,6 +474,75 @@ fn summarises_by_category_keeping_currencies_apart() {
         .expect("salary row exists");
     assert_eq!(salary.income_minor, 3_500_000);
     assert_eq!(salary.net_minor(), 3_500_000);
+}
+
+/// The report by group has to resolve the same membership the Budget page
+/// plans against, through the same folded key the rest of the schema compares
+/// labels with — and must not lose the rows that belong to no group.
+#[test]
+fn summarises_by_group_putting_everything_ungrouped_in_one_bucket() {
+    let repository = populated();
+    for (group, category) in [("Дом", "Супермаркеты"), ("Доход", "Зарплата")]
+    {
+        repository
+            .assign(&CategoryGroup::new(group, category).expect("a membership"))
+            .expect("storable");
+    }
+
+    let rows = repository
+        .summarize(&SummaryQuery {
+            filter: TransactionQuery::default(),
+            group_by: SummaryDimension::Group,
+        })
+        .expect("summary works");
+
+    // Still one currency at a time: grouping changes what a row is, never
+    // the rule that currencies are not added together.
+    let codes: Vec<&str> = rows.iter().map(|row| row.currency.as_str()).collect();
+    assert_eq!(codes, ["EUR", "RUB", "RUB"]);
+
+    let euro = &rows[0];
+    assert_eq!(
+        euro.group, "(no group)",
+        "the one euro row's category is in no group"
+    );
+    assert_eq!(euro.expense_minor, 2000);
+
+    let home = rows
+        .iter()
+        .find(|row| row.group == "Дом")
+        .expect("the grouped supermarkets");
+    assert_eq!(home.expense_minor, 150_000, "both supermarket rows, added");
+    assert_eq!(home.count, 2);
+
+    let income = rows
+        .iter()
+        .find(|row| row.group == "Доход")
+        .expect("the grouped salary");
+    assert_eq!(income.income_minor, 3_500_000);
+}
+
+/// The membership is stored folded, so a group named in another case still
+/// catches its category — the same promise `label_key` makes everywhere else.
+#[test]
+fn a_report_by_group_matches_a_category_however_it_is_cased() {
+    let repository = populated();
+    repository
+        .assign(&CategoryGroup::new("Дом", "СУПЕРМАРКЕТЫ").expect("a membership"))
+        .expect("storable");
+
+    let rows = repository
+        .summarize(&SummaryQuery {
+            filter: TransactionQuery::default(),
+            group_by: SummaryDimension::Group,
+        })
+        .expect("summary works");
+
+    let home = rows
+        .iter()
+        .find(|row| row.group == "Дом")
+        .expect("shouting is the same category");
+    assert_eq!(home.expense_minor, 150_000);
 }
 
 #[test]

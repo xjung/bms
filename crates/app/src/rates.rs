@@ -6,14 +6,17 @@
 //! program that reaches the internet; [`ApproximateTotal`] runs on every
 //! report and reads nothing but the database.
 
+use std::collections::HashMap;
+
 use bms_domain::{Currency, ExchangeRate, Money, RateError};
 use thiserror::Error;
 use time::{Date, Weekday};
 
 use crate::ports::{
     ExchangeRateRepository, RateSource, RateSourceError, RepositoryError, SettingsRepository,
-    SummaryRow,
+    SummaryDimension, SummaryRow,
 };
+use crate::query::SummaryReport;
 
 /// The setting naming the currency the accounts are kept in.
 ///
@@ -245,6 +248,30 @@ pub struct Approximation {
     pub missing: Vec<Currency>,
 }
 
+/// One of a report's groups, converted into the main currency.
+///
+/// A report is one report per currency, so a category bought in two of them
+/// is two rows a reader cannot add up or rank against each other. This is
+/// that row once, in one currency — approximate, like everything else
+/// converted here, and kept well away from the exact figures it is derived
+/// from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApproximateRow {
+    /// The group, exactly as the exact rows spell it.
+    pub group: String,
+    /// Converted income.
+    pub income: Money,
+    /// Converted expenses, as a positive magnitude.
+    pub expense: Money,
+    /// Income less expenses.
+    pub net: Money,
+    /// Transactions behind it, across every currency.
+    pub count: u64,
+    /// Currencies of this group that no stored rate covered, and which are
+    /// therefore not in the figures above.
+    pub missing: Vec<Currency>,
+}
+
 /// Total a report's currencies into one, at the rates of a given day.
 pub struct ApproximateTotal<'a> {
     rates: &'a dyn ExchangeRateRepository,
@@ -341,6 +368,148 @@ impl<'a> ApproximateTotal<'a> {
             missing,
         }))
     }
+
+    /// Every group of `report`, converted into `currency` at the rates
+    /// nearest `on`, with the groups of each currency added together.
+    ///
+    /// The exact tables stay one per currency; this is the one place a
+    /// category bought in euros and in dong becomes a single figure, which is
+    /// the only way to rank the two against each other. Groups keep the order
+    /// the dimension implies — chronological for months, dearest first
+    /// otherwise — because the combined order is a question the per-currency
+    /// tables never had to answer.
+    ///
+    /// A group no rate covers at all is still listed, at whatever it came to
+    /// in the currencies that did convert, with the rest named in
+    /// [`ApproximateRow::missing`]. An empty result means nothing could be
+    /// converted at all.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure or a corrupt rate.
+    pub fn rows(
+        &self,
+        report: &SummaryReport,
+        currency: Currency,
+        on: Date,
+    ) -> Result<Vec<ApproximateRow>, RepositoryError> {
+        // One lookup per currency rather than one per row: a report of two
+        // hundred categories in three currencies asks three questions.
+        let mut rates: HashMap<Currency, Conversion> = HashMap::new();
+        let mut combined: Vec<ApproximateRow> = Vec::new();
+
+        for row in &report.rows {
+            let conversion = match rates.get(&row.currency) {
+                Some(held) => *held,
+                None => {
+                    let found = if row.currency == currency {
+                        // A rate against itself is not stored, and not needed.
+                        Conversion::Direct
+                    } else {
+                        match self.rates.rate_near(currency, row.currency, on)? {
+                            Some((rate, _)) => Conversion::At(rate),
+                            None => Conversion::Impossible,
+                        }
+                    };
+                    rates.insert(row.currency, found);
+                    found
+                }
+            };
+            if matches!(conversion, Conversion::Impossible) {
+                missing_in(&mut combined, row, currency);
+                continue;
+            }
+            let Some((income, expense)) = convert_both(row, conversion.rate(), currency) else {
+                missing_in(&mut combined, row, currency);
+                continue;
+            };
+            let at = find_or_push(&mut combined, &row.group, currency);
+            combined[at].income = Money::from_minor_units(
+                combined[at].income.minor_units() + income.minor_units(),
+                currency,
+            );
+            combined[at].expense = Money::from_minor_units(
+                combined[at].expense.minor_units() + expense.minor_units(),
+                currency,
+            );
+            combined[at].count += row.count;
+        }
+
+        for row in &mut combined {
+            row.net = Money::from_minor_units(
+                row.income.minor_units() - row.expense.minor_units(),
+                currency,
+            );
+        }
+        // A group nothing converted carries no figure worth ranking, so it
+        // sorts on its name alone wherever the others put it.
+        match report.group_by {
+            SummaryDimension::Month => combined.sort_by(|a, b| a.group.cmp(&b.group)),
+            SummaryDimension::Category | SummaryDimension::Group | SummaryDimension::Source => {
+                combined.sort_by(|a, b| {
+                    b.expense
+                        .minor_units()
+                        .cmp(&a.expense.minor_units())
+                        .then_with(|| a.group.cmp(&b.group))
+                });
+            }
+        }
+        Ok(combined)
+    }
+}
+
+/// What turning one of a report's currencies into the main one takes.
+///
+/// Three outcomes, not two: "it is already the main currency" and "no stored
+/// rate relates the two" both have no rate to show, and treating them alike
+/// would silently total a currency nothing could convert.
+#[derive(Debug, Clone, Copy)]
+enum Conversion {
+    /// The row is already in the main currency.
+    Direct,
+    /// Multiply by this.
+    At(ExchangeRate),
+    /// Nothing stored relates the two currencies.
+    Impossible,
+}
+
+impl Conversion {
+    /// The rate to multiply by, in the form [`convert_both`] takes it.
+    const fn rate(self) -> Option<ExchangeRate> {
+        match self {
+            Self::At(rate) => Some(rate),
+            Self::Direct | Self::Impossible => None,
+        }
+    }
+}
+
+/// Note that `row`'s currency could not be converted, against its group.
+///
+/// The group still appears: a reader looking for "eating out" must find it,
+/// and finding it short of a currency it names is the honest answer. The
+/// figures stay in `into`, because they are what the group came to in the
+/// currencies that *did* convert.
+fn missing_in(combined: &mut Vec<ApproximateRow>, row: &SummaryRow, into: Currency) {
+    let at = find_or_push(combined, &row.group, into);
+    if !combined[at].missing.contains(&row.currency) {
+        combined[at].missing.push(row.currency);
+    }
+}
+
+/// Where `group` sits in `combined`, appending an empty one if it is new.
+fn find_or_push(combined: &mut Vec<ApproximateRow>, group: &str, currency: Currency) -> usize {
+    if let Some(at) = combined.iter().position(|row| row.group == group) {
+        return at;
+    }
+    combined.push(ApproximateRow {
+        group: group.to_owned(),
+        income: Money::from_minor_units(0, currency),
+        expense: Money::from_minor_units(0, currency),
+        net: Money::from_minor_units(0, currency),
+        count: 0,
+        missing: Vec::new(),
+    });
+    combined.len() - 1
 }
 
 /// Convert both halves of a total, or report that neither can be.
@@ -732,5 +901,186 @@ mod tests {
             .set_setting(MAIN_CURRENCY, Some("not a currency"))
             .expect("storable");
         assert_eq!(ApproximateTotal::chosen(&settings).expect("readable"), None);
+    }
+
+    /// One of a report's rows, which is a group in one currency.
+    fn row(group: &str, code: &str, income_minor: i64, expense_minor: i64) -> SummaryRow {
+        SummaryRow {
+            group: group.to_owned(),
+            currency: currency(code),
+            income_minor,
+            expense_minor,
+            count: 1,
+        }
+    }
+
+    /// A report of `rows`, grouped by `group_by`, with no totals: `rows` is
+    /// all these tests read.
+    fn report(group_by: SummaryDimension, rows: Vec<SummaryRow>) -> SummaryReport {
+        SummaryReport {
+            group_by,
+            rows,
+            totals: Vec::new(),
+        }
+    }
+
+    /// The whole point of the converted table: a category bought in two
+    /// currencies is two rows nobody can add up, and one row here.
+    #[test]
+    fn a_groups_currencies_are_added_together_in_the_one_table_that_can() {
+        let day = date!(2026 - 09 - 30);
+        let rates = stored(day);
+        let report = report(
+            SummaryDimension::Category,
+            vec![
+                row("Кафе", "EUR", 0, 1_000),
+                row("Кафе", "VND", 0, 2_938_964),
+                row("Такси", "EUR", 0, 500),
+            ],
+        );
+
+        let converted = ApproximateTotal::new(&rates)
+            .rows(&report, currency("EUR"), day)
+            .expect("convertible");
+
+        assert_eq!(converted.len(), 2, "one row per group, not per currency");
+        assert_eq!(converted[0].group, "Кафе");
+        assert_eq!(
+            converted[0].expense.minor_units(),
+            1_100,
+            "ten euros, plus 2 938 964 dong which is one of them"
+        );
+        assert_eq!(converted[0].count, 2, "both rows' transactions");
+        assert!(converted[0].missing.is_empty());
+        assert_eq!(converted[1].group, "Такси");
+        assert_eq!(
+            converted[1].expense.minor_units(),
+            500,
+            "the main currency needs no rate"
+        );
+    }
+
+    /// Dearest first, because a reader of a report wants to know where the
+    /// money went; the per-currency tables order that way and the combined
+    /// one must not disagree with them.
+    #[test]
+    fn the_converted_table_leads_with_the_dearest_group() {
+        let day = date!(2026 - 09 - 30);
+        let rates = stored(day);
+        let report = report(
+            SummaryDimension::Category,
+            vec![
+                row("Мелочи", "EUR", 0, 100),
+                row("Квартира", "RUB", 0, 9_489_756),
+                row("Еда", "EUR", 0, 5_000),
+            ],
+        );
+
+        let converted = ApproximateTotal::new(&rates)
+            .rows(&report, currency("EUR"), day)
+            .expect("convertible");
+
+        let order: Vec<&str> = converted.iter().map(|row| row.group.as_str()).collect();
+        assert_eq!(order, ["Квартира", "Еда", "Мелочи"]);
+    }
+
+    /// Months read as months, whatever they cost.
+    #[test]
+    fn a_report_by_month_stays_chronological_when_converted() {
+        let day = date!(2026 - 09 - 30);
+        let rates = stored(day);
+        let report = report(
+            SummaryDimension::Month,
+            vec![
+                row("2026-09", "EUR", 0, 100),
+                row("2026-07", "EUR", 0, 9_000),
+                row("2026-08", "EUR", 0, 400),
+            ],
+        );
+
+        let converted = ApproximateTotal::new(&rates)
+            .rows(&report, currency("EUR"), day)
+            .expect("convertible");
+
+        let order: Vec<&str> = converted.iter().map(|row| row.group.as_str()).collect();
+        assert_eq!(order, ["2026-07", "2026-08", "2026-09"]);
+    }
+
+    /// A group short of a currency is still a group. Dropping it would hide
+    /// spending; totalling it as though the rate were one would invent it.
+    #[test]
+    fn a_group_no_rate_covers_is_listed_with_the_currency_it_is_short_of() {
+        let day = date!(2026 - 09 - 30);
+        let rates = stored(day);
+        let report = report(
+            SummaryDimension::Category,
+            vec![
+                row("Кафе", "EUR", 0, 1_000),
+                // Nothing relates the Swiss franc to the euro here.
+                row("Кафе", "CHF", 0, 7_000),
+                row("Такси", "CHF", 0, 9_000),
+            ],
+        );
+
+        let converted = ApproximateTotal::new(&rates)
+            .rows(&report, currency("EUR"), day)
+            .expect("convertible");
+
+        assert_eq!(converted.len(), 2);
+        let cafe = &converted[0];
+        assert_eq!(cafe.group, "Кафе");
+        assert_eq!(cafe.expense.minor_units(), 1_000, "the euros still count");
+        assert_eq!(cafe.missing, vec![currency("CHF")]);
+        let taxi = &converted[1];
+        assert_eq!(taxi.group, "Такси");
+        assert_eq!(taxi.expense.minor_units(), 0);
+        assert_eq!(
+            taxi.expense.currency(),
+            currency("EUR"),
+            "a figure of nothing is still a figure in the main currency"
+        );
+        assert_eq!(taxi.missing, vec![currency("CHF")]);
+    }
+
+    /// Net is income less expenses, computed once both are in.
+    #[test]
+    fn a_converted_groups_net_is_what_it_kept() {
+        let day = date!(2026 - 09 - 30);
+        let rates = stored(day);
+        let report = report(
+            SummaryDimension::Category,
+            vec![
+                row("Переводы", "EUR", 3_000, 1_000),
+                // 29 389.64 dong is one euro, so this is a hundred minor
+                // units of income on top of the thirty euros above.
+                row("Переводы", "VND", 2_938_964, 0),
+            ],
+        );
+
+        let converted = ApproximateTotal::new(&rates)
+            .rows(&report, currency("EUR"), day)
+            .expect("convertible");
+
+        assert_eq!(converted[0].income.minor_units(), 3_100);
+        assert_eq!(converted[0].expense.minor_units(), 1_000);
+        assert_eq!(converted[0].net.minor_units(), 2_100);
+    }
+
+    /// No rates at all is nothing to show, not a table of zeroes.
+    #[test]
+    fn a_report_nothing_can_convert_produces_no_rows() {
+        let day = date!(2026 - 09 - 30);
+        let report = report(
+            SummaryDimension::Category,
+            vec![row("Кафе", "VND", 0, 1_000)],
+        );
+
+        let converted = ApproximateTotal::new(&FakeRates::default())
+            .rows(&report, currency("EUR"), day)
+            .expect("readable");
+
+        assert_eq!(converted.len(), 1, "the group is named");
+        assert_eq!(converted[0].missing, vec![currency("VND")]);
+        assert_eq!(converted[0].count, 0, "nothing of it was counted");
     }
 }
