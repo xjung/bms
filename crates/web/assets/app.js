@@ -226,28 +226,6 @@ const RU = {
   "entry.saveChange": "Сохранить",
   "entry.editTitle": "исправить или удалить эту строку",
   "entry.confirm": "Удалить «{name}» ({amount})? Вернуть не получится.",
-  "review.title": "Разбор названий от банков",
-  "review.note": "Скажите один раз, что значит каждое название от банка; ответ запомнится.",
-  "review.category": "Ваша категория",
-  "review.hint": "своя или новая — как вы сами это называете",
-  "review.save": "Сохранить",
-  "review.split": "Здесь собрано разное",
-  "review.skip": "Пропустить",
-  "review.keep": "Оставить «{name}»",
-  "review.start": "Разобрать названия",
-  "review.progress": "название {n} из {n2}",
-  "review.facts": "операций: {n}",
-  "review.alsoSpelled": "ещё пишется: {name}",
-  "review.splitting": "«{name}»: описание {n} из {n2}",
-  "review.ruleCategory": "Категория для этого описания",
-  "review.ruleHint": "это станет правилом: все операции с таким описанием попадут в неё",
-  "review.saveRule": "Сохранить правило",
-  "review.leaveRest": "Остальное оставить",
-  "review.tally": "оставлено {n}, перенесено {n2}, правил {n3}, пропущено {n4}",
-  "said.typeACategory": "сначала впишите категорию",
-  "said.allReviewed": "все названия от банков уже разобраны",
-  "said.reviewed": "разобрано: оставлено {n}, перенесено {n2}, правил {n3}, пропущено {n4}",
-  "said.nothingReviewed": "ничего не изменилось",
   "said.changed": "исправлено: {name} ({amount})",
   "said.removedRow": "удалено: {name} ({amount})",
   "nav.about": "Справка",
@@ -498,6 +476,7 @@ const RU = {
   "editor.open": "изменить категорию у «{name}»",
   "said.rule": "правило «{name}» → {category}; изменено операций: {n}",
   "said.byHand": "строка изменена вручную: теперь {category}; правила её не тронут",
+  "said.byRules": "строка снова «{category}» — так решили правила",
   "said.released": "правила снова решают за эту строку",
   "said.forgot": "правило «{name}» удалено",
   "said.exporting": "выгружаю то, что показано",
@@ -2180,8 +2159,18 @@ function initEditor() {
     const row = editing.row;
     closeEditor();
     guard(async () => {
-      await send("/api/transactions/category", { fingerprint: row.fingerprint });
-      say(t("said.released", "the rules decide this row again"));
+      const released = await send("/api/transactions/category", {
+        fingerprint: row.fingerprint,
+      });
+      // The server re-decided the row as an import would: say where it landed,
+      // when a rule covered it back.
+      say(
+        released.category
+          ? t("said.byRules", `this row is ${released.category} again, by the rules`, {
+              category: released.category,
+            })
+          : t("said.released", "the rules decide this row again"),
+      );
       await loadTransactions();
     });
   });
@@ -2727,17 +2716,6 @@ function importReport(report) {
   section(t("report.skipped", "records skipped"), report.files.flatMap((file) => file.skipped));
   section(t("report.unresolved", "descriptions with no category yet"), report.unresolved);
   section(t("report.unreviewed", "bank labels waiting for review"), report.unreviewed);
-  if (report.unreviewed.length) {
-    // Right after an import is when a person knows what the labels mean, so
-    // the walk is offered here — offered, not started.
-    const start = element("button", "primary", t("review.start", "Sort these out"));
-    start.type = "button";
-    start.addEventListener("click", () => {
-      $("import-dialog").close();
-      startReview();
-    });
-    box.append(start);
-  }
   box.hidden = false;
 }
 
@@ -3097,278 +3075,6 @@ function initEntry() {
   });
 }
 
-/* ---------- sorting out the banks' labels ---------- */
-
-/*
- * The walk `bms categories normalize` runs at a terminal, asked one label at a
- * time. One at a time rather than a page of boxes because the decision is per
- * label and a wall of fields is a form nobody finishes — and because a label
- * that means several things needs a second round of questions, which a table
- * has nowhere to put.
- *
- * Nothing new is asked of the server for it. Keeping a label and moving it into
- * a category are both `POST /api/categories/rename` — keeping is the label
- * pointed at itself — and a split asks `/api/descriptions` what is under the
- * label, then writes one rule per answer, exactly as the command line does. So
- * the two can never disagree about what an answer meant.
- */
-
-const review = {
-  /* Labels still to ask about, as `/api/categories` reported them. */
-  queue: [],
-  /* Which of them is on screen. */
-  at: 0,
-  /* The descriptions under the label being split, when one is being split. */
-  descriptions: [],
-  /* Which of those is on screen. */
-  into: 0,
-  /* Whether the questions are still going, so closing reports once. */
-  running: false,
-  /* What the walk decided, for the line it leaves behind. */
-  tally: { kept: 0, moved: 0, rules: 0, skipped: 0 },
-};
-
-/* Whether the question on screen is about a description rather than a label. */
-const splitting = () => review.descriptions.length > 0;
-
-function startReview() {
-  guard(async () => {
-    const report = await api("/api/categories");
-    if (!report.unreviewed.length) {
-      say(t("said.allReviewed", "every bank label is already decided"));
-      return;
-    }
-    review.queue = report.unreviewed;
-    review.at = 0;
-    review.descriptions = [];
-    review.into = 0;
-    review.running = true;
-    review.tally = { kept: 0, moved: 0, rules: 0, skipped: 0 };
-    $("review-dialog").showModal();
-    askLabel();
-  });
-}
-
-/* Ask what one bank label means, or finish when none are left. */
-function askLabel() {
-  review.descriptions = [];
-  review.into = 0;
-  const group = review.queue[review.at];
-  if (!group) {
-    $("review-dialog").close();
-    return;
-  }
-
-  $("review-progress").textContent = t(
-    "review.progress",
-    `label ${review.at + 1} of ${review.queue.length}`,
-    { n: review.at + 1, n2: review.queue.length },
-  );
-  $("review-subject").textContent = group.label;
-  const facts = [t("review.facts", `${group.transactions} transaction(s)`, { n: group.transactions })];
-  const others = group.spellings.slice(1);
-  if (others.length) {
-    facts.push(t("review.alsoSpelled", `also spelled ${others.join(", ")}`, { name: others.join(", ") }));
-  }
-  $("review-facts").textContent = facts.join(" · ");
-
-  $("review-prompt").textContent = t("review.category", "Your category");
-  $("review-hint").textContent = t(
-    "review.hint",
-    "one of yours, or a new name — whatever you would call it",
-  );
-  $("review-save").textContent = t("review.save", "Save");
-  const keep = $("review-keep");
-  keep.hidden = false;
-  keep.textContent = t("review.keep", `Keep "${group.label}"`, { name: group.label });
-  $("review-split").textContent = t("review.split", "It means several things");
-  $("review-skip").textContent = t("review.skip", "Skip");
-  ask("");
-}
-
-/* Ask what one description under the label being split means. */
-function askDescription() {
-  const label = review.queue[review.at];
-  const entry = review.descriptions[review.into];
-  if (!entry) {
-    // The rows nobody decided about keep the label, so it is offered again
-    // next time: the same thing the command line leaves behind.
-    review.at += 1;
-    askLabel();
-    return;
-  }
-
-  $("review-progress").textContent = t(
-    "review.splitting",
-    `"${label.label}": description ${review.into + 1} of ${review.descriptions.length}`,
-    { name: label.label, n: review.into + 1, n2: review.descriptions.length },
-  );
-  $("review-subject").textContent = entry.description;
-  $("review-facts").textContent = [
-    t("review.facts", `${entry.transactions} transaction(s)`, { n: entry.transactions }),
-    ...entry.totals.map((money) => `${money.text} ${money.currency}`),
-  ].join(" · ");
-
-  $("review-prompt").textContent = t("review.ruleCategory", "Category for this description");
-  $("review-hint").textContent = t(
-    "review.ruleHint",
-    "this becomes a rule: every row with this description goes there",
-  );
-  $("review-save").textContent = t("review.saveRule", "Save the rule");
-  $("review-keep").hidden = true;
-  $("review-split").textContent = t("review.leaveRest", "Leave the rest");
-  $("review-skip").textContent = t("review.skip", "Skip");
-  ask("");
-}
-
-/* Put the box in front of the reader with `value` in it. */
-function ask(value) {
-  const box = $("review-category");
-  box.value = value;
-  box.focus();
-  box.select();
-  $("review-tally").textContent = t(
-    "review.tally",
-    `kept ${review.tally.kept}, moved ${review.tally.moved},` +
-      ` ${review.tally.rules} rule(s), skipped ${review.tally.skipped}`,
-    {
-      n: review.tally.kept,
-      n2: review.tally.moved,
-      n3: review.tally.rules,
-      n4: review.tally.skipped,
-    },
-  );
-}
-
-/* Point the label on screen at `category`, which may be a name of its own. */
-function decide(category) {
-  const group = review.queue[review.at];
-  guard(async () => {
-    const answer = await send("/api/categories/rename", { from: group.label, to: category });
-    if (answer.to.toLowerCase() === group.label.toLowerCase()) {
-      review.tally.kept += 1;
-    } else {
-      review.tally.moved += 1;
-    }
-    review.at += 1;
-    askLabel();
-    await refreshMeta();
-  });
-}
-
-/* Write the rule the description on screen asks for. */
-function ruleFor(category) {
-  const entry = review.descriptions[review.into];
-  guard(async () => {
-    await send("/api/rules", { description: entry.description, category });
-    review.tally.rules += 1;
-    review.into += 1;
-    askDescription();
-    await refreshMeta();
-  });
-}
-
-function initReview() {
-  $("start-review").addEventListener("click", startReview);
-
-  $("review-form").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const category = $("review-category").value.trim();
-    if (!category) {
-      say(t("said.typeACategory", "type a category first"), true);
-      $("review-category").focus();
-      return;
-    }
-    if (splitting()) {
-      ruleFor(category);
-    } else {
-      decide(category);
-    }
-  });
-
-  // Keeping a label is pointing it at itself: it becomes a category of the
-  // reader's own, and its other spellings are rewritten onto this one.
-  $("review-keep").addEventListener("click", () => decide(review.queue[review.at].label));
-
-  $("review-split").addEventListener("click", () => {
-    if (splitting()) {
-      // Done with this label; whatever is left keeps it.
-      review.at += 1;
-      askLabel();
-      return;
-    }
-    const group = review.queue[review.at];
-    guard(async () => {
-      const usage = await api(`/api/descriptions?label=${encodeURIComponent(group.label)}`);
-      review.descriptions = usage;
-      review.into = 0;
-      if (!usage.length) {
-        say(t("said.allReviewed", "every bank label is already decided"));
-        review.at += 1;
-        askLabel();
-        return;
-      }
-      askDescription();
-    });
-  });
-
-  $("review-skip").addEventListener("click", () => {
-    if (splitting()) {
-      review.into += 1;
-      askDescription();
-      return;
-    }
-    review.tally.skipped += 1;
-    review.at += 1;
-    askLabel();
-  });
-
-  $("review-close").addEventListener("click", () => $("review-dialog").close());
-
-  // Escape closes the dialog too, so the report hangs off the close itself.
-  $("review-dialog").addEventListener("close", () => {
-    if (!review.running) {
-      return;
-    }
-    review.running = false;
-    const { kept, moved, rules, skipped } = review.tally;
-    say(
-      kept + moved + rules === 0
-        ? t("said.nothingReviewed", "nothing was decided")
-        : t(
-            "said.reviewed",
-            `kept ${kept}, moved ${moved}, ${rules} rule(s) written, skipped ${skipped}`,
-            { n: kept, n2: moved, n3: rules, n4: skipped },
-          ),
-    );
-    guard(async () => {
-      await Promise.all([refreshMeta(), LOADERS[state.view]()]);
-    });
-  });
-}
-
-/* ---------- sentences the page writes for itself ---------- */
-
-/*
- * The server answers with the parts as well as its own English sentence, so
- * these are written here rather than shown as they arrived.
- */
-
-function renamingSaid(answer) {
-  const values = {
-    from: answer.from,
-    to: answer.to,
-    n: answer.updated,
-    labels: answer.labels,
-    rules: answer.rules,
-  };
-  if (answer.kind === "label") {
-    return t("said.label", `${answer.message} — ${answer.updated} row(s) updated`, values);
-  }
-  const key = answer.merged ? "said.merged" : "said.renamed";
-  return t(key, `${answer.message} — ${answer.updated} row(s) updated`, values);
-}
-
 function removalSaid(answer) {
   const values = {
     name: answer.name,
@@ -3592,6 +3298,28 @@ function initForms() {
   });
 }
 
+/* ---------- sentences the page writes for itself ---------- */
+
+/*
+ * The server answers with the parts as well as its own English sentence, so
+ * these are written here rather than shown as they arrived.
+ */
+
+function renamingSaid(answer) {
+  const values = {
+    from: answer.from,
+    to: answer.to,
+    n: answer.updated,
+    labels: answer.labels,
+    rules: answer.rules,
+  };
+  if (answer.kind === "label") {
+    return t("said.label", `${answer.message} — ${answer.updated} row(s) updated`, values);
+  }
+  const key = answer.merged ? "said.merged" : "said.renamed";
+  return t(key, `${answer.message} — ${answer.updated} row(s) updated`, values);
+}
+
 // The view the address bar asks for, or the ledger itself.
 function opened() {
   const view = location.hash.slice(1);
@@ -3610,7 +3338,6 @@ loadFilters();
 initForms();
 initEntry();
 initEditor();
-initReview();
 initImportExport();
 initRates();
 initGroups();

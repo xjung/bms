@@ -429,16 +429,18 @@ mod tests {
 
     #[test]
     fn categories_are_assigned_before_storing() {
+        use bms_domain::CategoryRule;
+
         use crate::categorize::CategorizeTransactions;
-        use crate::ports::CategoryAnswer;
-        use crate::testing::{FakeRuleRepository, FakeVocabulary, ScriptedPrompt};
+        use crate::testing::{FakeRuleRepository, FakeVocabulary};
 
         let reader = StubReader(vec![(PathBuf::from("a.csv"), b"a".to_vec())]);
         let repository = FakeTransactionRepository::new();
-        let rules = FakeRuleRepository::default();
+        let rules = FakeRuleRepository::with_rules(vec![
+            CategoryRule::new("row 97", "Кафе").expect("fixture rule is valid"),
+        ]);
         let vocabulary = FakeVocabulary::default();
-        let prompt = ScriptedPrompt::new(vec![CategoryAnswer::Category("Кафе".to_owned())]);
-        let categorize = CategorizeTransactions::new(&rules, &vocabulary, &repository, &prompt);
+        let categorize = CategorizeTransactions::new(&rules, &vocabulary);
         let parsers = registry();
         let import = ImportStatements::new(&reader, &parsers, &repository, &SilentProgress)
             .with_categories(&categorize);
@@ -448,7 +450,7 @@ mod tests {
             .expect("stubs succeed");
 
         let categories = report.categories.expect("the categoriser ran");
-        assert_eq!(categories.learned.len(), 1);
+        assert_eq!(categories.assigned, 1);
         assert!(categories.is_complete());
         // The category is stored with the transaction, not applied afterwards.
         assert_eq!(repository.stored()[0].category(), Some("Кафе"));

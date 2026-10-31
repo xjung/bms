@@ -27,7 +27,6 @@ cargo build --release
 
 # Categories: the approved vocabulary
 ./target/release/bms categories list          # approved, plus what needs review
-./target/release/bms categories normalize     # work through the bank's labels
 ./target/release/bms categories rename Супермаркеты Продукты   # a label, or a category
 ./target/release/bms categories remove Продукты                # or one label of it
 
@@ -63,12 +62,12 @@ convention: the domain crate cannot reach an adapter because it does not
 depend on one.
 
 ```
-            crates/cli  (driving adapter: clap, indicatif, tracing, stdin)
+            crates/cli  (driving adapter: clap, indicatif, tracing)
                  |  wires ports to implementations
                  v
 crates/app   ports: StatementReader, StatementParser, TransactionRepository,
              CategoryRuleRepository, CategoryVocabularyRepository,
-             CategoryPrompt, ProgressReporter
+             ProgressReporter
              use cases: ImportStatements, CategorizeTransactions,
                         ReviewCategories, ManageRules, QueryTransactions
                  |                                    ^
@@ -78,7 +77,7 @@ crates/domain    Money, Currency, Transaction,   crates/adapters
                  Vocabulary, RuleMap, Category,  WalletCsvParser,
                  CategoryAlias, CategoryRule     CardTextParser,
                  (no dependencies beyond a       FileStatementReader
-                 hash, an error derive and       + TerminalCategoryPrompt (cli)
+                 hash, an error derive and
                  a calendar)
 ```
 
@@ -87,7 +86,7 @@ crates/domain    Money, Currency, Transaction,   crates/adapters
 | `crates/domain` | Pure model: fixed-point money, currencies, the `Transaction` entity, its content-addressed `Fingerprint`, and the two category maps with their label matching. |
 | `crates/app` | Ports and use cases. Files are read and parsed in parallel with `rayon`, categorised, then written as one batch. |
 | `crates/adapters` | SQLite store (transactions and the category map), the two statement parsers, the file-system reader. |
-| `crates/cli` | The `bms` binary: argument parsing, wiring, table rendering, progress bars, and the terminal category prompt. |
+| `crates/cli` | The `bms` binary: argument parsing, wiring, table rendering and progress bars. |
 
 ## Data model
 
@@ -148,8 +147,8 @@ folded to `е`, runs of whitespace collapsed):
 
 | map | level | written by |
 | --- | --- | --- |
-| `category_rules` | one merchant: `MARKETPAY*FRESH` -> Путешествия, or a condition: `description like "Uber\*.*"` -> Такси | the import question, `rules set`, a split |
-| `categories` + `category_aliases` | one label: `Супермаркеты` -> Продукты | `categories normalize`, `categories rename`, `categories remove` |
+| `category_rules` | one merchant: `MARKETPAY*FRESH` -> Путешествия, or a condition: `description like "Uber\*.*"` -> Такси | `rules set`, the page's *as a rule for this merchant* editor |
+| `categories` + `category_aliases` | one label: `Супермаркеты` -> Продукты | `categories rename`, `categories remove` |
 
 A transaction's category is decided in this order:
 
@@ -157,8 +156,12 @@ A transaction's category is decided in this order:
    anything the bank says about the row;
 2. **a condition covering it**, the strictest such condition first;
 3. **the label the statement supplied, resolved through the vocabulary** — so a
-   label that has been renamed or merged arrives as the approved name;
-4. **a question**, when nothing above covers it.
+   label that has been renamed or merged arrives as the approved name.
+
+Nothing above covers a description the rules and the vocabulary have never
+heard of, and the import does not stop to ask: the rows are stored
+uncategorised and the descriptions are reported, for a rule to be written
+about them.
 
 The same folding is registered on the SQLite connection, so Rust and SQL agree
 on what counts as the same label. Two consequences: a merchant or label
@@ -166,8 +169,8 @@ re-spelled in a later export still resolves, and a category typed in the wrong
 case adopts the spelling already approved (`кафе` lands in `Кафе`). A category
 nobody has approved yet is stored exactly as typed.
 
-Typing a category *is* approving it: answers at import, `rules set` and
-`categories rename` all add to the vocabulary. Only labels that came from a
+Typing a category *is* approving it: `rules set`, `categories rename` and the
+page's category editor all add to the vocabulary. Only labels that came from a
 bank need reviewing.
 
 ### Reviewing the bank's labels
@@ -177,43 +180,22 @@ are stored as they arrive and reported, never quietly rewritten:
 
 ```
 imported 6 new transaction(s), 0 already stored
-WARN 5 category label(s) from the bank need review: Переводы (2), Зарплата (1), ...
-WARN   run: bms categories normalize
+WARN 5 category label(s) from the bank are not decided yet: Переводы (2), Зарплата (1), ...
+WARN   settle one with: bms categories rename "<LABEL>" <CATEGORY>
 ```
 
-`bms categories normalize` walks them, most used first, one question per label
-(with every spelling of it folded into that one question):
+`bms categories list` shows what is approved, how much each category is used,
+and what is still waiting. Settling a label is one decision, recorded once:
 
-```
-label: Переводы  (2 transaction(s))
-   1  Зарплата
-   2  Кафе
-label [5 left] (Enter to keep, number, new name, "s" to split by description, "-" skip, "q" to stop):
+```sh
+bms categories rename Супермаркеты Продукты   # point a label at a category
+bms categories rename Кафе Кафе               # or approve it as it stands
 ```
 
-* **Enter** or `k` keeps the label: it becomes an approved category, and its
-  other spellings are rewritten to it.
-* A **number** merges it into that category; **free text** renames it, creating
-  the category if it is new. Either way the stored transactions are updated and
-  the decision is remembered, so the next import applies it silently.
-* `s` **splits** the label: each description under it is asked about
-  separately, writing a rule per answer. This is the tool for a label that
-  means several things.
-
-```
-uncategorised: Между своими счетами
-  2 transaction(s), 40000.00 RUB, -40000.00 RUB
-category [1 left] (number, new name, Enter or "-" to skip, "q" to stop):
-```
-
-Money in and money out are shown apart on purpose: a pair of offsetting
-transfers nets to zero, which would say nothing about their size. Rows a split
-leaves undecided keep the old label, so the next walk offers it again.
-
-`bms categories rename <FROM> <TO>` records the same decision without walking
-anything, and `bms categories list` shows what is approved, how much each
-category is used, and what is still waiting. The page runs the same walk under
-**Sort these out**, for the same decisions without a terminal.
+The stored rows are rewritten and the decision is remembered, so the next
+import applies it silently. When one label covers several unrelated things,
+write a rule per description instead — `bms rules set`, or the page's
+*as a rule for this merchant* editor on any row carrying it.
 
 ### Undoing a decision
 
@@ -236,42 +218,28 @@ old category are repointed rather than left writing a label nobody approved.
 
 Nothing removes a transaction. A category that is forgotten leaves its rows
 carrying the label they came with; that label simply stops resolving, so
-`categories list` shows it as needing review and `categories normalize` offers
-it again. Rules still assigning a forgotten category are reported, not
-deleted — `bms rules remove <DESCRIPTION>` is what forgets one.
+`categories list` shows it as needing review again. Rules still assigning a
+forgotten category are reported, not deleted — `bms rules remove <DESCRIPTION>`
+is what forgets one.
 
 ### Descriptions with no category at all
 
 BankA-Bank exports carry no category column, so those transactions arrive
-uncategorised and the import asks — once per description, not per row — with
-the transaction, the bank's own operation type as a hint, and the approved
-vocabulary to choose from:
-
-```
-uncategorised: MARKETPAY*FRESH
-  2026-07-19 00:18:36  -20.00 EUR (-600000.00 VND)  SOME CITY  mcc 9399
-  the bank calls it: Безналичная оплата
-   1  Зарплата
-   2  Кафе
-category [1 left] (number, new name, Enter for "Безналичная оплата", "q" to stop):
-```
-
-A number picks from the list, anything else is a new category, Enter takes the
-bank's wording, `-` skips this description and `q` stops the questions. The
-answer becomes a rule, applied to the rest of the batch and to matching
-transactions already stored — so answering once fixes the history too.
-
-With no terminal on standard input (a pipe, `cron`, CI) or with `--no-prompt`,
-nothing blocks: the transactions are stored uncategorised and every description
-that needs an answer is reported with the command that fixes it.
+uncategorised and nothing blocks: they are stored as they are, and every
+description that needs a decision is reported with the command that fixes it.
 
 ```
 WARN 3 description(s) have no category yet; map them with:
 WARN   bms rules set "Капитализация по вкладу" <CATEGORY>
 ```
 
-`bms rules remove` forgets a rule and leaves the transactions it categorised
-alone; the next import asks about that description again.
+The same list is on the page after an upload, and every row carrying such a
+description is one click from the category editor: write the rule there, and
+the whole history follows it.
+
+`bms rules remove` forgets a rule and then decides the history again by the
+rules that remain: the rows it used to own fall to whichever rule now covers
+them, and a row no rule covers keeps the category it carries.
 
 ### Rules that cover many merchants
 
@@ -475,13 +443,15 @@ above, rather than inside the cell, so no column changes width and the table
 under it stays where the reader left it. A click anywhere else, or Escape,
 closes it. It offers the two things that can be meant by editing a category:
 
-* **for "«description»"** writes the rule for that description — the same
-  decision the import question and `bms rules set` write. It moves every
-  transaction sharing the description and every import after it.
+* **as a rule for "«description»"** writes the rule for that description — the
+  same decision `bms rules set` writes. It moves every transaction sharing the
+  description, and every import after it.
 * **only this row** pins the category to that one transaction. No rule touches
   it again; renaming the category still moves it, because that is the same
   category under a new name rather than a new decision. A pinned row wears a
-  dot, and the editor offers to release it.
+  dot, and the editor offers to release it: back to the rules, which decide
+  the row again on the spot, exactly where a fresh import would put it. A row
+  no rule covers keeps the category it carries.
 
 A category belongs to a merchant here, not to a row — pinning is the deliberate
 exception, and it exists for the case no rule can get right: the same
@@ -490,28 +460,13 @@ the next.
 
 ### Sorting out the labels, on the page
 
-**Sort these out**, over the waiting list on the Categories page, is
-`bms categories normalize` without a terminal: the same questions, one label at
-a time, most used first. An import that leaves labels behind offers the same
-button at the end of its report, which is when a person still remembers what
-the rows were.
-
-Each label is shown with how many transactions carry it and its other
-spellings, and four answers:
-
-* **Keep "«label»"** approves it as a category of your own and rewrites its
-  other spellings onto it.
-* **Save**, with a category in the box, moves the label into it — into one you
-  already have, or into a new name, which is then yours.
-* **It means several things** asks about each description under the label in
-  turn, writing a rule per answer, and shows what each adds up to. **Leave the
-  rest** steps back out to the labels; whatever was left keeps the label, so
-  the next walk offers it again.
-* **Skip** leaves it for later.
-
-Nothing new happens here: keeping and moving are the same `categories rename`
-the command line records, and a split writes the same rules, so the two cannot
-drift apart. Closing the dialog says what was decided.
+The waiting list under the Categories tab shows the labels the banks put on
+rows that no decision covers, with how many transactions carry each and its
+other spellings. Clicking one puts it in the rename box above the list: say
+what it counts as, and the rows move and the decision is remembered — the same
+`categories rename` the command line records, so the two cannot drift apart.
+When one label covers several unrelated things, open any row carrying it in
+the ledger and write a rule for its description instead.
 
 ### Correcting a row
 
@@ -877,7 +832,7 @@ count per file and logs each skipped record with its reason.
   resulting category is `Переводы`, matched ignoring case, a filled `Сообщение`
   becomes the category: a transfer says nothing about what the money was for,
   and that field is where the owner writes it. With no message the bank's own
-  label stands, for `categories normalize` to settle. The message stays in the
+  label stands, for `categories rename` to settle. The message stays in the
   description as well, since the description is the fingerprint input and
   rewriting it would duplicate every such row on the next import.
 * `Учёт в аналитике: Нет` (transfers between your own accounts, and similar)

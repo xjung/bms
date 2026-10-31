@@ -4,15 +4,11 @@
 use std::path::{Path, PathBuf};
 
 use bms_adapters::{CardCsvParser, FileStatementReader, SqliteStore, WalletCsvParser};
-use std::collections::VecDeque;
-use std::sync::Mutex;
 
 use bms_app::{
-    CategorizeTransactions, CategoryAnswer, CategoryPrompt, CategoryRequest,
-    CategoryRuleRepository, CategoryVocabularyRepository, ImportStatements, LabelDecision,
-    LabelReview, ManageRules, ParserRegistry, PromptError, QueryTransactions, Removal, Renaming,
-    ReviewCategories, SilentProgress, SilentPrompt, SummaryDimension, SummaryQuery,
-    TransactionQuery, TransactionRepository,
+    CategorizeTransactions, CategoryRuleRepository, CategoryVocabularyRepository, ImportStatements,
+    ManageRules, ParserRegistry, QueryTransactions, Removal, Renaming, ReviewCategories,
+    SilentProgress, SummaryDimension, SummaryQuery, TransactionQuery, TransactionRepository,
 };
 use bms_domain::{Matching, Source};
 
@@ -174,114 +170,82 @@ fn summarising_the_samples_keeps_currencies_and_transfers_apart() {
     assert_eq!(cafe.expense_minor, 90_000);
 }
 
-/// Prompt that replays prepared answers and decisions, in order.
-#[derive(Default)]
-struct ScriptedPrompt {
-    answers: Mutex<VecDeque<String>>,
-    decisions: Mutex<VecDeque<LabelDecision>>,
-    asked: Mutex<Vec<String>>,
-}
-
-impl ScriptedPrompt {
-    /// A prompt that answers category questions with `answers`.
-    fn new(answers: &[&str]) -> Self {
-        Self {
-            answers: Mutex::new(answers.iter().map(|answer| (*answer).to_owned()).collect()),
-            ..Self::default()
-        }
-    }
-
-    /// Add label decisions, replayed in order.
-    fn reviewing(self, decisions: Vec<LabelDecision>) -> Self {
-        Self {
-            decisions: Mutex::new(decisions.into()),
-            ..self
-        }
-    }
-
-    /// Descriptions it was asked about, in order.
-    fn asked(&self) -> Vec<String> {
-        self.asked
-            .lock()
-            .expect("the prompt is single threaded")
-            .clone()
-    }
-}
-
-impl CategoryPrompt for ScriptedPrompt {
-    fn is_available(&self) -> bool {
-        true
-    }
-
-    fn ask(&self, request: &CategoryRequest<'_>) -> Result<CategoryAnswer, PromptError> {
-        self.asked
-            .lock()
-            .expect("the prompt is single threaded")
-            .push(request.description.to_owned());
-        self.answers
-            .lock()
-            .expect("the prompt is single threaded")
-            .pop_front()
-            .map(CategoryAnswer::Category)
-            .ok_or_else(|| PromptError::Unavailable("the script ran out".to_owned()))
-    }
-
-    fn review(&self, _review: &LabelReview<'_>) -> Result<LabelDecision, PromptError> {
-        self.decisions
-            .lock()
-            .expect("the prompt is single threaded")
-            .pop_front()
-            .ok_or_else(|| PromptError::Unavailable("the script ran out".to_owned()))
-    }
-}
-
-/// Import the BankT sample with `prompt` deciding the categories.
-fn import_sample(database: &Path, prompt: &dyn CategoryPrompt) -> bms_app::ImportReport {
+/// Import the BankT sample.
+fn import_sample(database: &Path) -> bms_app::ImportReport {
     let repository = SqliteStore::open(database).expect("database opens");
     let reader = FileStatementReader::new();
     let parsers = ParserRegistry::new().with(Box::new(WalletCsvParser::new()));
-    let categorize = CategorizeTransactions::new(&repository, &repository, &repository, prompt);
+    let categorize = CategorizeTransactions::new(&repository, &repository);
     ImportStatements::new(&reader, &parsers, &repository, &SilentProgress)
         .with_categories(&categorize)
         .execute(Source::sample(), &[example("sample_statement.csv")])
         .expect("the BankT sample imports")
 }
 
-/// Import [`SMALL_BankA`] with `prompt` deciding the categories.
-fn import_demo(database: &TempDatabase, prompt: &dyn CategoryPrompt) -> bms_app::ImportReport {
+/// Import [`SMALL_BankA`].
+fn import_demo(database: &TempDatabase) -> bms_app::ImportReport {
     let repository = SqliteStore::open(&database.path).expect("database opens");
     let reader = FileStatementReader::new();
     let parsers = ParserRegistry::new().with(Box::new(CardCsvParser::new()));
-    let categorize = CategorizeTransactions::new(&repository, &repository, &repository, prompt);
+    let categorize = CategorizeTransactions::new(&repository, &repository);
     ImportStatements::new(&reader, &parsers, &repository, &SilentProgress)
         .with_categories(&categorize)
         .execute(Source::demo(), &[database.statement()])
         .expect("the statement imports")
 }
 
+/// A rule written after the fact decides a re-import, exactly as one written
+/// before it would have.
 #[test]
-fn demo_categories_are_asked_once_and_reused() {
+fn rules_written_after_an_import_decide_it_on_the_next_one() {
     let database = TempDatabase::new("categories");
-
-    // Three distinct descriptions in the sample: the deposit capitalisation,
-    // the two P2P transfers and the two Vietnamese payments.
-    let prompt = ScriptedPrompt::new(&["Проценты", "Перевод", "Путешествия"]);
-    let first = import_demo(&database, &prompt);
+    let first = import_demo(&database);
     let categories = first.categories.expect("the categoriser ran");
 
     assert_eq!(first.inserted, 5);
+    assert!(!categories.is_complete());
     assert_eq!(
-        categories.learned.len(),
+        categories.unresolved.len(),
         3,
-        "asked once per description, not per row"
-    );
-    assert!(categories.is_complete());
-    assert_eq!(
-        categories.updated, 0,
-        "nothing was stored before this import"
+        "three descriptions nothing covers"
     );
 
     let repository = SqliteStore::open(&database.path).expect("database reopens");
+    let manage = ManageRules::new(&repository, &repository, &repository);
+    manage
+        .set(
+            "bank p2p transfer",
+            "Переводы",
+            Matching::Literal,
+        )
+        .expect("both sides are filled");
+    manage
+        .set(
+            r#"description like "MARKETPAY\*.*""#,
+            "Путешествия",
+            Matching::Condition,
+        )
+        .expect("a condition that reads");
+    // The parser reports the operation type where the bank left the
+    // description a dash, so the capitalisation is ruled by that wording.
+    manage
+        .set("Капитализация по вкладу", "Проценты", Matching::Literal)
+        .expect("both sides are filled");
+
+    // Re-importing the same statement stores nothing new, but the rules the
+    // page and the command line now hold are what it would arrive as.
+    let second = import_demo(&database);
+    let categories = second.categories.expect("the categoriser ran");
+    assert_eq!(second.duplicates, 5);
+    assert!(
+        categories.is_complete(),
+        "the rules cover every description"
+    );
+    assert!(
+        categories.unreviewed.is_empty(),
+        "and nothing came uncategorised"
+    );
+
     let stored = QueryTransactions::new(&repository)
         .list(&TransactionQuery::default())
         .expect("listing works");
@@ -289,47 +253,35 @@ fn demo_categories_are_asked_once_and_reused() {
         .iter()
         .map(bms_domain::Transaction::category)
         .collect();
+    // What a rule decides, a rule keeps: the stored rows followed the rules
+    // the moment they were written, rather than waiting for a re-import.
     assert_eq!(
         labels,
         [
             Some("Путешествия"),
             Some("Путешествия"),
-            Some("Перевод"),
-            Some("Перевод"),
+            Some("Переводы"),
+            Some("Переводы"),
             Some("Проценты"),
         ]
-    );
-
-    // Re-importing needs no answers at all: the map covers every description.
-    let second = import_demo(&database, &SilentPrompt);
-    let categories = second.categories.expect("the categoriser ran");
-    assert_eq!(second.duplicates, 5);
-    assert_eq!(categories.assigned, 5);
-    assert!(categories.learned.is_empty());
-    assert!(
-        categories.is_complete(),
-        "an unavailable prompt is never consulted"
     );
 }
 
 #[test]
 fn editing_a_rule_recategorises_history() {
     let database = TempDatabase::new("rules");
-    import_demo(
-        &database,
-        &ScriptedPrompt::new(&["Проценты", "Перевод", "Путешествия"]),
-    );
+    import_demo(&database);
 
     let repository = SqliteStore::open(&database.path).expect("database reopens");
     let manage = ManageRules::new(&repository, &repository, &repository);
 
-    // Re-spelled description, and a category already in use typed in the wrong
-    // case: the rule still lands on the stored description, and adopts the
-    // spelling that is already there.
+    // Re-spelled description: the rule lands on the stored rows whatever the
+    // case it was typed in, and its category is approved as typed, there being
+    // no approved spelling to adopt.
     let change = manage
         .set("marketpay*fresh", "перевод", Matching::Literal)
         .expect("both sides are filled");
-    assert_eq!(change.rule.category(), "Перевод");
+    assert_eq!(change.rule.category(), "перевод");
     assert_eq!(
         change.updated, 2,
         "both Vietnamese payments were re-categorised"
@@ -348,19 +300,20 @@ fn editing_a_rule_recategorises_history() {
     assert_eq!(stored[0].category(), Some("Подписки"));
     assert_eq!(
         stored[2].category(),
-        Some("Перевод"),
-        "other rules are untouched"
+        None,
+        "the rows no rule names are left alone"
     );
 
     let rules = manage.list().expect("the map is readable");
-    assert_eq!(rules.len(), 3);
+    assert_eq!(rules.len(), 1, "one description, replaced twice");
     assert!(
         manage
             .remove("MARKETPAY*FRESH", Matching::Literal)
             .expect("the map is writable")
     );
-    assert_eq!(manage.list().expect("the map is readable").len(), 2);
-    // Forgetting a rule leaves the transactions it categorised alone.
+    assert!(manage.list().expect("the map is readable").is_empty());
+    // No rule remains to decide the rows, so they keep the category they
+    // carry rather than being stripped of it.
     assert_eq!(
         repository
             .list(&TransactionQuery::default())
@@ -370,11 +323,56 @@ fn editing_a_rule_recategorises_history() {
     );
 }
 
+/// Forgetting the rule that won must hand its rows to the rule that remains —
+/// the report behind a rule change has to be the rules as a whole.
+#[test]
+fn forgetting_a_rule_hands_its_rows_to_the_rule_that_remains() {
+    let database = TempDatabase::new("redecide");
+    import_demo(&database);
+    let repository = SqliteStore::open(&database.path).expect("database reopens");
+    let manage = ManageRules::new(&repository, &repository, &repository);
+
+    manage
+        .set(
+            "BANK P2P TRANSFER",
+            "Переводы",
+            Matching::Literal,
+        )
+        .expect("both sides are filled");
+    let change = manage
+        .set(
+            r#"description like "BANK P2P.*""#,
+            "Поступления",
+            Matching::Condition,
+        )
+        .expect("a condition that reads");
+    assert_eq!(
+        change.updated, 0,
+        "the named description is the stronger decision"
+    );
+
+    assert!(
+        manage
+            .remove("BANK P2P TRANSFER", Matching::Literal)
+            .expect("the map is writable")
+    );
+
+    let stored = repository
+        .list(&TransactionQuery::default())
+        .expect("listing works");
+    let moved: Vec<Option<&str>> = stored
+        .iter()
+        .filter(|row| row.description() == "BANK P2P TRANSFER")
+        .map(bms_domain::Transaction::category)
+        .collect();
+    assert_eq!(moved, [Some("Поступления"), Some("Поступления")]);
+}
+
 #[test]
 fn an_unanswerable_import_reports_what_it_could_not_categorise() {
     let database = TempDatabase::new("unanswered");
 
-    let report = import_demo(&database, &SilentPrompt);
+    let report = import_demo(&database);
     let categories = report.categories.expect("the categoriser ran");
 
     assert_eq!(report.inserted, 5, "the transactions are stored either way");
@@ -386,7 +384,8 @@ fn an_unanswerable_import_reports_what_it_could_not_categorise() {
             .contains(&"MARKETPAY*FRESH".to_owned())
     );
 
-    // The map stays empty, so a later interactive import asks again.
+    // Nothing was decided on the way past: the rules and the vocabulary stay
+    // empty until a rule is written about these descriptions.
     let repository = SqliteStore::open(&database.path).expect("database reopens");
     assert!(repository.all().expect("the map is readable").is_empty());
     assert!(
@@ -397,14 +396,14 @@ fn an_unanswerable_import_reports_what_it_could_not_categorise() {
 }
 
 #[test]
-fn reviewing_the_sample_labels_settles_them_for_good() {
-    let database = TempDatabase::new("normalize");
-    // Imported with no categoriser: the BankT rows carry the bank's own
+fn the_report_lists_what_the_banks_left_undecided() {
+    let database = TempDatabase::new("unreviewed");
+    // Imported with no rules at all: the BankT rows carry the bank's own
     // labels, exactly the state a first import leaves behind.
     import_samples(&database.path);
     let store = SqliteStore::open(&database.path).expect("database reopens");
 
-    let pending = ReviewCategories::new(&store, &store, &store, &store, &SilentPrompt)
+    let pending = ReviewCategories::new(&store, &store, &store, &store)
         .report()
         .expect("readable");
     let labels: Vec<(&str, u64)> = pending
@@ -424,80 +423,33 @@ fn reviewing_the_sample_labels_settles_them_for_good() {
         "most used first"
     );
 
-    // Переводы means two different things, so it is split by description;
-    // the rest are kept as they are, except one merge.
-    let prompt = ScriptedPrompt::new(&["Свои счета"]).reviewing(vec![
-        LabelDecision::Split,
-        LabelDecision::Keep,
-        LabelDecision::Keep,
-        LabelDecision::Keep,
-        LabelDecision::Rename("Продукты".to_owned()),
-    ]);
-    let review = ReviewCategories::new(&store, &store, &store, &store, &prompt);
+    // Pointing a label at a category settles it for good: the alias, the
+    // stored rows, and every later statement spelling it that way.
+    let renamed = ReviewCategories::new(&store, &store, &store, &store)
+        .rename("Супермаркеты", "Продукты")
+        .expect("both sides are filled");
+    let Renaming::Label(change) = renamed else {
+        panic!("a bank label is pointed at a category, not renamed as one")
+    };
+    assert_eq!(change.updated, 1);
 
-    let outcome = review.run().expect("the decisions are usable");
+    let settled = ReviewCategories::new(&store, &store, &store, &store)
+        .report()
+        .expect("readable");
+    assert_eq!(settled.unreviewed.len(), 4);
+    assert_eq!(settled.categories.len(), 1);
 
-    assert_eq!(prompt.asked(), vec!["Между своими счетами"]);
-    assert_eq!(outcome.kept.len(), 3);
-    assert_eq!(outcome.renamed.len(), 1);
-    assert_eq!(outcome.rules.len(), 1);
-    assert_eq!(outcome.updated, 3, "two split rows and one merged row");
-    assert!(outcome.skipped.is_empty());
-
-    let settled = review.report().expect("readable");
-    assert!(settled.unreviewed.is_empty(), "every label is decided");
-    let approved: Vec<&str> = settled
-        .categories
-        .iter()
-        .map(|entry| entry.category.name())
-        .collect();
-    assert_eq!(
-        approved,
-        ["Свои счета", "Зарплата", "Кафе", "Продукты", "Проценты"],
-        "most used first, then alphabetical"
-    );
-
-    // Re-importing the same statement needs no decisions at all: the split
-    // rule beats the bank's label, and the merge is applied silently.
-    let repeat = import_sample(&database.path, &SilentPrompt);
+    // Re-importing the same statement needs no decision: the alias applies
+    // silently, and the labels nothing covers are reported again.
+    let repeat = import_sample(&database.path);
     let categories = repeat.categories.expect("the categoriser ran");
     assert_eq!(repeat.duplicates, 6, "nothing new was stored");
-    assert!(
-        categories.unreviewed.is_empty(),
-        "no label needs review any more"
-    );
-    assert!(categories.is_complete());
-    assert_eq!(
-        categories.assigned, 2,
-        "the two own-account transfers took the rule"
-    );
     assert_eq!(categories.unified, 1, "Супермаркеты arrived as Продукты");
-
-    let stored = store
-        .list(&TransactionQuery::default())
-        .expect("listing works");
-    let mut labels: Vec<&str> = stored
-        .iter()
-        .filter_map(bms_domain::Transaction::category)
-        .collect();
-    labels.sort_unstable();
+    assert_eq!(categories.assigned, 0, "no rule covers anything yet");
     assert_eq!(
-        labels,
-        [
-            "Зарплата",
-            "Кафе",
-            "Продукты",
-            "Проценты",
-            "Свои счета",
-            "Свои счета",
-        ]
-    );
-    assert!(
-        stored
-            .iter()
-            .filter(|row| row.source() == &Source::demo())
-            .all(|row| row.category().is_none()),
-        "the BankA rows are still uncategorised, having never been asked about"
+        categories.unreviewed.len(),
+        4,
+        "the other labels are still waiting"
     );
 }
 
@@ -506,7 +458,7 @@ fn a_merge_under_the_wrong_name_can_be_renamed_afterwards() {
     let database = TempDatabase::new("rename");
     import_samples(&database.path);
     let store = SqliteStore::open(&database.path).expect("database reopens");
-    let review = ReviewCategories::new(&store, &store, &store, &store, &SilentPrompt);
+    let review = ReviewCategories::new(&store, &store, &store, &store);
     let rules = ManageRules::new(&store, &store, &store);
     rules
         .set("Маркет", "Супермаркеты", Matching::Literal)
@@ -549,7 +501,7 @@ fn a_merge_under_the_wrong_name_can_be_renamed_afterwards() {
     assert_eq!(approved, [("Продукты", 2)]);
     // Both old names still resolve, so a later statement using either lands in
     // the renamed category without asking again.
-    let repeat = import_sample(&database.path, &SilentPrompt);
+    let repeat = import_sample(&database.path);
     let categories = repeat.categories.expect("the categoriser ran");
     assert_eq!(categories.unified, 2, "Супермаркеты and Кафе both folded");
 

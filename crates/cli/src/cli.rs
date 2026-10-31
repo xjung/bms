@@ -77,9 +77,6 @@ pub struct BackupArgs {
 pub enum CategoriesCommand {
     /// Show the approved categories, and what still needs reviewing.
     List,
-    /// Work through every category label a bank supplied that you have not
-    /// reviewed yet.
-    Normalize,
     /// Rename an approved category, or map a bank label onto one.
     Rename {
         /// Approved category to rename, or label as the statement spelled it,
@@ -92,8 +89,8 @@ pub enum CategoriesCommand {
     /// Forget an approved category and the labels onto it, or forget one
     /// label.
     ///
-    /// No transaction is deleted: the labels stop resolving and
-    /// `bms categories normalize` offers them again.
+    /// No transaction is deleted: the labels stop resolving and the next
+    /// import reports them as unreviewed again.
     Remove {
         /// Category or label to forget, matched ignoring case and spacing.
         name: String,
@@ -138,12 +135,6 @@ pub struct ImportArgs {
     /// and BankB.
     #[arg(required = true, value_name = "FILE")]
     pub files: Vec<PathBuf>,
-
-    /// Never ask about uncategorised descriptions; report them instead.
-    ///
-    /// Imports with no terminal on standard input behave this way anyway.
-    #[arg(long)]
-    pub no_prompt: bool,
 }
 
 /// Arguments of `bms list`.
@@ -455,12 +446,6 @@ mod tests {
             Command::Categories(CategoriesCommand::List)
         ));
 
-        let cli = Cli::try_parse_from(["bms", "categories", "normalize"]).expect("valid");
-        assert!(matches!(
-            cli.command,
-            Command::Categories(CategoriesCommand::Normalize)
-        ));
-
         let cli = Cli::try_parse_from(["bms", "categories", "rename", "Переводы", "Кафе"])
             .expect("valid");
         let Command::Categories(CategoriesCommand::Rename { from, to }) = cli.command else {
@@ -477,6 +462,12 @@ mod tests {
         assert!(Cli::try_parse_from(["bms", "categories", "rename", "Переводы"]).is_err());
         assert!(Cli::try_parse_from(["bms", "categories", "remove"]).is_err());
         assert!(Cli::try_parse_from(["bms", "categories"]).is_err());
+        // The review walk is gone: a category is decided by a rule, not by
+        // answering questions.
+        assert!(Cli::try_parse_from(["bms", "categories", "normalize"]).is_err());
+        assert!(
+            Cli::try_parse_from(["bms", "import", "-s", "sample", "--no-prompt", "a.csv"]).is_err()
+        );
     }
 
     #[test]

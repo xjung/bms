@@ -10,9 +10,9 @@ use std::sync::Mutex;
 
 use bms_app::{
     BackupRepository, BudgetRepository, CategoryGroupRepository, CategoryRuleRepository,
-    CategoryUsage, CategoryVocabularyRepository, DescriptionUsage, ExchangeRateRepository,
-    RepositoryError, RuleMatch, RuleMatches, SaveOutcome, SettingsRepository, SummaryDimension,
-    SummaryQuery, SummaryRow, TransactionQuery, TransactionRepository,
+    CategoryUsage, CategoryVocabularyRepository, ExchangeRateRepository, RepositoryError,
+    RuleMatch, RuleMatches, SaveOutcome, SettingsRepository, SummaryDimension, SummaryQuery,
+    SummaryRow, TransactionQuery, TransactionRepository,
 };
 use bms_domain::{
     Budget, Category, CategoryAlias, CategoryGroup, CategoryRule, Condition, Currency,
@@ -323,21 +323,6 @@ WHERE category IS NOT NULL
 GROUP BY category
 ORDER BY COUNT(*) DESC, category";
 
-/// The descriptions carrying one label, with money in and out per currency.
-///
-/// The two directions are summed apart on purpose: a pair of offsetting
-/// transfers nets to zero, which tells a person nothing about their size.
-const SELECT_DESCRIPTION_USAGE: &str = "\
-SELECT MIN(description),
-       currency,
-       COALESCE(SUM(CASE WHEN amount_minor > 0 THEN amount_minor END), 0),
-       COALESCE(SUM(CASE WHEN amount_minor < 0 THEN amount_minor END), 0),
-       COUNT(*)
-FROM transactions
-WHERE rust_label_key(category) = ?1
-GROUP BY rust_label_key(description), currency
-ORDER BY COUNT(*) DESC";
-
 /// Rewrite every spelling of one label to an approved category.
 const RELABEL: &str = "\
 UPDATE transactions SET category = ?1
@@ -630,6 +615,11 @@ UPDATE transactions SET category = ?1, pinned = 1 WHERE fingerprint = ?2";
 const RELEASE_CATEGORY: &str = "\
 UPDATE transactions SET pinned = 0 WHERE fingerprint = ?1 AND pinned = 1";
 
+/// Write the rules' decision on one transaction, which a pinned row is not
+/// theirs to make.
+const SET_CATEGORY: &str = "\
+UPDATE transactions SET category = ?1 WHERE fingerprint = ?2 AND pinned = 0";
+
 /// Forget one transaction entirely.
 const DELETE_TRANSACTION: &str = "DELETE FROM transactions WHERE fingerprint = ?1";
 
@@ -841,58 +831,6 @@ impl TransactionRepository for SqliteStore {
         rows.collect::<Result<Vec<_>, _>>().map_err(backend)
     }
 
-    fn description_usage(&self, label: &str) -> Result<Vec<DescriptionUsage>, RepositoryError> {
-        let connection = self.lock()?;
-        let mut statement = connection
-            .prepare(SELECT_DESCRIPTION_USAGE)
-            .map_err(backend)?;
-        let rows = statement
-            .query_map(params![label_key(label)], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, u64>(4)?,
-                ))
-            })
-            .map_err(backend)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(backend)?;
-
-        // A description spanning two currencies arrives as two rows; fold them
-        // into one entry carrying the totals of both.
-        let mut usage: Vec<DescriptionUsage> = Vec::new();
-        for (description, code, income, expense, transactions) in rows {
-            let currency = Currency::new(&code).map_err(corrupt)?;
-            let mut totals: Vec<Money> = [income, expense]
-                .into_iter()
-                .filter(|minor_units| *minor_units != 0)
-                .map(|minor_units| Money::from_minor_units(minor_units, currency))
-                .collect();
-            // Nothing but zero-amount rows still deserves a figure.
-            if totals.is_empty() {
-                totals.push(Money::from_minor_units(0, currency));
-            }
-            match usage
-                .iter_mut()
-                .find(|seen| label_key(&seen.description) == label_key(&description))
-            {
-                Some(seen) => {
-                    seen.transactions += transactions;
-                    seen.totals.extend(totals);
-                }
-                None => usage.push(DescriptionUsage {
-                    description,
-                    transactions,
-                    totals,
-                }),
-            }
-        }
-        usage.sort_by_key(|entry| std::cmp::Reverse(entry.transactions));
-        Ok(usage)
-    }
-
     fn recategorize(
         &self,
         rule: &CategoryRule,
@@ -1026,6 +964,20 @@ impl TransactionRepository for SqliteStore {
             .prepare_cached(RELEASE_CATEGORY)
             .map_err(backend)?
             .execute(params![fingerprint.to_hex()])
+            .map_err(backend)?;
+        Ok(changed > 0)
+    }
+
+    fn set_category(
+        &self,
+        fingerprint: &Fingerprint,
+        category: &str,
+    ) -> Result<bool, RepositoryError> {
+        let connection = self.lock()?;
+        let changed = connection
+            .prepare_cached(SET_CATEGORY)
+            .map_err(backend)?
+            .execute(params![category, fingerprint.to_hex()])
             .map_err(backend)?;
         Ok(changed > 0)
     }

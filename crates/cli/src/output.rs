@@ -4,8 +4,8 @@
 //! diagnostics go to standard error through `tracing`.
 
 use bms_app::{
-    CategoryOutcome, ImportReport, LabelGroup, Removal, Renaming, ReviewOutcome, RuleChange,
-    SummaryReport, SummaryRow, VocabularyReport,
+    CategoryOutcome, ImportReport, LabelGroup, Removal, Renaming, RuleChange, SummaryReport,
+    SummaryRow, VocabularyReport,
 };
 use bms_domain::{CategoryRule, Money, Transaction};
 
@@ -153,22 +153,12 @@ pub fn print_import(report: &ImportReport) {
 /// is not the case for a BankT import: those exports carry their own
 /// categories.
 pub fn print_categories(outcome: &CategoryOutcome) {
-    let acted = outcome.assigned > 0
-        || outcome.unified > 0
-        || outcome.updated > 0
-        || !outcome.learned.is_empty();
+    let acted = outcome.assigned > 0 || outcome.unified > 0;
     if acted {
         println!(
-            "categories: {} from the map, {} newly mapped, {} spelling(s) unified, \
-             {} stored transaction(s) updated",
-            outcome.assigned,
-            outcome.learned.len(),
-            outcome.unified,
-            outcome.updated
+            "categories: {} from the map, {} spelling(s) unified",
+            outcome.assigned, outcome.unified
         );
-        for rule in &outcome.learned {
-            println!("  mapped \"{}\" -> {}", rule.description(), rule.category());
-        }
     }
     if !outcome.unresolved.is_empty() {
         tracing::warn!(
@@ -186,11 +176,11 @@ pub fn print_categories(outcome: &CategoryOutcome) {
             .map(|label| format!("{} ({})", label.label, label.transactions))
             .collect();
         tracing::warn!(
-            "{} category label(s) from the bank need review: {}",
+            "{} category label(s) from the bank are not decided yet: {}",
             outcome.unreviewed.len(),
             labels.join(", ")
         );
-        tracing::warn!("  run: bms categories normalize");
+        tracing::warn!("  settle one with: bms categories rename \"<LABEL>\" <CATEGORY>");
     }
 }
 
@@ -223,7 +213,7 @@ pub fn print_vocabulary(report: &VocabularyReport) {
     print_unreviewed(&report.unreviewed);
 }
 
-/// Report the labels a review walk has not settled yet.
+/// Report the labels the vocabulary has not settled yet.
 fn print_unreviewed(unreviewed: &[LabelGroup]) {
     if unreviewed.is_empty() {
         return;
@@ -254,42 +244,9 @@ fn print_unreviewed(unreviewed: &[LabelGroup]) {
         )
     );
     println!(
-        "run `bms categories normalize` to work through {}",
-        unreviewed.len()
+        "settle one with `bms categories rename \"<LABEL>\" <CATEGORY>`, \
+         or its descriptions with `bms rules set`"
     );
-}
-
-/// Report what a review walk decided.
-pub fn print_review(outcome: &ReviewOutcome) {
-    for category in &outcome.kept {
-        println!("  kept \"{}\"", category.name());
-    }
-    for alias in &outcome.renamed {
-        println!("  \"{}\" -> {}", alias.label(), alias.category());
-    }
-    for rule in &outcome.rules {
-        println!(
-            "  \"{}\" -> {} (by description)",
-            rule.description(),
-            rule.category()
-        );
-    }
-    if outcome.is_empty() {
-        println!("nothing to review");
-    } else {
-        println!(
-            "reviewed {} label(s), {} stored transaction(s) updated",
-            outcome.kept.len() + outcome.renamed.len(),
-            outcome.updated
-        );
-    }
-    if !outcome.skipped.is_empty() {
-        tracing::warn!(
-            "{} label(s) left for later: {}",
-            outcome.skipped.len(),
-            outcome.skipped.join(", ")
-        );
-    }
 }
 
 /// Report a rename, whether it moved a category or a bank label.

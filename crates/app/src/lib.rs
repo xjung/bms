@@ -22,7 +22,7 @@ pub use budget::{
 };
 pub use categorize::{
     CategorizationError, CategorizeTransactions, CategoryOutcome, ManageRules, PinCategory,
-    PinChange, RuleChange, UnreviewedLabel,
+    PinChange, ReleaseChange, RuleChange, UnreviewedLabel,
 };
 pub use import::{
     FileReport, ImportError, ImportReport, ImportStatements, ParserRegistry, StatementError,
@@ -30,13 +30,12 @@ pub use import::{
 };
 pub use maintain::{AddTransaction, BackupDatabase, EditTransaction, Entry, EntryError};
 pub use ports::{
-    BackupRepository, BudgetRepository, CategoryAnswer, CategoryGroupRepository, CategoryPrompt,
-    CategoryRequest, CategoryRuleRepository, CategoryUsage, CategoryVocabularyRepository,
-    DescriptionUsage, ExchangeRateRepository, LabelDecision, LabelReview, ParseError,
-    ParsedStatement, ProgressReporter, PromptError, RateSource, RateSourceError, ReaderError,
-    RepositoryError, RequestContext, RuleMatch, RuleMatches, SaveOutcome, SettingsRepository,
-    SilentProgress, SilentPrompt, SkippedRecord, StatementParser, StatementReader,
-    SummaryDimension, SummaryQuery, SummaryRow, TransactionQuery, TransactionRepository,
+    BackupRepository, BudgetRepository, CategoryGroupRepository, CategoryRuleRepository,
+    CategoryUsage, CategoryVocabularyRepository, ExchangeRateRepository, ParseError,
+    ParsedStatement, ProgressReporter, RateSource, RateSourceError, ReaderError, RepositoryError,
+    RuleMatch, RuleMatches, SaveOutcome, SettingsRepository, SilentProgress, SkippedRecord,
+    StatementParser, StatementReader, SummaryDimension, SummaryQuery, SummaryRow, TransactionQuery,
+    TransactionRepository,
 };
 pub use query::{QueryTransactions, SummaryReport};
 pub use rates::{
@@ -44,5 +43,5 @@ pub use rates::{
 };
 pub use review::{
     CategoryRemoval, CategoryRename, LabelGroup, RelabelChange, Removal, Renaming,
-    ReviewCategories, ReviewOutcome, VocabularyEntry, VocabularyReport,
+    ReviewCategories, VocabularyEntry, VocabularyReport,
 };

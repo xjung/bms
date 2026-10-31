@@ -160,7 +160,6 @@ pub fn router(state: AppState) -> Router {
             post(api::import).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
         )
         .route("/api/categories", get(api::categories))
-        .route("/api/descriptions", get(api::descriptions))
         .route("/api/categories/rename", post(api::rename_category))
         .route("/api/categories/remove", post(api::remove_category))
         .route("/api/rules", get(api::rules).post(api::set_rule))
@@ -798,7 +797,8 @@ mod tests {
         assert_eq!(rows[0]["category"], "Услуги");
         assert_eq!(rows[0]["pinned"], true);
 
-        // Released, and the rule reaches it.
+        // Released, the rule that was waiting decides the row at once — no
+        // rule has to be re-saved for the row to follow it.
         let (_, released) = call(
             router.clone(),
             post(
@@ -808,16 +808,11 @@ mod tests {
         )
         .await;
         assert!(released.contains(r#""pinned":false"#), "{released}");
-        call(
-            router.clone(),
-            post(
-                "/api/rules",
-                r#"{"description":"MARKETPAY*FRESH","category":"Подписки"}"#,
-            ),
-        )
-        .await;
+        assert!(released.contains(r#""category":"Подписки""#), "{released}");
         let (_, body) = call(router, get("/api/transactions")).await;
-        assert!(body.contains(r#""category":"Подписки""#), "{body}");
+        let rows: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(rows[0]["category"], "Подписки");
+        assert_eq!(rows[0]["pinned"], false);
     }
 
     #[tokio::test]
@@ -972,47 +967,6 @@ mod tests {
             listed.contains("Рынок") && listed.contains("Кофе"),
             "{listed}"
         );
-    }
-
-    #[tokio::test]
-    async fn the_descriptions_behind_a_label_are_what_a_split_asks_about() {
-        let router = served();
-        // Two rows carrying one bank label, as a statement would leave them.
-        for (description, amount) in [("Ольга П.", "20,00"), ("Между своими счетами", "5,00")]
-        {
-            call(
-                router.clone(),
-                post(
-                    "/api/transactions/manual",
-                    &format!(
-                        r#"{{"date":"03/10/2026","source":"demo","description":"{description}",
-                            "category":"Переводы","kind":"income","amount":"{amount}",
-                            "currency":"EUR"}}"#
-                    ),
-                ),
-            )
-            .await;
-        }
-
-        let (status, body) = call(
-            router,
-            get("/api/descriptions?label=%D0%BF%D0%B5%D1%80%D0%B5%D0%B2%D0%BE%D0%B4%D1%8B"),
-        )
-        .await;
-
-        assert_eq!(status, StatusCode::OK, "{body}");
-        let usage: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
-        let descriptions: Vec<&str> = usage
-            .as_array()
-            .expect("an array")
-            .iter()
-            .map(|entry| entry["description"].as_str().expect("a description"))
-            .collect();
-        assert_eq!(descriptions.len(), 2, "{body}");
-        assert!(descriptions.contains(&"Ольга П."), "{body}");
-        // The label is folded, so the spelling the page shows finds the rows.
-        assert_eq!(usage[0]["totals"][0]["currency"], "EUR");
-        assert!(usage[0]["transactions"].as_u64().is_some());
     }
 
     #[tokio::test]

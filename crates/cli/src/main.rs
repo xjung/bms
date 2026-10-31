@@ -8,7 +8,6 @@
 mod cli;
 mod output;
 mod progress;
-mod prompt;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -19,9 +18,8 @@ use bms_adapters::{
     WalletCsvParser,
 };
 use bms_app::{
-    BackupDatabase, CategorizeTransactions, CategoryPrompt, ImportStatements, ManageRules,
-    ParserRegistry, QueryTransactions, ReviewCategories, SilentPrompt, SummaryQuery,
-    TransactionRepository,
+    BackupDatabase, CategorizeTransactions, ImportStatements, ManageRules, ParserRegistry,
+    QueryTransactions, ReviewCategories, SummaryQuery, TransactionRepository,
 };
 use bms_domain::Matching;
 use clap::Parser;
@@ -32,7 +30,6 @@ use crate::cli::{
     BackupArgs, CategoriesCommand, Cli, Command, ImportArgs, ListArgs, RulesCommand, SummaryArgs,
 };
 use crate::progress::TerminalProgress;
-use crate::prompt::TerminalCategoryPrompt;
 
 /// Default log level; raise it with `RUST_LOG=debug`.
 const DEFAULT_LOG: &str = "info";
@@ -89,15 +86,10 @@ fn import(store: &SqliteStore, args: ImportArgs) -> Result<bool> {
         .with(Box::new(WorkbookXlsxParser::new()));
     let progress = TerminalProgress::new();
 
-    // A statement parser cannot know the owner's own categories, so the map is
-    // consulted here and anything it does not cover is put to the terminal.
-    let terminal = TerminalCategoryPrompt::new();
-    let prompt: &dyn CategoryPrompt = if args.no_prompt {
-        &SilentPrompt
-    } else {
-        &terminal
-    };
-    let categorize = CategorizeTransactions::new(store, store, store, prompt);
+    // A statement parser cannot know the owner's own categories, so the rules
+    // and the vocabulary are consulted here and anything they do not cover is
+    // reported, for `bms rules set` or the page to settle.
+    let categorize = CategorizeTransactions::new(store, store);
 
     let report = ImportStatements::new(&reader, &parsers, store, &progress)
         .with_categories(&categorize)
@@ -139,21 +131,16 @@ fn summary(repository: &dyn TransactionRepository, args: SummaryArgs) -> Result<
     Ok(())
 }
 
-/// Read or review the approved category vocabulary.
+/// Read or edit the approved category vocabulary.
 ///
 /// # Errors
 ///
-/// Returns an error if the vocabulary cannot be read or written, and if a
-/// review is asked for with nobody able to answer.
+/// Returns an error if the vocabulary cannot be read or written.
 fn categories(store: &SqliteStore, command: CategoriesCommand) -> Result<()> {
-    let prompt = TerminalCategoryPrompt::new();
-    let review = ReviewCategories::new(store, store, store, store, &prompt);
+    let review = ReviewCategories::new(store, store, store, store);
     match command {
         CategoriesCommand::List => {
             output::print_vocabulary(&review.report().context("reading the vocabulary")?);
-        }
-        CategoriesCommand::Normalize => {
-            output::print_review(&review.run().context("reviewing category labels")?);
         }
         CategoriesCommand::Rename { from, to } => {
             let renaming = review

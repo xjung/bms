@@ -214,54 +214,6 @@
       </form>
     </dialog>
 
-    <!-- The review walk: the same questions `bms categories normalize` asks at
-         a terminal, one label at a time, because a wall of labels with a box
-         beside each is a form nobody finishes. -->
-    <dialog id="review-dialog" class="dialog" aria-labelledby="review-title">
-      <form id="review-form">
-        <h2 id="review-title" data-i18n="review.title">Sort out the banks' labels</h2>
-        <p class="note" data-i18n="review.note">
-          Say once what each bank label means to you; the answer is remembered.
-        </p>
-        <p class="review-progress" id="review-progress"></p>
-        <div class="review-subject">
-          <strong id="review-subject"></strong>
-          <span id="review-facts"></span>
-        </div>
-        <div class="field">
-          <label for="review-category">
-            <span id="review-prompt" data-i18n="review.category">Your category</span>
-            <small id="review-hint" data-i18n="review.hint">
-              one of yours, or a new name — whatever you would call it
-            </small>
-          </label>
-          <input
-            type="text"
-            id="review-category"
-            list="known-categories"
-            autocomplete="off"
-            spellcheck="false"
-          />
-        </div>
-        <div class="review-actions">
-          <button type="submit" id="review-save" data-i18n="review.save">Save</button>
-          <button type="button" id="review-keep" class="secondary"></button>
-          <button type="button" id="review-split" class="secondary outline" data-i18n="review.split">
-            It means several things
-          </button>
-          <button type="button" id="review-skip" class="secondary outline" data-i18n="review.skip">
-            Skip
-          </button>
-        </div>
-        <div class="dialog-actions">
-          <p class="count" id="review-tally"></p>
-          <button type="button" id="review-close" class="secondary outline" data-i18n="close">
-            Close
-          </button>
-        </div>
-      </form>
-    </dialog>
-
     <dialog id="entry-dialog" class="dialog" aria-labelledby="entry-title">
       <form id="entry-form">
         <h2 id="entry-title" data-i18n="entry.title">Add a transaction</h2>
@@ -872,9 +824,6 @@
           </div>
           <div class="view-head view-head--section">
             <h2 class="section" data-i18n="categories.waiting">Waiting for review</h2>
-            <button type="button" id="start-review" class="primary" data-i18n="review.start">
-              Sort these out
-            </button>
           </div>
           <p class="note" data-i18n="categories.waitingNote">
             Click a label to put it in the box above.
@@ -1296,9 +1245,9 @@
             <summary data-i18n="faq.waiting">What are labels waiting for review?</summary>
             <p data-i18n="faq.waitingA">
               Labels the banks put on rows that you have not decided about yet.
-              <em>Sort these out</em>, on the Categories page, walks them one at
-              a time: keep it, move it into a category of yours, or split it by
-              description when one label covers several things.
+              Click one to put it in the rename box above, and say what it
+              counts as; the answer is remembered, so the next statement
+              carrying that label arrives decided.
             </p>
           </details>
           <details>

@@ -14,12 +14,12 @@ use axum::response::IntoResponse;
 use bms_adapters::{WorkbookXlsxParser, CardCsvParser, CurrencyApi, SheetXlsxParser, WalletCsvParser};
 use bms_app::{
     AddTransaction, ApproximateRow, ApproximateTotal, Approximation, BUDGET_EXCLUDE,
-    BackupDatabase, BudgetMonth, BudgetRepository, CategorizeTransactions, DescriptionUsage,
-    EditTransaction, Entry, EntryError, INCOME_GROUPS, ImportReport, ImportStatements, LoadRates,
-    MAIN_CURRENCY, ManageBudget, ManageGroups, ManageRules, ParserRegistry, PinCategory,
-    ProfitPoint, QueryTransactions, RateSource, ReadBudget, Removal, Renaming, ReviewCategories,
-    SettingsRepository, SilentProgress, SilentPrompt, SummaryDimension, SummaryQuery,
-    SummaryReport, SummaryRow, TransactionQuery, VocabularyReport,
+    BackupDatabase, BudgetMonth, BudgetRepository, CategorizeTransactions, EditTransaction, Entry,
+    EntryError, INCOME_GROUPS, ImportReport, ImportStatements, LoadRates, MAIN_CURRENCY,
+    ManageBudget, ManageGroups, ManageRules, ParserRegistry, PinCategory, ProfitPoint,
+    QueryTransactions, RateSource, ReadBudget, Removal, Renaming, ReviewCategories,
+    SettingsRepository, SilentProgress, SummaryDimension, SummaryQuery, SummaryReport, SummaryRow,
+    TransactionQuery, VocabularyReport,
 };
 use bms_domain::{
     CategoryRule, Currency, Matching, Mcc, Money, Month, Source, Transaction, TransactionKind,
@@ -770,8 +770,7 @@ pub async fn meta(State(state): State<AppState>) -> Result<Json<MetaView>, AppEr
                 filter: TransactionQuery::default(),
                 group_by: SummaryDimension::Source,
             })?;
-            let vocabulary =
-                ReviewCategories::new(store, store, store, store, &SilentPrompt).report()?;
+            let vocabulary = ReviewCategories::new(store, store, store, store).report()?;
             let mut categories: Vec<String> = vocabulary
                 .categories
                 .iter()
@@ -1660,68 +1659,9 @@ pub async fn load_rates(
 /// Returns [`AppError`] if the database cannot be read.
 pub async fn categories(State(state): State<AppState>) -> Result<Json<VocabularyView>, AppError> {
     let report = state
-        .query(|store| {
-            Ok(ReviewCategories::new(store, store, store, store, &SilentPrompt).report()?)
-        })
+        .query(|store| Ok(ReviewCategories::new(store, store, store, store).report()?))
         .await?;
     Ok(Json(VocabularyView::from(&report)))
-}
-
-/// One description carrying a label, and what it adds up to.
-#[derive(Debug, Serialize)]
-pub struct DescriptionView {
-    /// The description as stored.
-    description: String,
-    /// Transactions carrying it.
-    transactions: u64,
-    /// Money in and money out, per currency, kept apart so a pair of
-    /// offsetting transfers does not read as nothing.
-    totals: Vec<MoneyView>,
-}
-
-impl From<&DescriptionUsage> for DescriptionView {
-    fn from(usage: &DescriptionUsage) -> Self {
-        Self {
-            description: usage.description.clone(),
-            transactions: usage.transactions,
-            totals: usage.totals.iter().copied().map(MoneyView::from).collect(),
-        }
-    }
-}
-
-/// Which label's descriptions are wanted.
-#[derive(Debug, Deserialize)]
-pub struct LabelParams {
-    /// The bank label, as `UnreviewedView::label` gave it.
-    label: String,
-}
-
-/// The descriptions behind one label, most used first.
-///
-/// This is the question `bms categories normalize` asks when a label means
-/// several things, and the only thing the review walk needs that listing a
-/// vocabulary does not already give it: show these, and each answer becomes a
-/// rule through `POST /api/rules`.
-///
-/// # Errors
-///
-/// Returns [`AppError::Request`] if no label was named, and [`AppError`] if
-/// the database cannot be read.
-pub async fn descriptions(
-    State(state): State<AppState>,
-    Query(params): Query<LabelParams>,
-) -> Result<Json<Vec<DescriptionView>>, AppError> {
-    let label = filled(Some(&params.label))
-        .ok_or_else(|| AppError::Request("no label was named".to_owned()))?;
-    let usage = state
-        .query(move |store| {
-            Ok(
-                ReviewCategories::new(store, store, store, store, &SilentPrompt)
-                    .descriptions(&label)?,
-            )
-        })
-        .await?;
-    Ok(Json(usage.iter().map(DescriptionView::from).collect()))
 }
 
 /// A rename asked for by the page.
@@ -1770,8 +1710,8 @@ pub async fn rename_category(
 ) -> Result<Json<RenamingView>, AppError> {
     let view = state
         .query(move |store| {
-            let renaming = ReviewCategories::new(store, store, store, store, &SilentPrompt)
-                .rename(&body.from, &body.to)?;
+            let renaming =
+                ReviewCategories::new(store, store, store, store).rename(&body.from, &body.to)?;
             Ok(match renaming {
                 Renaming::Category(renamed) => RenamingView {
                     kind: "category",
@@ -1848,8 +1788,7 @@ pub async fn remove_category(
 ) -> Result<Json<RemovalView>, AppError> {
     let view = state
         .query(move |store| {
-            let removal = ReviewCategories::new(store, store, store, store, &SilentPrompt)
-                .remove(&body.name)?;
+            let removal = ReviewCategories::new(store, store, store, store).remove(&body.name)?;
             Ok(match removal {
                 Removal::Category(removed) => RemovalView {
                     kind: "category",
@@ -2075,7 +2014,8 @@ pub struct PinBody {
 pub struct PinView {
     /// Whether the row is pinned now.
     pinned: bool,
-    /// The approved category it carries, when it is pinned.
+    /// The approved category it carries, when it is pinned; on release, the
+    /// category the rules decided for it, when one covers it.
     category: Option<String>,
     /// Whether a transaction with that fingerprint was stored at all.
     found: bool,
@@ -2085,7 +2025,8 @@ pub struct PinView {
 ///
 /// This is the only place a category belongs to a row rather than to a
 /// merchant. It exists for the transfer that means something different from
-/// every other transfer with the same wording.
+/// every other transfer with the same wording. Releasing hands the row back
+/// to the rules, which decide it again at once.
 ///
 /// # Errors
 ///
@@ -2097,7 +2038,7 @@ pub async fn pin_category(
 ) -> Result<Json<PinView>, AppError> {
     let view = state
         .query(move |store| {
-            let pin = PinCategory::new(store, store);
+            let pin = PinCategory::new(store, store, store);
             match filled(body.category.as_deref()) {
                 Some(category) => {
                     let change = pin.pin(&body.fingerprint, &category)?;
@@ -2111,8 +2052,8 @@ pub async fn pin_category(
                     let released = pin.release(&body.fingerprint)?;
                     Ok(PinView {
                         pinned: false,
-                        category: None,
-                        found: released,
+                        category: released.category,
+                        found: released.found,
                     })
                 }
             }
@@ -2345,7 +2286,7 @@ pub async fn import(
                 .with(Box::new(CardCsvParser::new()))
                 .with(Box::new(SheetXlsxParser::new()))
                 .with(Box::new(WorkbookXlsxParser::new()));
-            let categorize = CategorizeTransactions::new(store, store, store, &SilentPrompt);
+            let categorize = CategorizeTransactions::new(store, store);
             let report = ImportStatements::new(&uploaded, &parsers, store, &SilentProgress)
                 .with_categories(&categorize)
                 .execute(source, &uploaded.names())

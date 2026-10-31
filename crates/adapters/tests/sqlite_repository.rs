@@ -641,76 +641,6 @@ fn reports_how_much_each_label_is_used() {
 }
 
 #[test]
-fn reports_the_descriptions_behind_one_label() {
-    let repository = SqliteStore::in_memory().expect("in-memory database opens");
-    let transactions = [
-        described(datetime!(2026-07-19 10:15:00), "Ольга П.", Some("Переводы")),
-        // Same counterparty, re-spelled, so it folds into one entry.
-        described(datetime!(2026-07-20 11:20:00), "ольга п.", Some("переводы")),
-        described(
-            datetime!(2026-07-21 11:20:00),
-            "Между своими счетами",
-            Some("Переводы"),
-        ),
-        described(
-            datetime!(2026-08-11 18:45:00),
-            "Магазин 21",
-            Some("Супермаркеты"),
-        ),
-    ];
-    repository
-        .save_all(&transactions)
-        .expect("the batch is storable");
-
-    let usage = repository
-        .description_usage("ПЕРЕВОДЫ")
-        .expect("usage is readable");
-
-    assert_eq!(usage.len(), 2, "only the descriptions carrying that label");
-    assert_eq!(usage[0].transactions, 2);
-    assert_eq!(usage[0].totals.len(), 1);
-    assert_eq!(usage[0].totals[0].to_string(), "-45.16 EUR");
-    assert_eq!(usage[1].description, "Между своими счетами");
-    assert_eq!(usage[1].totals[0].to_string(), "-20.00 EUR");
-
-    // Money in and money out are summed apart, so an offsetting pair of
-    // transfers does not read as nothing.
-    let rubles = currency("RUB");
-    let transfers = [
-        Transaction::builder(
-            Source::sample(),
-            datetime!(2026-09-08 12:50:11),
-            Money::from_minor_units(4_000_000, rubles),
-            "Между своими счетами",
-        )
-        .category(Some("Переводы".to_owned()))
-        .build(),
-        Transaction::builder(
-            Source::sample(),
-            datetime!(2026-09-08 12:40:10),
-            Money::from_minor_units(-4_000_000, rubles),
-            "Между своими счетами",
-        )
-        .category(Some("Переводы".to_owned()))
-        .build(),
-    ];
-    repository
-        .save_all(&transfers)
-        .expect("the pair is storable");
-
-    let usage = repository
-        .description_usage("Переводы")
-        .expect("usage is readable");
-    let pair = usage
-        .iter()
-        .find(|entry| entry.description == "Между своими счетами")
-        .expect("the transfers are there");
-    let amounts: Vec<String> = pair.totals.iter().map(ToString::to_string).collect();
-    assert_eq!(pair.transactions, 3);
-    assert_eq!(amounts, ["40000.00 RUB", "-40000.00 RUB", "-20.00 EUR"]);
-}
-
-#[test]
 fn approving_a_category_records_its_own_label() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
     let products = category("Продукты");
@@ -1446,6 +1376,50 @@ fn a_pinned_row_is_the_rules_exception_but_follows_a_rename() {
             .recategorize(&rule("Ольга П.", "Долг"), &[])
             .expect("updatable"),
         1
+    );
+}
+
+/// The rules' write onto one row: it lands on the row they have decided, and
+/// a pinned row is no more theirs here than `recategorize` lets it be.
+#[test]
+fn set_category_writes_one_row_and_leaves_a_pinned_row_alone() {
+    let repository = SqliteStore::in_memory().expect("in-memory database opens");
+    let transactions = [
+        described(datetime!(2026-07-19 10:15:00), "Ольга П.", None),
+        described(datetime!(2026-07-20 11:20:00), "Ольга П.", None),
+    ];
+    repository
+        .save_all(&transactions)
+        .expect("the batch is storable");
+    let pinned = transactions[1].fingerprint();
+    assert!(
+        repository
+            .pin_category(pinned, "Услуги")
+            .expect("a stored row is pinnable")
+    );
+
+    assert!(
+        !repository.set_category(pinned, "Долг").expect("writable"),
+        "a pinned row is not the rules' to write"
+    );
+    assert!(
+        repository
+            .set_category(transactions[0].fingerprint(), "Долг")
+            .expect("writable")
+    );
+    let stored = repository
+        .list(&TransactionQuery::default())
+        .expect("listing works");
+    assert_eq!(stored[0].category(), Some("Услуги"), "newest first");
+    assert!(stored[0].is_pinned());
+    assert_eq!(stored[1].category(), Some("Долг"));
+    assert!(!stored[1].is_pinned());
+
+    let absent = described(datetime!(2026-07-21 11:20:00), "Ольга П.", None);
+    assert!(
+        !repository
+            .set_category(absent.fingerprint(), "Долг")
+            .expect("writable")
     );
 }
 

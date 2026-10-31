@@ -1,7 +1,7 @@
 //! In-memory test doubles for the ports, shared by the use case tests.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use bms_domain::{
@@ -12,28 +12,11 @@ use time::macros::datetime;
 use time::{Date, PrimitiveDateTime};
 
 use crate::ports::{
-    BudgetRepository, CategoryAnswer, CategoryGroupRepository, CategoryPrompt, CategoryRequest,
-    CategoryRuleRepository, CategoryUsage, CategoryVocabularyRepository, DescriptionUsage,
-    ExchangeRateRepository, LabelDecision, LabelReview, PromptError, RateSource, RateSourceError,
+    BudgetRepository, CategoryGroupRepository, CategoryRuleRepository, CategoryUsage,
+    CategoryVocabularyRepository, ExchangeRateRepository, RateSource, RateSourceError,
     RepositoryError, RuleMatch, RuleMatches, SaveOutcome, SettingsRepository, SummaryQuery,
     SummaryRow, TransactionQuery, TransactionRepository,
 };
-
-/// Add `amount` to the matching total, keeping money in and money out apart.
-fn add(totals: &mut Vec<Money>, amount: Money) {
-    let same_direction = totals.iter_mut().find(|total| {
-        total.currency() == amount.currency() && total.is_negative() == amount.is_negative()
-    });
-    match same_direction {
-        Some(total) => {
-            *total = Money::from_minor_units(
-                total.minor_units() + amount.minor_units(),
-                amount.currency(),
-            );
-        }
-        None => totals.push(amount),
-    }
-}
 
 /// Lock a test double's state.
 fn lock<T>(cell: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -208,33 +191,6 @@ impl TransactionRepository for FakeTransactionRepository {
         Ok(usage)
     }
 
-    fn description_usage(&self, label: &str) -> Result<Vec<DescriptionUsage>, RepositoryError> {
-        let key = label_key(label);
-        let mut usage: Vec<DescriptionUsage> = Vec::new();
-        for transaction in lock(&self.stored).iter() {
-            if transaction.category().map(label_key).as_deref() != Some(key.as_str()) {
-                continue;
-            }
-            let amount = transaction.amount();
-            match usage
-                .iter_mut()
-                .find(|seen| label_key(&seen.description) == label_key(transaction.description()))
-            {
-                Some(seen) => {
-                    seen.transactions += 1;
-                    add(&mut seen.totals, amount);
-                }
-                None => usage.push(DescriptionUsage {
-                    description: transaction.description().to_owned(),
-                    transactions: 1,
-                    totals: vec![amount],
-                }),
-            }
-        }
-        usage.sort_by_key(|entry| Reverse(entry.transactions));
-        Ok(usage)
-    }
-
     fn recategorize(
         &self,
         rule: &CategoryRule,
@@ -319,6 +275,21 @@ impl TransactionRepository for FakeTransactionRepository {
             }
         }
         Ok(released)
+    }
+
+    fn set_category(
+        &self,
+        fingerprint: &Fingerprint,
+        category: &str,
+    ) -> Result<bool, RepositoryError> {
+        let mut written = false;
+        for transaction in lock(&self.stored).iter_mut() {
+            if transaction.fingerprint() == fingerprint && !transaction.is_pinned() {
+                transaction.set_category(Some(category.to_owned()));
+                written = true;
+            }
+        }
+        Ok(written)
     }
 
     fn find(&self, fingerprint: &Fingerprint) -> Result<Option<Transaction>, RepositoryError> {
@@ -530,92 +501,6 @@ impl CategoryRuleRepository for FakeRuleRepository {
             }
         }
         Ok(updated)
-    }
-}
-
-/// Prompt that replays prepared answers and records what it was asked.
-#[derive(Default)]
-pub struct ScriptedPrompt {
-    answers: Mutex<VecDeque<CategoryAnswer>>,
-    decisions: Mutex<VecDeque<LabelDecision>>,
-    asked: Mutex<Vec<String>>,
-    reviewed: Mutex<Vec<Vec<String>>>,
-    offered: Mutex<Vec<Vec<String>>>,
-    hints: Mutex<Vec<Option<String>>>,
-}
-
-impl ScriptedPrompt {
-    /// A prompt that answers category questions with `answers`, in order.
-    #[must_use]
-    pub fn new(answers: Vec<CategoryAnswer>) -> Self {
-        Self {
-            answers: Mutex::new(answers.into()),
-            ..Self::default()
-        }
-    }
-
-    /// Add label decisions, replayed in order.
-    #[must_use]
-    pub fn reviewing(self, decisions: Vec<LabelDecision>) -> Self {
-        Self {
-            decisions: Mutex::new(decisions.into()),
-            ..self
-        }
-    }
-
-    /// Descriptions it was asked about, in order.
-    #[must_use]
-    pub fn asked(&self) -> Vec<String> {
-        lock(&self.asked).clone()
-    }
-
-    /// Label spellings it was asked to review, in order.
-    #[must_use]
-    pub fn reviewed(&self) -> Vec<Vec<String>> {
-        lock(&self.reviewed).clone()
-    }
-
-    /// Category choices offered on each question.
-    #[must_use]
-    pub fn offered(&self) -> Vec<Vec<String>> {
-        lock(&self.offered).clone()
-    }
-
-    /// Hints offered on each question.
-    #[must_use]
-    pub fn hints(&self) -> Vec<Option<String>> {
-        lock(&self.hints).clone()
-    }
-}
-
-/// Copy the offered choices out of a question.
-fn offered(known: &[&str]) -> Vec<String> {
-    known
-        .iter()
-        .map(|category| (*category).to_owned())
-        .collect()
-}
-
-impl CategoryPrompt for ScriptedPrompt {
-    fn is_available(&self) -> bool {
-        true
-    }
-
-    fn ask(&self, request: &CategoryRequest<'_>) -> Result<CategoryAnswer, PromptError> {
-        lock(&self.asked).push(request.description.to_owned());
-        lock(&self.offered).push(offered(request.known));
-        lock(&self.hints).push(request.suggestion.map(str::to_owned));
-        lock(&self.answers)
-            .pop_front()
-            .ok_or_else(|| PromptError::Unavailable("the script ran out".to_owned()))
-    }
-
-    fn review(&self, review: &LabelReview<'_>) -> Result<LabelDecision, PromptError> {
-        lock(&self.reviewed).push(review.spellings.to_vec());
-        lock(&self.offered).push(offered(review.known));
-        lock(&self.decisions)
-            .pop_front()
-            .ok_or_else(|| PromptError::Unavailable("the script ran out".to_owned()))
     }
 }
 

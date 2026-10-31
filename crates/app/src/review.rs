@@ -1,11 +1,10 @@
-//! Reviewing the category vocabulary: walking the labels the banks supplied
-//! and deciding, once, what each of them means.
+//! Reading the category vocabulary: what is approved, and what the banks'
+//! labels still in use would need a decision of.
 //!
-//! Deciding is not a bulk edit. Every decision is stored — as an approved
-//! category, an alias onto one, or a description rule — so the next import of
-//! the same label needs no decision at all. That is also what makes
-//! "normalised" a derived fact: a label is normalised when the vocabulary
-//! resolves it.
+//! A decision is stored — as an approved category, an alias onto one, or a
+//! description rule — so the next import of the same label needs no decision
+//! at all. That is also what makes "normalised" a derived fact: a label is
+//! normalised when the vocabulary resolves it.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -14,10 +13,8 @@ use bms_domain::{Category, CategoryAlias, CategoryRule, Vocabulary, label_key};
 
 use crate::categorize::CategorizationError;
 use crate::ports::{
-    CategoryAnswer, CategoryGroupRepository, CategoryPrompt, CategoryRequest,
-    CategoryRuleRepository, CategoryUsage, CategoryVocabularyRepository, DescriptionUsage,
-    LabelDecision, LabelReview, PromptError, RepositoryError, RequestContext,
-    TransactionRepository,
+    CategoryGroupRepository, CategoryRuleRepository, CategoryUsage, CategoryVocabularyRepository,
+    RepositoryError, TransactionRepository,
 };
 
 /// One category label, with every spelling of it in use.
@@ -55,29 +52,6 @@ pub struct VocabularyReport {
     pub categories: Vec<VocabularyEntry>,
     /// Labels no decision covers yet, most used first.
     pub unreviewed: Vec<LabelGroup>,
-}
-
-/// What a review walk decided.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ReviewOutcome {
-    /// Labels approved as categories in their own right.
-    pub kept: Vec<Category>,
-    /// Labels renamed or merged into another category.
-    pub renamed: Vec<CategoryAlias>,
-    /// Description rules written while splitting a label.
-    pub rules: Vec<CategoryRule>,
-    /// Stored transactions whose category changed.
-    pub updated: usize,
-    /// Labels left for later.
-    pub skipped: Vec<String>,
-}
-
-impl ReviewOutcome {
-    /// Whether the walk decided anything at all.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.kept.is_empty() && self.renamed.is_empty() && self.rules.is_empty()
-    }
 }
 
 /// What a single relabelling did.
@@ -142,13 +116,12 @@ pub enum Removal {
     Unknown,
 }
 
-/// Review and edit the approved category vocabulary.
+/// Read and edit the approved category vocabulary.
 pub struct ReviewCategories<'a> {
     transactions: &'a dyn TransactionRepository,
     vocabulary: &'a dyn CategoryVocabularyRepository,
     rules: &'a dyn CategoryRuleRepository,
     groups: &'a dyn CategoryGroupRepository,
-    prompt: &'a dyn CategoryPrompt,
 }
 
 impl<'a> ReviewCategories<'a> {
@@ -159,14 +132,12 @@ impl<'a> ReviewCategories<'a> {
         vocabulary: &'a dyn CategoryVocabularyRepository,
         rules: &'a dyn CategoryRuleRepository,
         groups: &'a dyn CategoryGroupRepository,
-        prompt: &'a dyn CategoryPrompt,
     ) -> Self {
         Self {
             transactions,
             vocabulary,
             rules,
             groups,
-            prompt,
         }
     }
 
@@ -224,78 +195,6 @@ impl<'a> ReviewCategories<'a> {
         })
     }
 
-    /// The distinct descriptions carrying `label`, most used first.
-    ///
-    /// What [`Self::run`] drills into when a label means several things, and
-    /// what a page needs to ask the same questions without a terminal: one
-    /// request per label, then one rule per answer.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RepositoryError`] if the transactions cannot be read.
-    pub fn descriptions(&self, label: &str) -> Result<Vec<DescriptionUsage>, RepositoryError> {
-        self.transactions.description_usage(label)
-    }
-
-    /// Walk every unreviewed label, asking what it means.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CategorizationError::Prompt`] if there is nobody to ask, and
-    /// [`CategorizationError`] if a decision cannot be stored.
-    pub fn run(&self) -> Result<ReviewOutcome, CategorizationError> {
-        let mut vocabulary =
-            Vocabulary::new(self.vocabulary.categories()?, self.vocabulary.aliases()?);
-        let mut outcome = ReviewOutcome::default();
-        let groups = group(&self.transactions.category_usage()?, &vocabulary);
-        if groups.is_empty() {
-            return Ok(outcome);
-        }
-        if !self.prompt.is_available() {
-            return Err(PromptError::Unavailable(
-                "reviewing categories needs a terminal on standard input".to_owned(),
-            )
-            .into());
-        }
-
-        for (reviewed, group) in groups.iter().enumerate() {
-            let known = vocabulary.categories();
-            let decision = self.prompt.review(&LabelReview {
-                spellings: &group.spellings,
-                transactions: group.transactions,
-                known: &known,
-                remaining: groups.len() - reviewed,
-            })?;
-
-            match decision {
-                LabelDecision::Keep => {
-                    let category = self.approve(&mut vocabulary, group.label())?;
-                    // Rewrites the other spellings of the label onto this one.
-                    let alias = vocabulary.alias(group.label(), &category)?;
-                    self.vocabulary.save_alias(&alias)?;
-                    outcome.updated += self.transactions.relabel(&alias)?;
-                    outcome.kept.push(category);
-                }
-                LabelDecision::Rename(name) => {
-                    let alias = self.relabel(&mut vocabulary, group.label(), &name)?;
-                    outcome.updated += alias.updated;
-                    outcome.renamed.push(alias.alias);
-                }
-                LabelDecision::Split => self.split(group, &mut vocabulary, &mut outcome)?,
-                LabelDecision::Skip => outcome.skipped.push(group.label().to_owned()),
-                LabelDecision::StopAsking => {
-                    outcome.skipped.extend(
-                        groups[reviewed..]
-                            .iter()
-                            .map(|left| left.label().to_owned()),
-                    );
-                    break;
-                }
-            }
-        }
-        Ok(outcome)
-    }
-
     /// Rename `from` to `to`, whether `from` is a category or a bank label.
     ///
     /// An approved category is renamed as a category: its labels, its rules
@@ -326,8 +225,8 @@ impl<'a> ReviewCategories<'a> {
     /// Forget an approved category and its aliases, or forget one alias.
     ///
     /// Nothing is deleted from the history: the transactions keep the label
-    /// they carry, which simply stops resolving, so
-    /// [`Self::run`] offers it again.
+    /// they carry, which simply stops resolving, so the next import reports
+    /// it as unreviewed again.
     ///
     /// Its place in a budget group goes with it. A membership names a
     /// category, and there is no longer a category of that name; leaving the
@@ -434,53 +333,6 @@ impl<'a> ReviewCategories<'a> {
         })
     }
 
-    /// Ask about each description carrying a label, writing a rule per answer.
-    ///
-    /// The label itself stays unreviewed: whatever rows a split leaves behind
-    /// still carry it, so the next walk offers them again.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CategorizationError`] if a rule cannot be stored.
-    fn split(
-        &self,
-        group: &LabelGroup,
-        vocabulary: &mut Vocabulary,
-        outcome: &mut ReviewOutcome,
-    ) -> Result<(), CategorizationError> {
-        let usage = self.transactions.description_usage(group.label())?;
-        for (asked, description) in usage.iter().enumerate() {
-            let known = vocabulary.categories();
-            let answer = self.prompt.ask(&CategoryRequest {
-                description: &description.description,
-                // The label being split is what these rows already say, so it
-                // is no use as a default.
-                suggestion: None,
-                known: &known,
-                context: RequestContext::Usage {
-                    transactions: description.transactions,
-                    totals: &description.totals,
-                },
-                remaining: usage.len() - asked,
-            })?;
-
-            match answer {
-                CategoryAnswer::Category(name) => {
-                    let category = self.approve(vocabulary, &name)?;
-                    let rule = CategoryRule::new(&description.description, category.name())?;
-                    self.rules.save(&rule)?;
-                    // A split names one description, and nothing outranks such
-                    // a rule.
-                    outcome.updated += self.transactions.recategorize(&rule, &[])?;
-                    outcome.rules.push(rule);
-                }
-                CategoryAnswer::Skip => {}
-                CategoryAnswer::StopAsking => break,
-            }
-        }
-        Ok(())
-    }
-
     /// Point `label` at `category`, approving the category if it is new.
     ///
     /// # Errors
@@ -561,9 +413,8 @@ mod tests {
     use bms_domain::CategoryGroup;
 
     use super::*;
-    use crate::ports::{CategoryAnswer, SilentPrompt};
     use crate::testing::{
-        FakeGroups, FakeRuleRepository, FakeTransactionRepository, FakeVocabulary, ScriptedPrompt,
+        FakeGroups, FakeRuleRepository, FakeTransactionRepository, FakeVocabulary,
         dated_transaction, transaction,
     };
 
@@ -595,143 +446,6 @@ mod tests {
     }
 
     #[test]
-    fn keeping_a_label_approves_it_and_unifies_its_spellings() {
-        let store = store();
-        let vocabulary = FakeVocabulary::default();
-        let rules = FakeRuleRepository::default();
-        let groups = FakeGroups::default();
-        let prompt =
-            ScriptedPrompt::default().reviewing(vec![LabelDecision::Keep, LabelDecision::Skip]);
-
-        let outcome = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &prompt)
-            .run()
-            .expect("the decisions are usable");
-
-        // Most used label first, with both spellings shown.
-        assert_eq!(
-            prompt.reviewed(),
-            vec![
-                vec!["Супермаркеты".to_owned(), "супермаркеты".to_owned()],
-                vec!["Переводы".to_owned()],
-            ]
-        );
-        assert_eq!(outcome.kept, vec![category("Супермаркеты")]);
-        assert_eq!(outcome.updated, 1, "the odd spelling was rewritten");
-        assert_eq!(outcome.skipped, vec!["Переводы"]);
-        assert_eq!(
-            vocabulary.categories().expect("readable"),
-            vec![category("Супермаркеты")]
-        );
-        let stored = store.stored();
-        let labels: Vec<Option<&str>> = stored
-            .iter()
-            .map(bms_domain::Transaction::category)
-            .collect();
-        assert_eq!(
-            labels,
-            [
-                Some("Супермаркеты"),
-                Some("Супермаркеты"),
-                Some("Супермаркеты"),
-                Some("Переводы")
-            ]
-        );
-    }
-
-    #[test]
-    fn renaming_merges_a_label_into_a_category() {
-        let store = store();
-        let vocabulary = FakeVocabulary::with(vec![category("Продукты")], Vec::new());
-        let rules = FakeRuleRepository::default();
-        let groups = FakeGroups::default();
-        let prompt = ScriptedPrompt::default().reviewing(vec![
-            LabelDecision::Rename("продукты".to_owned()),
-            LabelDecision::StopAsking,
-        ]);
-
-        let outcome = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &prompt)
-            .run()
-            .expect("the decisions are usable");
-
-        // The approved spelling wins over the one typed.
-        assert_eq!(outcome.renamed, vec![alias("Супермаркеты", "Продукты")]);
-        assert_eq!(outcome.updated, 3, "every spelling of the label moved");
-        assert_eq!(outcome.skipped, vec!["Переводы"]);
-        assert_eq!(store.stored()[0].category(), Some("Продукты"));
-        assert_eq!(prompt.offered()[0], vec!["Продукты".to_owned()]);
-    }
-
-    #[test]
-    fn a_reviewed_label_is_not_offered_again() {
-        let store = store();
-        let vocabulary = FakeVocabulary::with(
-            vec![category("Продукты")],
-            vec![alias("Супермаркеты", "Продукты")],
-        );
-        let rules = FakeRuleRepository::default();
-        let groups = FakeGroups::default();
-        let prompt = ScriptedPrompt::default().reviewing(vec![LabelDecision::Keep]);
-
-        let outcome = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &prompt)
-            .run()
-            .expect("the decision is usable");
-
-        assert_eq!(prompt.reviewed(), vec![vec!["Переводы".to_owned()]]);
-        assert_eq!(outcome.kept, vec![category("Переводы")]);
-    }
-
-    #[test]
-    fn splitting_asks_about_each_description_and_leaves_the_rest() {
-        let store = FakeTransactionRepository::with_stored(vec![
-            transaction("Ольга П.", Some("Переводы")),
-            dated_transaction(datetime!(2026-08-12 10:00:00), "Ольга П.", Some("Переводы")),
-            dated_transaction(
-                datetime!(2026-08-13 10:00:00),
-                "Между своими счетами",
-                Some("Переводы"),
-            ),
-        ]);
-        let vocabulary = FakeVocabulary::default();
-        let rules = FakeRuleRepository::default();
-        let groups = FakeGroups::default();
-        let prompt = ScriptedPrompt::new(vec![
-            CategoryAnswer::Category("Кафе".to_owned()),
-            CategoryAnswer::Skip,
-        ])
-        .reviewing(vec![LabelDecision::Split]);
-
-        let outcome = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &prompt)
-            .run()
-            .expect("the decisions are usable");
-
-        // Descriptions are offered most used first, and no hint is given: the
-        // label being split is what the rows already say.
-        assert_eq!(prompt.asked(), vec!["Ольга П.", "Между своими счетами"]);
-        assert_eq!(prompt.hints(), vec![None, None]);
-        assert_eq!(
-            outcome.rules,
-            vec![CategoryRule::new("Ольга П.", "Кафе").expect("valid")]
-        );
-        assert_eq!(outcome.updated, 2);
-        assert_eq!(rules.all().expect("readable").len(), 1);
-
-        let stored = store.stored();
-        let labels: Vec<Option<&str>> = stored
-            .iter()
-            .map(bms_domain::Transaction::category)
-            .collect();
-        assert_eq!(labels, [Some("Кафе"), Some("Кафе"), Some("Переводы")]);
-        // The label keeps the row nobody decided about, so the next walk
-        // offers it again.
-        let left = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt)
-            .report()
-            .expect("readable");
-        assert_eq!(left.unreviewed.len(), 1);
-        assert_eq!(left.unreviewed[0].label(), "Переводы");
-        assert_eq!(left.unreviewed[0].transactions, 1);
-    }
-
-    #[test]
     fn the_report_counts_transactions_through_the_aliases() {
         let store = store();
         let vocabulary = FakeVocabulary::with(
@@ -741,7 +455,7 @@ mod tests {
         let rules = FakeRuleRepository::default();
         let groups = FakeGroups::default();
 
-        let report = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt)
+        let report = ReviewCategories::new(&store, &vocabulary, &rules, &groups)
             .report()
             .expect("readable");
 
@@ -761,12 +475,12 @@ mod tests {
     }
 
     #[test]
-    fn renaming_outside_a_walk_records_the_same_decision() {
+    fn renaming_a_label_points_it_at_a_category() {
         let store = store();
         let vocabulary = FakeVocabulary::default();
         let rules = FakeRuleRepository::default();
         let groups = FakeGroups::default();
-        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt);
+        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups);
 
         let renaming = review
             .rename("супермаркеты", "Продукты")
@@ -781,7 +495,7 @@ mod tests {
             vocabulary.categories().expect("readable"),
             vec![category("Продукты")]
         );
-        // Nothing is left to review but the other label.
+        // The label now resolves, so the report stops counting it as waiting.
         let report = review.report().expect("readable");
         assert_eq!(report.unreviewed.len(), 1);
         assert!(review.rename("Переводы", " ").is_err());
@@ -812,7 +526,7 @@ mod tests {
     fn renaming_a_category_takes_its_labels_rules_and_history_with_it() {
         let (store, vocabulary, rules) = merged_by_mistake();
         let groups = FakeGroups::default();
-        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt);
+        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups);
 
         let renaming = review
             .rename("В долг", "Долг")
@@ -866,7 +580,7 @@ mod tests {
         );
         let rules = FakeRuleRepository::default();
         let groups = FakeGroups::default();
-        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt);
+        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups);
 
         let renaming = review
             .rename("Супермаркеты", "Продукты")
@@ -891,7 +605,7 @@ mod tests {
         let vocabulary = FakeVocabulary::with(vec![category("еда")], vec![alias("еда", "еда")]);
         let rules = FakeRuleRepository::default();
         let groups = FakeGroups::default();
-        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt);
+        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups);
 
         let renaming = review.rename("ЕДА", "Еда").expect("both sides are filled");
 
@@ -912,7 +626,7 @@ mod tests {
     fn removing_a_category_puts_its_labels_back_up_for_review() {
         let (store, vocabulary, rules) = merged_by_mistake();
         let groups = FakeGroups::default();
-        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt);
+        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups);
 
         let removal = review.remove("в долг").expect("readable");
 
@@ -942,7 +656,7 @@ mod tests {
         groups
             .assign(&CategoryGroup::new("Займы", "В долг").expect("a membership"))
             .expect("storable");
-        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt);
+        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups);
 
         review.remove("в долг").expect("readable");
 
@@ -956,7 +670,7 @@ mod tests {
     fn removing_a_label_forgets_only_what_it_resolved_to() {
         let (store, vocabulary, rules) = merged_by_mistake();
         let groups = FakeGroups::default();
-        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt);
+        let review = ReviewCategories::new(&store, &vocabulary, &rules, &groups);
 
         let removal = review.remove("ДОЛГ").expect("readable");
 
@@ -971,36 +685,5 @@ mod tests {
             vec![alias("В долг", "В долг")]
         );
         assert_eq!(review.remove("Долг").expect("readable"), Removal::Unknown);
-    }
-
-    #[test]
-    fn a_review_without_anyone_to_ask_is_refused() {
-        let store = store();
-        let vocabulary = FakeVocabulary::default();
-        let rules = FakeRuleRepository::default();
-        let groups = FakeGroups::default();
-
-        let error = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt)
-            .run()
-            .expect_err("there is nothing a silent review could decide");
-
-        assert!(matches!(error, CategorizationError::Prompt(_)));
-        assert!(error.to_string().contains("terminal"));
-    }
-
-    #[test]
-    fn a_fully_reviewed_store_needs_no_terminal() {
-        let store =
-            FakeTransactionRepository::with_stored(vec![transaction("Магазин 21", Some("Продукты"))]);
-        let vocabulary = FakeVocabulary::with(vec![category("Продукты")], Vec::new());
-        let rules = FakeRuleRepository::default();
-        let groups = FakeGroups::default();
-
-        let outcome = ReviewCategories::new(&store, &vocabulary, &rules, &groups, &SilentPrompt)
-            .run()
-            .expect("there is nothing to ask about");
-
-        assert!(outcome.is_empty());
-        assert!(outcome.skipped.is_empty());
     }
 }

@@ -61,14 +61,6 @@ pub enum RepositoryError {
     Corrupt(String),
 }
 
-/// Failure to ask a person for a category.
-#[derive(Debug, Error)]
-pub enum PromptError {
-    /// Nobody can answer right now, or the input ended.
-    #[error("cannot ask for a category: {0}")]
-    Unavailable(String),
-}
-
 /// A record the parser recognised but could not use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkippedRecord {
@@ -310,24 +302,14 @@ pub trait TransactionRepository: Send + Sync {
     /// Every category label in use, with how many transactions carry it, most
     /// used first.
     ///
-    /// One entry per spelling: folding them together is the review walk's job,
-    /// which needs to see that `Кафе` and `кафе` are two spellings of one
-    /// label.
+    /// One entry per spelling: folding them together is the vocabulary
+    /// report's job, which needs to see that `Кафе` and `кафе` are two
+    /// spellings of one label.
     ///
     /// # Errors
     ///
     /// Returns [`RepositoryError`] on backend failure.
     fn category_usage(&self) -> Result<Vec<CategoryUsage>, RepositoryError>;
-
-    /// The distinct descriptions carrying `label`, most used first.
-    ///
-    /// This is what a review walk drills into when one label covers several
-    /// unrelated things.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RepositoryError`] on backend failure.
-    fn description_usage(&self, label: &str) -> Result<Vec<DescriptionUsage>, RepositoryError>;
 
     /// Apply `rule` to transactions already stored, returning how many changed.
     ///
@@ -400,8 +382,7 @@ pub trait TransactionRepository: Send + Sync {
         category: &str,
     ) -> Result<bool, RepositoryError>;
 
-    /// Release a pinned transaction, leaving the category it currently holds
-    /// and letting the rules decide it again.
+    /// Release a pinned transaction, letting the rules decide it again.
     ///
     /// Returns whether a pinned transaction with that fingerprint was stored.
     ///
@@ -409,6 +390,22 @@ pub trait TransactionRepository: Send + Sync {
     ///
     /// Returns [`RepositoryError`] on backend failure.
     fn release_category(&self, fingerprint: &Fingerprint) -> Result<bool, RepositoryError>;
+
+    /// Write `category` on the one transaction `fingerprint` names.
+    ///
+    /// This is the rules' own write onto a row, as [`Self::recategorize`] is
+    /// their write onto a history: a pinned row is not theirs to decide and is
+    /// left alone. Returns whether a row with that fingerprint was stored and
+    /// written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure.
+    fn set_category(
+        &self,
+        fingerprint: &Fingerprint,
+        category: &str,
+    ) -> Result<bool, RepositoryError>;
 
     /// The transaction stored under `fingerprint`, if one is.
     ///
@@ -469,18 +466,6 @@ pub struct CategoryUsage {
     pub label: String,
     /// Transactions carrying it.
     pub transactions: u64,
-}
-
-/// How many transactions share one description, and what they add up to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DescriptionUsage {
-    /// The description as stored.
-    pub description: String,
-    /// Transactions carrying it.
-    pub transactions: u64,
-    /// What the transactions add up to: money in and money out, per currency,
-    /// kept apart so a pair of offsetting transfers does not read as nothing.
-    pub totals: Vec<Money>,
 }
 
 /// Persistence port for copying the database somewhere safe.
@@ -603,120 +588,6 @@ pub trait CategoryRuleRepository: Send + Sync {
     ///
     /// Returns [`RepositoryError`] on backend failure.
     fn reassign(&self, alias: &CategoryAlias) -> Result<usize, RepositoryError>;
-}
-
-/// What is shown alongside a category question.
-#[derive(Debug)]
-pub enum RequestContext<'a> {
-    /// One transaction, for a question raised while importing.
-    Sample(&'a Transaction),
-    /// Aggregated usage, for a question raised while reviewing.
-    Usage {
-        /// Transactions the answer will cover.
-        transactions: u64,
-        /// Money in and money out, per currency.
-        totals: &'a [Money],
-    },
-}
-
-/// What a person is being asked about one uncategorised description.
-#[derive(Debug)]
-pub struct CategoryRequest<'a> {
-    /// The description that needs a category.
-    pub description: &'a str,
-    /// The bank's own operation type, offered as a hint.
-    pub suggestion: Option<&'a str>,
-    /// Approved categories, sorted, to choose from.
-    pub known: &'a [&'a str],
-    /// What to show with the question.
-    pub context: RequestContext<'a>,
-    /// How many descriptions, including this one, are still to be asked about.
-    pub remaining: usize,
-}
-
-/// What a person is being asked about one unreviewed category label.
-#[derive(Debug)]
-pub struct LabelReview<'a> {
-    /// Every spelling of the label in use, most common first.
-    pub spellings: &'a [String],
-    /// Transactions carrying any of those spellings.
-    pub transactions: u64,
-    /// Approved categories, sorted, to merge into.
-    pub known: &'a [&'a str],
-    /// How many labels, including this one, are still to be reviewed.
-    pub remaining: usize,
-}
-
-/// A person's decision about one category label.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LabelDecision {
-    /// The label is right as it stands; approve it as a category.
-    Keep,
-    /// Rename or merge the label into this category.
-    Rename(String),
-    /// The label means several things: ask about its descriptions instead.
-    Split,
-    /// Leave this label for later.
-    Skip,
-    /// Leave this and every remaining label for later.
-    StopAsking,
-}
-
-/// A person's answer to a [`CategoryRequest`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CategoryAnswer {
-    /// Use this category, whether chosen from the list or newly typed.
-    Category(String),
-    /// Leave this description uncategorised for now.
-    Skip,
-    /// Leave this and every remaining description uncategorised.
-    StopAsking,
-}
-
-/// Port for asking a person to categorise a description.
-pub trait CategoryPrompt: Send + Sync {
-    /// Whether a person can answer right now.
-    ///
-    /// Implementations back this with a terminal check, so an import from a
-    /// script or a scheduler reports what it could not categorise instead of
-    /// blocking on input nobody will type.
-    fn is_available(&self) -> bool;
-
-    /// Ask for the category of `request.description`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PromptError`] if the answer cannot be read.
-    fn ask(&self, request: &CategoryRequest<'_>) -> Result<CategoryAnswer, PromptError>;
-
-    /// Ask what should become of one unreviewed category label.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PromptError`] if the answer cannot be read.
-    fn review(&self, review: &LabelReview<'_>) -> Result<LabelDecision, PromptError>;
-}
-
-/// Prompt that never asks, for scripted imports and tests.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SilentPrompt;
-
-impl CategoryPrompt for SilentPrompt {
-    fn is_available(&self) -> bool {
-        false
-    }
-
-    fn ask(&self, _request: &CategoryRequest<'_>) -> Result<CategoryAnswer, PromptError> {
-        Err(PromptError::Unavailable(
-            "no prompt is configured".to_owned(),
-        ))
-    }
-
-    fn review(&self, _review: &LabelReview<'_>) -> Result<LabelDecision, PromptError> {
-        Err(PromptError::Unavailable(
-            "no prompt is configured".to_owned(),
-        ))
-    }
 }
 
 /// Progress feedback port, so use cases can report long running work without
