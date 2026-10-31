@@ -31,15 +31,12 @@ use crate::cli::{
 };
 use crate::progress::TerminalProgress;
 
-/// Default log level; raise it with `RUST_LOG=debug`.
 const DEFAULT_LOG: &str = "info";
 
 fn main() -> ExitCode {
     init_tracing();
     match run() {
         Ok(true) => ExitCode::SUCCESS,
-        // A partial import is reported in full, then flagged in the exit code
-        // so scripts can react to it.
         Ok(false) => ExitCode::FAILURE,
         Err(error) => {
             tracing::error!("{error:#}");
@@ -48,14 +45,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// Run the requested command.
-///
-/// Returns `false` when the command completed but something in it failed,
-/// which currently means a statement file could not be imported.
-///
-/// # Errors
-///
-/// Returns an error if the database cannot be opened or a use case fails.
 fn run() -> Result<bool> {
     let cli = Cli::parse();
     let store = SqliteStore::open(&cli.db)
@@ -71,12 +60,6 @@ fn run() -> Result<bool> {
     }
 }
 
-/// Import statement files.
-///
-/// # Errors
-///
-/// Returns an error if no parser handles the requested bank or the batch
-/// cannot be stored. A single unreadable file is reported instead.
 fn import(store: &SqliteStore, args: ImportArgs) -> Result<bool> {
     let reader = FileStatementReader::new();
     let parsers = ParserRegistry::new()
@@ -86,9 +69,6 @@ fn import(store: &SqliteStore, args: ImportArgs) -> Result<bool> {
         .with(Box::new(WorkbookXlsxParser::new()));
     let progress = TerminalProgress::new();
 
-    // A statement parser cannot know the owner's own categories, so the rules
-    // and the vocabulary are consulted here and anything they do not cover is
-    // reported, for `bms rules set` or the page to settle.
     let categorize = CategorizeTransactions::new(store, store);
 
     let report = ImportStatements::new(&reader, &parsers, store, &progress)
@@ -100,11 +80,6 @@ fn import(store: &SqliteStore, args: ImportArgs) -> Result<bool> {
     Ok(report.is_complete())
 }
 
-/// List stored transactions.
-///
-/// # Errors
-///
-/// Returns an error if the query fails.
 fn list(repository: &dyn TransactionRepository, args: ListArgs) -> Result<()> {
     let query = args.filter.to_query(Some(args.limit));
     let transactions = QueryTransactions::new(repository)
@@ -114,11 +89,6 @@ fn list(repository: &dyn TransactionRepository, args: ListArgs) -> Result<()> {
     Ok(())
 }
 
-/// Summarise stored transactions.
-///
-/// # Errors
-///
-/// Returns an error if the query fails.
 fn summary(repository: &dyn TransactionRepository, args: SummaryArgs) -> Result<()> {
     let query = SummaryQuery {
         filter: args.filter.to_query(None),
@@ -131,11 +101,6 @@ fn summary(repository: &dyn TransactionRepository, args: SummaryArgs) -> Result<
     Ok(())
 }
 
-/// Read or edit the approved category vocabulary.
-///
-/// # Errors
-///
-/// Returns an error if the vocabulary cannot be read or written.
 fn categories(store: &SqliteStore, command: CategoriesCommand) -> Result<()> {
     let review = ReviewCategories::new(store, store, store, store);
     match command {
@@ -158,11 +123,6 @@ fn categories(store: &SqliteStore, command: CategoriesCommand) -> Result<()> {
     Ok(())
 }
 
-/// Read or edit the description to category rules.
-///
-/// # Errors
-///
-/// Returns an error if the rules cannot be read or written.
 fn rules(store: &SqliteStore, command: RulesCommand) -> Result<()> {
     let manage = ManageRules::new(store, store, store);
     match command {
@@ -196,17 +156,10 @@ fn rules(store: &SqliteStore, command: RulesCommand) -> Result<()> {
     Ok(())
 }
 
-/// Copy the database beside itself, or into the directory asked for.
-///
-/// # Errors
-///
-/// Returns an error if the copy cannot be written, which includes a backup of
-/// that minute already existing.
 fn backup(store: &SqliteStore, database: &Path, args: BackupArgs) -> Result<()> {
     let directory = args
         .into
         .unwrap_or_else(|| database.parent().unwrap_or(Path::new(".")).to_owned());
-    // Local time, because a backup is named for the moment a person took it.
     let now = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
     let written = BackupDatabase::new(store)
         .write(&directory, now)
@@ -215,7 +168,6 @@ fn backup(store: &SqliteStore, database: &Path, args: BackupArgs) -> Result<()> 
     Ok(())
 }
 
-/// How a rule the command line just described matches.
 const fn matching(condition: bool) -> Matching {
     if condition {
         Matching::Condition
@@ -224,7 +176,6 @@ const fn matching(condition: bool) -> Matching {
     }
 }
 
-/// Send diagnostics to standard error, keeping standard output for data.
 fn init_tracing() {
     tracing_subscriber::fmt()
         .with_env_filter(

@@ -22,10 +22,8 @@ use thiserror::Error;
 
 use crate::condition::{Condition, Facts};
 
-/// Letter folded away so `ё` and `е` never split a label in two.
 const YO: char = '\u{451}';
 
-/// Replacement for [`YO`].
 const YE: char = '\u{435}';
 
 /// Failure to build a category, an alias or a rule.
@@ -74,11 +72,6 @@ pub fn label_key(text: &str) -> String {
     folded.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Trim a label and reject it when nothing is left.
-///
-/// # Errors
-///
-/// Returns `error` if `text` is blank.
 fn require(text: &str, error: CategoryError) -> Result<String, CategoryError> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -327,14 +320,6 @@ impl CategoryRule {
         }
     }
 
-    /// Read the condition, which [`Self::condition`] has already accepted
-    /// once.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CategoryError::InvalidCondition`] if it no longer reads,
-    /// which for a stored rule means it was written by something other than
-    /// this program.
     fn compile(&self) -> Result<Condition, CategoryError> {
         Condition::parse(&self.description).map_err(|error| CategoryError::InvalidCondition {
             condition: self.description.clone(),
@@ -346,9 +331,7 @@ impl CategoryRule {
 /// The approved categories and the labels that fold onto them.
 #[derive(Debug, Clone, Default)]
 pub struct Vocabulary {
-    /// Approved categories by key.
     categories: HashMap<String, Category>,
-    /// Label key to approved category key.
     aliases: HashMap<String, String>,
 }
 
@@ -375,8 +358,6 @@ impl Vocabulary {
                 vocabulary.aliases.insert(alias.key(), target);
             }
         }
-        // An approved category always answers to its own name, even if no
-        // alias row says so, so rule targets never look unreviewed.
         for key in vocabulary.categories.keys().cloned().collect::<Vec<_>>() {
             vocabulary.aliases.entry(key.clone()).or_insert(key);
         }
@@ -406,15 +387,11 @@ impl Vocabulary {
     pub fn approve(&mut self, name: &str) -> Result<Category, CategoryError> {
         let category = Category::new(name)?;
         let key = category.key();
-        // The first approved spelling stays canonical: transactions already
-        // carry it, and storage keeps it for the same reason.
         let kept = self
             .categories
             .entry(key.clone())
             .or_insert(category)
             .clone();
-        // `or_insert`, not `insert`: a category deliberately renamed into
-        // another one keeps pointing there, and its own name stays shadowed.
         self.aliases.entry(key.clone()).or_insert(key);
         Ok(kept)
     }
@@ -475,8 +452,6 @@ impl Vocabulary {
             .filter(|(_, resolved)| **resolved == target)
             .map(|(label, _)| label.as_str())
             .collect();
-        // A hash map hands them over in no order; callers rewrite rows with
-        // them and tests compare them, so both want the same order every run.
         labels.sort_unstable();
         labels
     }
@@ -502,14 +477,6 @@ impl Vocabulary {
     }
 }
 
-/// Where a condition rule stands in the order rules are tried in: the greater
-/// this is, the sooner the rule gets its say.
-///
-/// Strictness decides it. The two tie-breaks that follow decide nothing about
-/// money — two conditions of equal strength narrow equally — and exist so that
-/// the order is the same whichever sequence the rules were written in: the
-/// longer sentence first, and failing that the text itself. `Reverse` on the
-/// text is because this key reads largest-first while text reads smallest-first.
 fn precedence<'a>(condition: &Condition, rule: &'a CategoryRule) -> (u32, usize, Reverse<&'a str>) {
     (
         condition.strength(),
@@ -529,9 +496,7 @@ fn precedence<'a>(condition: &Condition, rule: &'a CategoryRule) -> (u32, usize,
 /// order never depends on which rule happened to be stored first.
 #[derive(Debug, Clone, Default)]
 pub struct RuleMap {
-    /// Rules naming one description, by folded key.
     literals: HashMap<String, CategoryRule>,
-    /// Condition rules, already read, strictest condition first.
     conditions: Vec<(Condition, CategoryRule)>,
 }
 
@@ -573,8 +538,6 @@ impl RuleMap {
         };
         self.conditions.retain(|(_, kept)| kept.key() != rule.key());
         self.conditions.push((condition, rule));
-        // Strictest first. The parsed conditions are to hand, so this costs a
-        // walk of each tree rather than a re-reading of each sentence.
         self.conditions
             .sort_by(|(left, left_rule), (right, right_rule)| {
                 precedence(right, right_rule).cmp(&precedence(left, left_rule))
@@ -594,15 +557,9 @@ impl RuleMap {
     #[must_use]
     pub fn outranking(&self, rule: &CategoryRule) -> Vec<CategoryRule> {
         let Ok(condition) = rule.compile() else {
-            // A literal, or a sentence that no longer reads: in both cases
-            // nothing is above it. A literal is the first thing looked up, and
-            // a condition nobody can read covers no transaction at all.
             return Vec::new();
         };
         let theirs = precedence(&condition, rule);
-        // The conditions are sorted strictest first, so the ones that beat
-        // this rule are the ones before it. Every literal beats every
-        // condition, so they all come first.
         let stricter = self
             .conditions
             .iter()
@@ -683,7 +640,6 @@ mod tests {
 
         assert_eq!(vocabulary.resolve("супермаркеты"), Some("Продукты"));
         assert_eq!(vocabulary.resolve("  СУПЕРМАРКЕТЫ  "), Some("Продукты"));
-        // An approved category answers to its own name without an alias row.
         assert_eq!(vocabulary.resolve("продукты"), Some("Продукты"));
         assert_eq!(vocabulary.resolve("Переводы"), None);
         assert!(!vocabulary.is_reviewed("Переводы"));
@@ -717,8 +673,6 @@ mod tests {
 
     #[test]
     fn an_alias_to_an_unknown_category_is_dropped() {
-        // The category table is the authority: a dangling alias must not
-        // make a label look reviewed.
         let vocabulary = Vocabulary::new([], [alias("Супермаркеты", "Продукты")]);
 
         assert_eq!(vocabulary.resolve("Супермаркеты"), None);
@@ -737,7 +691,6 @@ mod tests {
         assert_eq!(vocabulary.resolve("подписки"), Some("Подписки"));
         assert_eq!(vocabulary.categories(), ["Подписки"]);
         assert!(vocabulary.approve("  ").is_err());
-        // A second spelling of the same category does not replace the first.
         assert_eq!(
             vocabulary.approve("ПОДПИСКИ").expect("approvable").name(),
             "Подписки"
@@ -756,7 +709,6 @@ mod tests {
         assert_eq!(alias.category(), "Продукты");
         assert!(!alias.is_identity());
         assert_eq!(vocabulary.resolve("Супермаркеты"), Some("Продукты"));
-        // Renaming the label a second time moves it.
         let cafe = vocabulary.approve("Кафе").expect("approvable");
         vocabulary.alias("Супермаркеты", &cafe).expect("aliasable");
         assert_eq!(vocabulary.resolve("Супермаркеты"), Some("Кафе"));
@@ -769,12 +721,9 @@ mod tests {
 
         vocabulary.alias("Продукты", &food).expect("aliasable");
 
-        // A rule still naming the old category now resolves to the new one.
         assert_eq!(vocabulary.resolve("Продукты"), Some("Еда"));
     }
 
-    /// What a condition is asked about: a transaction with this description,
-    /// and nothing else worth naming.
     fn said(description: &str) -> Facts<'_> {
         Facts {
             description,
@@ -801,8 +750,6 @@ mod tests {
             "case is ignored"
         );
         assert!(!taxi.covers(&said("Grub Street")));
-        // The condition is what identifies the rule, and it is kept verbatim:
-        // case and spacing inside its quotes are part of what it means.
         assert_eq!(taxi.key(), r#"description like "Uber\*.*""#);
         assert_eq!(taxi.matches_by(), Matching::Condition);
         assert_eq!(Matching::Condition.as_str(), "condition");
@@ -829,13 +776,10 @@ mod tests {
         ]);
 
         assert_eq!(rules.len(), 3);
-        // The description named in full is the more specific decision.
         assert_eq!(
             rules.category_for(&said("uber*  eats-2210")),
             Some("Подарки")
         );
-        // Both conditions are one pattern and so equally strict; the wordier
-        // one is the tie-break.
         assert_eq!(
             rules.category_for(&said("Uber*TRIP-4821")),
             Some("Аренда")
@@ -847,8 +791,6 @@ mod tests {
         assert_eq!(rules.category_for(&said("MARKETPAY*FRESH")), None);
     }
 
-    /// The three rules of the case this ordering was written for: two ways of
-    /// being a Uber payment, and the bare name as the fallback under both.
     fn uber() -> [CategoryRule; 3] {
         [
             CategoryRule::condition(r#"description like "Uber\*.*""#, "Такси").expect("reads"),
@@ -865,7 +807,6 @@ mod tests {
         ]
     }
 
-    /// A Uber payment of `minor` in dong.
     fn uber_payment(minor: i64) -> Facts<'static> {
         Facts {
             description: "Uber* TRIP-4821",
@@ -884,7 +825,6 @@ mod tests {
             rules.category_for(&uber_payment(25_000_000)),
             Some("Доставка еды")
         );
-        // Neither a named amount nor above the bound: the bare name catches it.
         assert_eq!(rules.category_for(&uber_payment(300_000)), Some("Такси"));
     }
 
@@ -909,22 +849,18 @@ mod tests {
         let mut rules = RuleMap::new([fallback.clone(), bounded.clone(), named.clone()]);
         rules.insert(rule("Uber* EATS-2210", "Подарки"));
 
-        // Above the fallback: both stricter sentences, and the literal.
         let above_fallback = rules.outranking(&fallback);
         assert_eq!(above_fallback.len(), 3);
         assert!(above_fallback.contains(&named));
         assert!(above_fallback.contains(&bounded));
         assert!(above_fallback.iter().any(|above| !above.is_condition()));
 
-        // Above the bounded one: only the one naming amounts, and the literal.
         let above_bounded = rules.outranking(&bounded);
         assert!(above_bounded.contains(&named));
         assert!(!above_bounded.contains(&fallback));
         assert_eq!(above_bounded.len(), 2);
 
-        // Nothing is above the strictest sentence but the literal.
         assert_eq!(rules.outranking(&named).len(), 1);
-        // And nothing at all is above a rule naming one description.
         assert!(
             rules
                 .outranking(&rule("Uber* EATS-2210", "Подарки"))
@@ -941,7 +877,6 @@ mod tests {
 
         assert_eq!(rules.len(), 1, "replaced, not added");
         assert_eq!(rules.category_for(&said("Uber* TRI")), Some("Аренда"));
-        // A literal rule spelled like the condition is a rule of its own.
         rules.insert(rule(written, "Подарки"));
         assert_eq!(rules.len(), 2);
     }

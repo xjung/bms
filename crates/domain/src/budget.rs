@@ -195,9 +195,7 @@ impl CategoryGroup {
 /// Built once per read and asked many times, the way [`crate::Vocabulary`] is.
 #[derive(Debug, Clone, Default)]
 pub struct Grouping {
-    /// Folded category to the group's name as written.
     of: HashMap<String, String>,
-    /// Folded group to the group's name as written.
     names: HashMap<String, String>,
 }
 
@@ -367,12 +365,10 @@ mod tests {
     use super::*;
     use crate::money::Currency;
 
-    /// A currency for fixtures.
     fn currency(code: &str) -> Currency {
         Currency::new(code).expect("fixture currency is valid")
     }
 
-    /// `minor` of `code` planned for March.
     fn budget(group: &str, minor: i64, code: &str) -> Budget {
         Budget::new(
             Month::parse("2026-03").expect("a month"),
@@ -391,7 +387,6 @@ mod tests {
         assert_eq!(march.last_day(), date!(2026 - 03 - 31));
         assert_eq!(march.previous().to_string(), "2026-02");
         assert_eq!(march.next().to_string(), "2026-04");
-        // Over a year's edge, which is where a naive month number breaks.
         assert_eq!(
             Month::parse("2026-01")
                 .expect("a month")
@@ -403,7 +398,6 @@ mod tests {
             Month::parse("2026-12").expect("a month").next().to_string(),
             "2027-01"
         );
-        // February is as long as the year says.
         assert_eq!(
             Month::parse("2028-02").expect("a month").last_day(),
             date!(2028 - 02 - 29)
@@ -418,7 +412,6 @@ mod tests {
                 "{wrong} was accepted"
             );
         }
-        // A single-digit month is written with its zero, as the format says.
         assert_eq!(
             Month::parse("2026-3").expect("a month").to_string(),
             "2026-03"
@@ -446,7 +439,6 @@ mod tests {
         let month = Month::parse("2026-03").expect("a month");
         let rub = currency("RUB");
 
-        // A group that is mostly other people settling up runs the other way.
         let refunded = Budget::new(
             month,
             "Общие расходы",
@@ -483,8 +475,6 @@ mod tests {
 
     #[test]
     fn a_category_is_in_one_group_at_a_time() {
-        // Naming it again moves it rather than putting it in both: a payment
-        // counted twice is a total nobody can trust.
         let grouping = Grouping::new([
             CategoryGroup::new("Еда вне дома", "Кафе").expect("a membership"),
             CategoryGroup::new("Развлечения", "Кафе").expect("a membership"),

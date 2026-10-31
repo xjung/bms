@@ -21,11 +21,6 @@ pub const DEFAULT: Window = Window {
 /// stacking its columns.
 pub const SMALLEST: (f64, f64) = (720.0, 520.0);
 
-/// Largest a remembered size is believed.
-///
-/// Not a limit on windows — a window can be any size the person drags it to —
-/// but on what a *file* may claim. Four times a large monitor is past the point
-/// where the number came from anywhere real.
 const LARGEST: f64 = 16_000.0;
 
 /// A window's shape, in logical pixels.
@@ -77,8 +72,6 @@ pub fn parse(text: &str) -> Option<Window> {
     let mut figures = text.split_whitespace();
     let width: f64 = figures.next()?.parse().ok()?;
     let height: f64 = figures.next()?.parse().ok()?;
-    // A missing third figure is a file from before maximising was remembered,
-    // which is a perfectly good answer to the first two questions.
     let maximized = figures.next().is_some_and(|flag| flag == "1");
     if !width.is_finite() || !height.is_finite() {
         return None;
@@ -162,8 +155,6 @@ mod tests {
 
     #[test]
     fn a_window_too_small_to_use_is_brought_back_into_range() {
-        // A monitor that is gone, a file half written, a person who dragged it
-        // to nothing: whatever the reason, the window has to open usably.
         let tiny = parse("1 1 0").expect("two numbers are a shape");
         assert_eq!((tiny.width, tiny.height), SMALLEST);
 
@@ -190,7 +181,6 @@ mod tests {
         write(&path, &DEFAULT).expect("the folder above it is made");
 
         assert_eq!(read(&path), DEFAULT);
-        // And a path nobody wrote reads as the usual size.
         assert_eq!(read(&folder.join("nothing-here")), DEFAULT);
         let _ = fs::remove_dir_all(&folder);
     }

@@ -10,10 +10,6 @@ use crate::category::label_key;
 use crate::datetime;
 use crate::money::Money;
 
-/// Field separator used when hashing a transaction's identity.
-///
-/// ASCII unit separator cannot appear in statement text, so distinct field
-/// layouts can never hash to the same bytes (`"ab" + "c"` vs `"a" + "bc"`).
 const FIELD_SEPARATOR: u8 = 0x1f;
 
 /// Errors raised when building domain values from statement data.
@@ -195,7 +191,6 @@ impl FromStr for TransactionKind {
 pub struct Mcc(u16);
 
 impl Mcc {
-    /// Largest representable code; MCCs are four decimal digits.
     const MAX: u16 = 9999;
 
     /// Wrap a numeric category code.
@@ -235,7 +230,6 @@ impl Mcc {
 }
 
 impl fmt::Display for Mcc {
-    /// Pads to four digits, preserving codes such as `0742`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{:04}", self.0)
     }
@@ -612,7 +606,6 @@ impl TransactionBuilder {
         }
     }
 
-    /// Hash the immutable identity of the transaction being built.
     fn fingerprint(&self) -> Fingerprint {
         let mut hasher = blake3::Hasher::new();
         let mut field = |bytes: &[u8]| {
@@ -687,8 +680,6 @@ mod tests {
 
     #[test]
     fn fingerprint_separates_adjacent_fields() {
-        // Without a field separator `account = "ab"` + `card = "c"` would hash
-        // identically to `account = "a"` + `card = "bc"`.
         let left = builder()
             .account(Some("ab".to_owned()))
             .card(Some("c".to_owned()))
@@ -744,9 +735,6 @@ mod tests {
 
         assert!(!imported.is_manual(), "a parsed statement is not hand work");
         assert!(by_hand.is_manual());
-        // The same money on the same day from the same account is the same
-        // transaction however it was written down, so importing a statement
-        // that covers a row typed by hand still recognises it as a duplicate.
         assert_eq!(imported.fingerprint(), by_hand.fingerprint());
     }
 
@@ -758,8 +746,6 @@ mod tests {
         assert_eq!("BankB Bank".parse::<Source>(), Ok(Source::demo-bank()));
         assert!(Source::parsed().iter().all(Source::is_parsed));
 
-        // A bank with no parser is still a source: a row added by hand has to
-        // be able to say where it came from.
         let other = "  Вклад ".parse::<Source>().expect("a filled name");
         assert_eq!(other.as_str(), "вклад");
         assert!(!other.is_parsed());
@@ -768,16 +754,12 @@ mod tests {
 
     #[test]
     fn the_two_ways_of_failing_say_which_one_happened() {
-        // A source is an open label, so the only way to fail at naming one is
-        // to name nothing. There is no list of expected banks to recite.
         assert_eq!("   ".parse::<Source>(), Err(TransactionError::EmptySource));
         assert_eq!(
             TransactionError::EmptySource.to_string(),
             "a source needs a name"
         );
 
-        // A direction, on the other hand, is one of exactly two words, and
-        // saying which two is the whole use of the message.
         assert_eq!(
             "sideways".parse::<TransactionKind>(),
             Err(TransactionError::UnknownKind("sideways".to_owned()))

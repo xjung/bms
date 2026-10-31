@@ -150,16 +150,7 @@ impl ExchangeRate {
     }
 }
 
-/// Multiply minor units by `factor`, or report that the answer will not fit.
-///
-/// Both currencies are scaled by the same number of decimals, so the whole
-/// conversion is this one multiplication. The cast back is checked rather than
-/// saturating: a rate and an amount that between them overflow an `i64` mean
-/// something is wrong with the inputs, and a clamped total would be a lie
-/// presented as a figure.
 fn scale(minor: i64, factor: f64) -> Option<i64> {
-    // `i64::MAX` is not exactly representable as a `f64`, so the comparison is
-    // against the next power of two down, which is.
     const LIMIT: f64 = 9.223_372_036_854_775e18;
     #[expect(
         clippy::cast_precision_loss,
@@ -256,7 +247,6 @@ mod tests {
 
     use super::*;
 
-    /// The three currencies this database actually holds.
     fn currency(code: &str) -> Currency {
         Currency::new(code).expect("fixture currency is valid")
     }
@@ -267,14 +257,11 @@ mod tests {
         let vnd = currency("VND");
         let rate = ExchangeRate::new(eur, vnd, 29_389.64).expect("a positive rate");
 
-        // 250000.00 VND at 29389.64 to the euro is 8.5147... euros.
         let fare = Money::from_minor_units(-25_000_000, vnd);
         assert_eq!(
             rate.convert(fare),
             Some(Money::from_minor_units(-851, eur))
         );
-        // And the other way, which is the multiplication rather than the
-        // division.
         assert_eq!(
             rate.convert(Money::from_minor_units(100, eur)),
             Some(Money::from_minor_units(2_938_964, vnd))
@@ -333,7 +320,6 @@ mod tests {
         let mut table = RateTable::new(date!(2026 - 09 - 30), eur);
         table.insert(currency("VND"), 29_389.64).expect("positive");
         table.insert(currency("RUB"), 94.897_569).expect("positive");
-        // Every source quotes the base against itself; it is always one.
         table.insert(eur, 1.0).expect("positive");
 
         assert_eq!(table.len(), 2);

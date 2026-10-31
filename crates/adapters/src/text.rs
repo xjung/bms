@@ -8,25 +8,17 @@ use thiserror::Error;
 use time::macros::format_description;
 use time::{Date, PrimitiveDateTime, Time};
 
-/// UTF-8 byte order mark, which spreadsheet exports often prepend.
 const UTF8_BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 
-/// `DD.MM.YYYY` as printed in statements.
 const STATEMENT_DATE: &[time::format_description::BorrowedFormatItem<'static>] =
     format_description!("[day].[month].[year]");
 
-/// `DD/MM/YYYY`, which is how BankB writes the same date.
-///
-/// Day first either way: no statement this program reads puts the month in
-/// front, so the two forms cannot be confused for one another.
 const STATEMENT_DATE_SLASHED: &[time::format_description::BorrowedFormatItem<'static>] =
     format_description!("[day]/[month]/[year]");
 
-/// `HH:MM:SS` as printed in statements.
 const STATEMENT_TIME: &[time::format_description::BorrowedFormatItem<'static>] =
     format_description!("[hour]:[minute]:[second]");
 
-/// `HH:MM`, for statements that omit seconds.
 const STATEMENT_TIME_SHORT: &[time::format_description::BorrowedFormatItem<'static>] =
     format_description!("[hour]:[minute]");
 
@@ -51,8 +43,6 @@ pub fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, ParseError> {
     }
     match std::str::from_utf8(bytes) {
         Ok(text) => Ok(Cow::Borrowed(text)),
-        // Windows-1251 has no invalid byte sequences, so this cannot fail; it
-        // is the only legacy encoding these banks emit.
         Err(_) => Ok(Cow::Owned(
             encoding_rs::WINDOWS_1251.decode(bytes).0.into_owned(),
         )),
@@ -118,7 +108,6 @@ mod tests {
 
     #[test]
     fn falls_back_to_windows_1251() {
-        // `Имя` encoded in Windows-1251 is not valid UTF-8.
         let bytes = [0xc8, 0xec, 0xff];
         assert_eq!(decode(&bytes).expect("cp1251 always decodes"), "Имя");
     }
@@ -143,7 +132,6 @@ mod tests {
             parse_datetime("30.06.2026"),
             Ok(datetime!(2026-06-30 0:00:00))
         );
-        // BankB writes the same thing with slashes, day first either way.
         assert_eq!(
             parse_datetime("21/09/2026 15:33:23"),
             Ok(datetime!(2026-08-21 15:33:23))

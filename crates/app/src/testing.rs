@@ -18,7 +18,6 @@ use crate::ports::{
     SummaryRow, TransactionQuery, TransactionRepository,
 };
 
-/// Lock a test double's state.
 fn lock<T>(cell: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     cell.lock()
         .expect("test doubles are single threaded and never poisoned")
@@ -53,11 +52,6 @@ pub fn dated_transaction(
 #[derive(Default)]
 pub struct FakeTransactionRepository {
     stored: Mutex<Vec<Transaction>>,
-    /// Which group each category is in, folded key to group name.
-    ///
-    /// The real store reads this from `category_groups`; here it is seeded by
-    /// a test, because summarising by group has to resolve it somehow and the
-    /// port offers one method, not two.
     grouping: Mutex<HashMap<String, String>>,
 }
 
@@ -115,12 +109,6 @@ impl TransactionRepository for FakeTransactionRepository {
         Ok(self.stored())
     }
 
-    /// Group the stored rows the way the database would.
-    ///
-    /// Only the period and the grouping are honoured, which is all any use
-    /// case tested against this double asks for; the rest of a
-    /// [`TransactionQuery`] is the store's own business and is covered
-    /// against real SQLite.
     fn summarize(&self, query: &SummaryQuery) -> Result<Vec<SummaryRow>, RepositoryError> {
         let mut rows: Vec<SummaryRow> = Vec::new();
         for transaction in lock(&self.stored).iter() {
@@ -207,11 +195,6 @@ impl TransactionRepository for FakeTransactionRepository {
         ))
     }
 
-    /// The same question [`Self::recategorize`] answers, without the write.
-    ///
-    /// Deliberately the same predicate, written the same way round: if these
-    /// two ever disagree, a preview is promising something the save will not
-    /// do, which is the one thing a preview must not do.
     fn matching(
         &self,
         rule: &CategoryRule,
@@ -341,7 +324,6 @@ impl TransactionRepository for FakeTransactionRepository {
 }
 
 impl FakeTransactionRepository {
-    /// Set `category` on every stored transaction `matches` selects.
     fn rewrite(&self, matches: impl Fn(&Transaction) -> bool, category: &str) -> usize {
         let mut updated = 0;
         for transaction in lock(&self.stored).iter_mut() {
@@ -434,7 +416,6 @@ impl CategoryVocabularyRepository for FakeVocabulary {
         categories.retain(|kept| kept.key() != key);
         let removed = categories.len() != before;
         drop(categories);
-        // The aliases go with it, as the foreign key does in SQLite.
         lock(&self.aliases).retain(|alias| label_key(alias.category()) != key);
         Ok(removed)
     }
@@ -546,7 +527,6 @@ impl ExchangeRateRepository for FakeRates {
         let held = lock(&self.held);
         let mut nearest: Option<(ExchangeRate, Date)> = None;
         for &(day, stored_base, stored_quote, units) in held.iter() {
-            // Either direction answers: a rate is a rate read backwards.
             let rate = if (stored_base, stored_quote) == (base, quote) {
                 ExchangeRate::new(base, quote, units)
             } else if (stored_base, stored_quote) == (quote, base) {
@@ -567,7 +547,6 @@ impl ExchangeRateRepository for FakeRates {
     }
 }
 
-/// How many days apart two days are, in either direction.
 fn gap(left: Date, right: Date) -> i64 {
     (left - right).whole_days().abs()
 }
@@ -576,7 +555,6 @@ fn gap(left: Date, right: Date) -> i64 {
 #[derive(Debug, Default)]
 pub struct FakeBudgets {
     held: Mutex<Vec<Budget>>,
-    /// What each month is expected to bring in, by month.
     expected: Mutex<HashMap<String, Money>>,
 }
 
@@ -627,8 +605,6 @@ impl BudgetRepository for FakeBudgets {
                 .iter()
                 .position(|kept| kept.month() == under.month() && kept.key() == under.key());
             match existing {
-                // Two plans for one month are added: the spending is being
-                // added too.
                 Some(at) => {
                     held[at] = held[at].plus(&under).ok_or_else(|| {
                         RepositoryError::Corrupt(format!(
@@ -670,7 +646,6 @@ impl CategoryGroupRepository for FakeGroups {
 
     fn assign(&self, member: &CategoryGroup) -> Result<(), RepositoryError> {
         let mut held = lock(&self.held);
-        // One category, one group: assigning it again moves it.
         held.retain(|kept| kept.category_key() != member.category_key());
         held.push(member.clone());
         Ok(())
@@ -719,7 +694,6 @@ impl CategoryGroupRepository for FakeGroups {
             }
             let group = held[at].group().to_owned();
             held.remove(at);
-            // A merge leaves one membership where there were two.
             held.retain(|kept| kept.category_key() != to);
             held.push(
                 CategoryGroup::new(&group, alias.category())
@@ -758,11 +732,8 @@ impl SettingsRepository for FakeSettings {
 #[derive(Debug)]
 pub struct FakeRateSource {
     site: String,
-    /// The days this source has rates for; every other day is a gap.
     has: Vec<Date>,
-    /// Days it was asked about, in order.
     asked: Mutex<Vec<Date>>,
-    /// Quotes it was asked for, as of the last call.
     wanted: Mutex<Vec<Currency>>,
 }
 
@@ -810,8 +781,6 @@ impl RateSource for FakeRateSource {
                 day: on.to_string(),
             });
         }
-        // Whatever was asked for, at a rate that is the same every day: these
-        // tests are about which days and which currencies, not about figures.
         let mut table = RateTable::new(on, base);
         for quote in quotes {
             let units = match quote.as_str() {

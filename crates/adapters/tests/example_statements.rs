@@ -1,5 +1,3 @@
-//! Parser tests against the real export samples in `data_examples/`.
-
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -10,14 +8,12 @@ use bms_app::{StatementParser, StatementReader};
 use bms_domain::{Mcc, Transaction, TransactionKind};
 use time::macros::datetime;
 
-/// Path of a sample export shipped with the repository.
 fn example(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../data_examples")
         .join(name)
 }
 
-/// Read and parse a sample export with `parser`.
 fn parse(name: &str, parser: &dyn StatementParser) -> bms_app::ParsedStatement {
     let bytes = FileStatementReader::new()
         .read(&example(name))
@@ -36,7 +32,6 @@ fn sample_sample_yields_every_row() {
     );
     assert_eq!(statement.transactions.len(), 6);
 
-    // Rows are kept in file order: newest operation first in this export.
     let newest = &statement.transactions[0];
     assert_eq!(newest.occurred_at(), datetime!(2026-09-08 12:50:11));
     assert_eq!(newest.account(), Some("Копилка"));
@@ -44,14 +39,11 @@ fn sample_sample_yields_every_row() {
     assert_eq!(newest.amount().to_string(), "40000.00 RUB");
     assert_eq!(newest.description(), "Между своими счетами");
     assert_eq!(newest.category(), Some("Переводы"));
-    // A transfer between the owner's own accounts: real money movement, but
-    // not spending, and the export says so.
     assert!(!newest.include_in_analytics());
 
     let salary = &statement.transactions[2];
     assert_eq!(salary.amount().to_string(), "35000.00 RUB");
     assert_eq!(salary.kind(), TransactionKind::Income);
-    // The quoted company name survives CSV escaping intact.
     assert_eq!(
         salary.description(),
         "Пополнение. Зарплата. ООО \"ПРИМЕР СОФТ\""
@@ -67,12 +59,10 @@ fn sample_sample_yields_every_row() {
         "BankT reports no operation type"
     );
 
-    // Row 6 is a transfer whose payment message names the real category.
     let transfer = &statement.transactions[5];
     assert_eq!(transfer.description(), "Ольга П. (Кафе)");
     assert_eq!(transfer.category(), Some("Кафе"));
 
-    // Every row is in the account currency, so no original amount is kept.
     assert!(
         statement
             .transactions
@@ -85,10 +75,6 @@ fn sample_sample_yields_every_row() {
 fn demo_sample_yields_every_settled_row() {
     let statement = parse("card_initial.csv", &CardCsvParser::new());
 
-    // A quarter of statement: every row the bank had settled when it was
-    // taken, and ten it had not. The scrambled PDF text this used to be read
-    // from also lost eight records to page breaks; a table loses none, which
-    // is why the conversion moved out of here.
     assert_eq!(statement.transactions.len(), 140);
     assert_eq!(statement.skipped.len(), 10);
     assert!(
@@ -100,7 +86,6 @@ fn demo_sample_yields_every_settled_row() {
         statement.skipped
     );
 
-    // Records are kept in file order: oldest first in this export.
     let capitalisation = &statement.transactions[0];
     assert_eq!(capitalisation.occurred_at(), datetime!(2026-06-30 9:21:45));
     assert_eq!(capitalisation.description(), "Капитализация по вкладу");
@@ -115,16 +100,11 @@ fn demo_sample_yields_every_settled_row() {
     assert_eq!(incoming.amount().to_string(), "50.00 EUR");
     assert_eq!(incoming.kind(), TransactionKind::Income);
     assert_eq!(incoming.description(), "BANK P2P TRANSFER");
-    // The export carries no category: the column headed `МСС категория` holds
-    // a merchant code, and the bank's operation type is kept as a hint for the
-    // learned map to answer later.
     assert_eq!(incoming.operation_type(), Some("Зачисление на счет"));
     assert_eq!(incoming.category(), None);
     assert_eq!(incoming.city(), Some("REGION NORTH"));
     assert_eq!(incoming.mcc().map(Mcc::get), Some(6012));
 
-    // The Vietnamese payments were made in dong and settled in euro; both
-    // amounts are kept, and both carry the statement's minus.
     let foreign = find(&statement, "MARKETPAY*FRESH");
     assert_eq!(foreign.occurred_at(), datetime!(2026-07-19 10:15:00));
     assert_eq!(foreign.amount().to_string(), "-20.00 EUR");
@@ -136,8 +116,6 @@ fn demo_sample_yields_every_settled_row() {
     assert_eq!(foreign.city(), Some("SOME CITY"));
     assert_eq!(foreign.mcc().map(Mcc::get), Some(9399));
 
-    // Every row kept has a booking date, because having one is what being
-    // kept means.
     assert!(
         statement
             .transactions
@@ -146,8 +124,6 @@ fn demo_sample_yields_every_settled_row() {
             .all(|row| row.booked_at().is_some() || row.description() == "Капитализация по вкладу")
     );
 
-    // Two records differing only in their timestamps keep distinct
-    // fingerprints, so a re-import stores neither of them twice.
     let fingerprints: HashSet<String> = statement
         .transactions
         .iter()
@@ -164,9 +140,6 @@ fn a_pending_row_arrives_with_the_statement_that_settles_it() {
     assert_eq!(later.transactions.len(), 131);
     assert_eq!(later.skipped.len(), 4, "this one ends mid-week too");
 
-    // The two statements overlap by a month, and every settled row in the
-    // overlap is the same transaction in both: same execution time, same
-    // description, same amounts. Importing both stores each once.
     let earlier: HashSet<String> = first
         .transactions
         .iter()
@@ -182,9 +155,6 @@ fn a_pending_row_arrives_with_the_statement_that_settles_it() {
         "the statements overlap by a month; only {shared} rows matched"
     );
 
-    // And the payment the first statement caught mid-flight is in the second,
-    // under the time the bank settled on — which is not the time it first
-    // reported, and is exactly why the pending row was not imported.
     let settled = later
         .transactions
         .iter()
@@ -211,8 +181,6 @@ fn bank-s_workbooks_take_their_sign_from_the_operation_type() {
     assert_eq!(income.transactions.len(), 11);
     assert_eq!(outcome.transactions.len(), 10);
 
-    // BankS writes every amount unsigned and says which way it went in a
-    // column of its own, so the two workbooks are told apart by that alone.
     assert!(
         income
             .transactions
@@ -230,13 +198,10 @@ fn bank-s_workbooks_take_their_sign_from_the_operation_type() {
     assert_eq!(first.occurred_at(), datetime!(2026-03-30 13:39:00));
     assert_eq!(first.amount().to_string(), "3000.00 RUB");
     assert_eq!(first.description(), "Светлана Михайловна К.");
-    // Unlike BankA, BankS supplies a category of its own.
     assert_eq!(first.category(), Some("Переводы от людей"));
     assert_eq!(first.card(), Some("**** 1620"));
     assert_eq!(first.original_amount(), None, "roubles twice is once");
 
-    // `мая` is the one month with no full stop, being a genitive rather than
-    // an abbreviation; `сент.` is the one with four letters.
     let may = &income.transactions[1];
     assert_eq!(may.occurred_at(), datetime!(2026-05-04 13:00:00));
     let september = outcome
@@ -246,8 +211,6 @@ fn bank-s_workbooks_take_their_sign_from_the_operation_type() {
         .expect("the workbook has a September payment");
     assert_eq!(september.amount().to_string(), "-40250.00 RUB");
 
-    // The two workbooks are one bank, and a row from either is the same
-    // source — which is what lets both be imported with `--source bank-s`.
     assert_eq!(first.source(), &bms_domain::Source::bank-s());
     assert_eq!(september.source(), &bms_domain::Source::bank-s());
 }
@@ -259,10 +222,6 @@ fn the_demo-bank_statement_yields_every_numbered_row() {
     assert!(statement.skipped.is_empty(), "{:?}", statement.skipped);
     assert_eq!(statement.transactions.len(), 52);
 
-    // The statement adds its own rows up at the bottom, so the parse can be
-    // checked against the bank's arithmetic rather than against itself: a
-    // row read with the wrong sign, or a totals line read as a transaction,
-    // would show up here and nowhere else.
     let (debit, credit): (i64, i64) = statement
         .transactions
         .iter()
@@ -277,7 +236,6 @@ fn the_demo-bank_statement_yields_every_numbered_row() {
     assert_eq!(debit, 69_714_918 * 100, "the sheet's own Total Amount");
     assert_eq!(credit, 84_479_721 * 100);
 
-    // The letterhead names the currency once; the rows never repeat it.
     assert!(
         statement
             .transactions
@@ -290,8 +248,6 @@ fn the_demo-bank_statement_yields_every_numbered_row() {
             .iter()
             .all(|row| row.source() == &bms_domain::Source::demo-bank())
     );
-    // BankB supplies no category of its own, so every row arrives for the
-    // import to ask about.
     assert!(
         statement
             .transactions
@@ -306,8 +262,6 @@ fn the_demo-bank_statement_yields_every_numbered_row() {
     assert_eq!(first.description(), "IVANOV IVAN");
     assert_eq!(first.operation_type(), Some("DD"));
 
-    // The counterparty is the description, so paying the same person twice
-    // is one description and one rule covers it.
     assert_eq!(
         statement
             .transactions
@@ -317,9 +271,6 @@ fn the_demo-bank_statement_yields_every_numbered_row() {
         5
     );
 
-    // A card payment has no counterparty, so it arrives as the narrative —
-    // which carries the time of the purchase and so never repeats. These are
-    // the rows a condition rule is for.
     let card = find(
         &statement,
         "Retail-000001******6076-510002-2026-08-30 22:24:37-ANTHROPIC* CLAUDE SUB",
@@ -327,8 +278,6 @@ fn the_demo-bank_statement_yields_every_numbered_row() {
     assert_eq!(card.amount().to_string(), "-500000.00 VND");
     assert_eq!(card.kind(), TransactionKind::Expense);
 
-    // The opening balance above the rows and the totals below them are
-    // labelled rather than numbered, and are not transactions.
     assert!(
         !statement
             .transactions
@@ -348,12 +297,9 @@ fn a_demo-bank_statement_still_under_its_password_says_so() {
         .parse(&bytes)
         .expect_err("the bank ships these encrypted");
 
-    // The file as BankB sends it. The message has to name the remedy, because
-    // a zip reader's complaint about it names nothing a person can act on.
     assert!(error.to_string().contains("password protected"), "{error}");
 }
 
-/// The first transaction with this description, for a spot check.
 fn find<'a>(statement: &'a bms_app::ParsedStatement, description: &str) -> &'a Transaction {
     statement
         .transactions

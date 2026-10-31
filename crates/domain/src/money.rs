@@ -16,10 +16,8 @@ use thiserror::Error;
 /// single scale keeps amounts comparable without per-currency tables.
 pub const SCALE: u32 = 2;
 
-/// Minor units contained in one major unit (100 for `SCALE == 2`).
 const MINOR_PER_MAJOR: i64 = 10_i64.pow(SCALE);
 
-/// Characters banks use as digit-group separators, all of which are ignored.
 const GROUP_SEPARATORS: [char; 5] = [' ', '\u{a0}', '\u{202f}', '\u{2009}', '\''];
 
 /// Errors produced while parsing money or currency text.
@@ -79,8 +77,6 @@ impl Currency {
     /// The upper-case three letter code.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        // SAFETY-free alternative to `from_utf8_unchecked`: the constructor only
-        // ever stores ASCII, so this conversion cannot fail.
         std::str::from_utf8(&self.0).expect("currency codes are validated ASCII")
     }
 }
@@ -188,20 +184,6 @@ impl Money {
 }
 
 impl fmt::Display for Money {
-    /// Renders as `-20.00 EUR`, keeping the sign on the major part.
-    ///
-    /// The alternate form `{:#}` omits the currency, for tables that carry it
-    /// in a column of their own.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use bms_domain::{Currency, Money};
-    /// let money = Money::from_minor_units(-2000, Currency::new("EUR")?);
-    /// assert_eq!(format!("{money}"), "-20.00 EUR");
-    /// assert_eq!(format!("{money:#}"), "-20.00");
-    /// # Ok::<(), bms_domain::MoneyError>(())
-    /// ```
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let sign = if self.minor_units < 0 { "-" } else { "" };
         let magnitude = self.minor_units.unsigned_abs();
@@ -215,30 +197,21 @@ impl fmt::Display for Money {
     }
 }
 
-/// Parse a bank-formatted decimal into signed minor units.
-///
-/// # Errors
-///
-/// See [`MoneyError`]; the input must be a signed decimal number using `,` or
-/// `.` as decimal separator and at most [`SCALE`] fractional digits.
 pub(crate) fn parse_minor_units(amount: &str) -> Result<i64, MoneyError> {
     let trimmed = amount.trim();
     if trimmed.is_empty() {
         return Err(MoneyError::EmptyAmount);
     }
 
-    // Strip the sign first so the remainder is a plain unsigned number.
     let (negative, digits) = match trimmed.as_bytes()[0] {
         b'-' => (true, &trimmed[1..]),
         b'+' => (false, &trimmed[1..]),
         _ => match trimmed.strip_prefix('\u{2212}') {
-            // U+2212 MINUS SIGN appears in PDF-extracted statements.
             Some(rest) => (true, rest),
             None => (false, trimmed),
         },
     };
 
-    // Drop digit-group separators; what remains is digits plus decimal marks.
     let compact: String = digits
         .chars()
         .filter(|c| !GROUP_SEPARATORS.contains(c))
@@ -247,8 +220,6 @@ pub(crate) fn parse_minor_units(amount: &str) -> Result<i64, MoneyError> {
         return Err(MoneyError::EmptyAmount);
     }
 
-    // The trailing separator is decimal only when 1-2 digits follow it; three
-    // digits mean it grouped thousands (`1.234`), anything else is malformed.
     let (major_text, minor_text) = match compact.rfind([',', '.']) {
         Some(index) => {
             let (head, tail) = compact.split_at(index);
@@ -265,7 +236,6 @@ pub(crate) fn parse_minor_units(amount: &str) -> Result<i64, MoneyError> {
 
     let major = fold_digits(major_text, amount)?;
     let minor = fold_digits(minor_text, amount)?;
-    // `10^(SCALE - len)` promotes a single decimal digit (`,5`) to hundredths.
     let scaled_minor = minor * 10_i64.pow(SCALE - minor_text.len() as u32);
 
     let total = major
@@ -275,12 +245,6 @@ pub(crate) fn parse_minor_units(amount: &str) -> Result<i64, MoneyError> {
     Ok(if negative { -total } else { total })
 }
 
-/// Accumulate ASCII digits into an `i64`, ignoring remaining decimal marks.
-///
-/// # Errors
-///
-/// Returns [`MoneyError::InvalidAmount`] on a non-digit character and
-/// [`MoneyError::Overflow`] if the digits exceed `i64`.
 fn fold_digits(text: &str, original: &str) -> Result<i64, MoneyError> {
     text.bytes()
         .filter(|byte| !matches!(byte, b',' | b'.'))

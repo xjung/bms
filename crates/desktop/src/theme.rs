@@ -105,7 +105,6 @@ mod tests {
         for rubbish in ["", "   ", "Dark", "midnight", "theme:dark", "0"] {
             assert_eq!(parse(rubbish), None, "{rubbish:?} is not a theme");
         }
-        // Written with a newline, and read back through whitespace.
         assert_eq!(parse("dark\n"), Some(Theme::Dark));
         assert_eq!(parse("  light  "), Some(Theme::Light));
     }
@@ -114,7 +113,6 @@ mod tests {
     fn the_page_is_heard_only_when_it_says_something_known() {
         assert_eq!(announced("theme:dark"), Some(Theme::Dark));
         assert_eq!(announced("theme:system"), Some(Theme::System));
-        // A page from a later version, talking about something else.
         assert_eq!(announced("zoom:1.25"), None);
         assert_eq!(announced("theme:sepia"), None);
         assert_eq!(announced("dark"), None);

@@ -147,8 +147,6 @@ impl<'a> LoadRates<'a> {
         if to < from {
             return Err(RatesError::Backwards);
         }
-        // The base is not a quote of itself, so a reading against one other
-        // currency is still a reading; it is the *choice* that must name two.
         if quotes.len() < FEWEST_CURRENCIES {
             return Err(RatesError::TooFewCurrencies {
                 named: quotes.len(),
@@ -178,9 +176,6 @@ impl<'a> LoadRates<'a> {
                     load.days += 1;
                 }
                 Err(RateSourceError::NoSuchDay { .. }) => load.skipped += 1,
-                // A site that cannot be reached will not be reachable for the
-                // next fifty weeks either, and the days already read are
-                // stored and kept.
                 Err(other) => return Err(other.into()),
             }
         }
@@ -188,17 +183,6 @@ impl<'a> LoadRates<'a> {
     }
 }
 
-/// The days of `from..=to` worth asking about: each week's end, and the last
-/// day of the period.
-///
-/// Sunday, because the calendar this program draws starts its weeks on
-/// Monday. A period's final day is read whatever weekday it falls on, and is
-/// not read twice when it is itself a Sunday.
-///
-/// # Errors
-///
-/// Returns [`RatesError::TooLong`] once the period needs more readings than
-/// [`MOST_READINGS`], which also bounds the walking this does.
 fn readings(from: Date, to: Date) -> Result<Vec<Date>, RatesError> {
     let mut days = Vec::new();
     let mut day = from;
@@ -212,8 +196,6 @@ fn readings(from: Date, to: Date) -> Result<Vec<Date>, RatesError> {
                 });
             }
         }
-        // A date that cannot be stepped past is the end of the calendar, and
-        // `to` is behind us by then.
         day = day.next_day().ok_or(RatesError::Backwards)?;
     }
     days.push(to);
@@ -297,9 +279,6 @@ impl<'a> ApproximateTotal<'a> {
         let Some(code) = settings.setting(MAIN_CURRENCY)? else {
             return Ok(None);
         };
-        // A code stored by an older build, or edited by hand, is not worth an
-        // error on every report: it is a setting, and the remedy is to choose
-        // again.
         Ok(Currency::new(&code).ok())
     }
 
@@ -321,15 +300,11 @@ impl<'a> ApproximateTotal<'a> {
         let mut income = 0_i64;
         let mut expense = 0_i64;
         let mut missing = Vec::new();
-        // The day of the rate actually used, which is the furthest from `on`
-        // of the ones used: a total is only as current as its stalest part.
         let mut used: Option<Date> = None;
         let mut converted = false;
 
         for total in totals {
             let rate = if total.currency == currency {
-                // The report currency needs no rate, and asking for one would
-                // find none: a rate against itself is not stored.
                 None
             } else {
                 match self.rates.rate_near(currency, total.currency, on)? {
@@ -362,8 +337,6 @@ impl<'a> ApproximateTotal<'a> {
             income: Money::from_minor_units(income, currency),
             expense: Money::from_minor_units(expense, currency),
             net: Money::from_minor_units(income - expense, currency),
-            // Every converted row had a rate, so `used` is set unless the only
-            // rows were in the report currency itself, where `on` is exact.
             on: used.unwrap_or(on),
             missing,
         }))
@@ -393,8 +366,6 @@ impl<'a> ApproximateTotal<'a> {
         currency: Currency,
         on: Date,
     ) -> Result<Vec<ApproximateRow>, RepositoryError> {
-        // One lookup per currency rather than one per row: a report of two
-        // hundred categories in three currencies asks three questions.
         let mut rates: HashMap<Currency, Conversion> = HashMap::new();
         let mut combined: Vec<ApproximateRow> = Vec::new();
 
@@ -403,7 +374,6 @@ impl<'a> ApproximateTotal<'a> {
                 Some(held) => *held,
                 None => {
                     let found = if row.currency == currency {
-                        // A rate against itself is not stored, and not needed.
                         Conversion::Direct
                     } else {
                         match self.rates.rate_near(currency, row.currency, on)? {
@@ -441,8 +411,6 @@ impl<'a> ApproximateTotal<'a> {
                 currency,
             );
         }
-        // A group nothing converted carries no figure worth ranking, so it
-        // sorts on its name alone wherever the others put it.
         match report.group_by {
             SummaryDimension::Month => combined.sort_by(|a, b| a.group.cmp(&b.group)),
             SummaryDimension::Category | SummaryDimension::Group | SummaryDimension::Source => {
@@ -458,23 +426,14 @@ impl<'a> ApproximateTotal<'a> {
     }
 }
 
-/// What turning one of a report's currencies into the main one takes.
-///
-/// Three outcomes, not two: "it is already the main currency" and "no stored
-/// rate relates the two" both have no rate to show, and treating them alike
-/// would silently total a currency nothing could convert.
 #[derive(Debug, Clone, Copy)]
 enum Conversion {
-    /// The row is already in the main currency.
     Direct,
-    /// Multiply by this.
     At(ExchangeRate),
-    /// Nothing stored relates the two currencies.
     Impossible,
 }
 
 impl Conversion {
-    /// The rate to multiply by, in the form [`convert_both`] takes it.
     const fn rate(self) -> Option<ExchangeRate> {
         match self {
             Self::At(rate) => Some(rate),
@@ -483,12 +442,6 @@ impl Conversion {
     }
 }
 
-/// Note that `row`'s currency could not be converted, against its group.
-///
-/// The group still appears: a reader looking for "eating out" must find it,
-/// and finding it short of a currency it names is the honest answer. The
-/// figures stay in `into`, because they are what the group came to in the
-/// currencies that *did* convert.
 fn missing_in(combined: &mut Vec<ApproximateRow>, row: &SummaryRow, into: Currency) {
     let at = find_or_push(combined, &row.group, into);
     if !combined[at].missing.contains(&row.currency) {
@@ -496,7 +449,6 @@ fn missing_in(combined: &mut Vec<ApproximateRow>, row: &SummaryRow, into: Curren
     }
 }
 
-/// Where `group` sits in `combined`, appending an empty one if it is new.
 fn find_or_push(combined: &mut Vec<ApproximateRow>, group: &str, currency: Currency) -> usize {
     if let Some(at) = combined.iter().position(|row| row.group == group) {
         return at;
@@ -512,10 +464,6 @@ fn find_or_push(combined: &mut Vec<ApproximateRow>, group: &str, currency: Curre
     combined.len() - 1
 }
 
-/// Convert both halves of a total, or report that neither can be.
-///
-/// Both or neither: half a group converted would be an income without its
-/// expenses, which reads as a profit.
 fn convert_both(
     total: &SummaryRow,
     rate: Option<ExchangeRate>,
@@ -530,7 +478,6 @@ fn convert_both(
     .filter(|(income, expense)| income.currency() == into && expense.currency() == into)
 }
 
-/// How many days apart two days are, in either direction.
 fn distance(left: Date, right: Date) -> i64 {
     (left - right).whole_days().abs()
 }
@@ -543,12 +490,10 @@ mod tests {
     use super::*;
     use crate::testing::{FakeRateSource, FakeRates, FakeSettings};
 
-    /// A currency for fixtures.
     fn currency(code: &str) -> Currency {
         Currency::new(code).expect("fixture currency is valid")
     }
 
-    /// A per-currency total, as `summarize` produces one.
     fn total(code: &str, income_minor: i64, expense_minor: i64) -> SummaryRow {
         SummaryRow {
             group: "total".to_owned(),
@@ -559,7 +504,6 @@ mod tests {
         }
     }
 
-    /// A rate store holding the euro rates of one day.
     fn stored(day: Date) -> FakeRates {
         let store = FakeRates::default();
         let mut table = RateTable::new(day, currency("EUR"));
@@ -569,12 +513,10 @@ mod tests {
         store
     }
 
-    /// The three currencies a reading is asked for in these tests.
     fn three() -> Vec<Currency> {
         vec![currency("EUR"), currency("RUB"), currency("VND")]
     }
 
-    /// Every day from `from` to `to`, which is what a source has rates for.
     fn every_day(from: Date, to: Date) -> Vec<Date> {
         let mut days = Vec::new();
         let mut day = from;
@@ -588,8 +530,6 @@ mod tests {
     #[test]
     fn a_period_is_read_once_a_week_and_again_on_its_last_day() {
         let rates = FakeRates::default();
-        // 1 September 2026 is a Tuesday; the Sundays are the 6th, 13th, 20th
-        // and 27th, and the period ends on a Wednesday.
         let days = every_day(date!(2026 - 09 - 01), date!(2026 - 09 - 30));
         let source = FakeRateSource::new("example.test", days);
         let load = LoadRates::new(&source, &rates);
@@ -619,7 +559,6 @@ mod tests {
         assert_eq!(report.skipped, 0);
         assert_eq!(report.from, date!(2026 - 09 - 01));
         assert_eq!(report.to, date!(2026 - 09 - 30));
-        // Two rates a reading: the base is not a quote of itself.
         assert_eq!(report.stored, 10);
         assert_eq!(
             source.wanted(),
@@ -694,7 +633,6 @@ mod tests {
     #[test]
     fn a_day_the_site_has_nothing_for_is_counted_rather_than_fatal() {
         let rates = FakeRates::default();
-        // The site is missing the middle Sunday of the three weeks read.
         let source = FakeRateSource::new(
             "example.test",
             [date!(2026 - 09 - 06), date!(2026 - 09 - 20)],
@@ -733,8 +671,6 @@ mod tests {
         let source = FakeRateSource::new("example.test", []);
         let load = LoadRates::new(&source, &rates);
 
-        // Six years is over three hundred weeks, and so over three hundred
-        // requests to somebody else's free service.
         let error = load
             .run(
                 currency("EUR"),
@@ -803,9 +739,7 @@ mod tests {
         assert_eq!(approximate.currency, currency("EUR"));
         assert!(approximate.missing.is_empty());
         assert_eq!(approximate.on, date!(2026 - 09 - 30));
-        // 1469.09 EUR + 0 VND + 3728.51 RUB at 94.897569 = 1469.09 + 39.29.
         assert_eq!(approximate.income.minor_units(), 146_909 + 3688);
-        // 681.23 EUR + 250000.00 VND at 29389.64 + 600.00 RUB.
         assert_eq!(approximate.expense.minor_units(), 68_123 + 851 + 659);
         assert_eq!(
             approximate.net.minor_units(),
@@ -846,7 +780,6 @@ mod tests {
 
     #[test]
     fn the_nearest_day_is_used_and_reported_as_the_day_it_is() {
-        // Rates read a week before the period ends, and none since.
         let rates = stored(date!(2026 - 09 - 23));
         let totals = [total("VND", 0, 25_000_000)];
 
@@ -864,7 +797,6 @@ mod tests {
 
     #[test]
     fn the_stalest_rate_used_is_the_one_the_total_is_dated_by() {
-        // Two days stored, and a currency only the older one covers.
         let rates = stored(date!(2026 - 09 - 23));
         let mut later = RateTable::new(date!(2026 - 09 - 30), currency("EUR"));
         later.insert(currency("VND"), 29_000.0).expect("positive");
@@ -896,14 +828,12 @@ mod tests {
             Some(currency("EUR")),
             "a code is a code whatever case it was typed in"
         );
-        // Nonsense in the setting is not worth failing every report over.
         settings
             .set_setting(MAIN_CURRENCY, Some("not a currency"))
             .expect("storable");
         assert_eq!(ApproximateTotal::chosen(&settings).expect("readable"), None);
     }
 
-    /// One of a report's rows, which is a group in one currency.
     fn row(group: &str, code: &str, income_minor: i64, expense_minor: i64) -> SummaryRow {
         SummaryRow {
             group: group.to_owned(),
@@ -914,8 +844,6 @@ mod tests {
         }
     }
 
-    /// A report of `rows`, grouped by `group_by`, with no totals: `rows` is
-    /// all these tests read.
     fn report(group_by: SummaryDimension, rows: Vec<SummaryRow>) -> SummaryReport {
         SummaryReport {
             group_by,
@@ -924,8 +852,6 @@ mod tests {
         }
     }
 
-    /// The whole point of the converted table: a category bought in two
-    /// currencies is two rows nobody can add up, and one row here.
     #[test]
     fn a_groups_currencies_are_added_together_in_the_one_table_that_can() {
         let day = date!(2026 - 09 - 30);
@@ -960,9 +886,6 @@ mod tests {
         );
     }
 
-    /// Dearest first, because a reader of a report wants to know where the
-    /// money went; the per-currency tables order that way and the combined
-    /// one must not disagree with them.
     #[test]
     fn the_converted_table_leads_with_the_dearest_group() {
         let day = date!(2026 - 09 - 30);
@@ -984,7 +907,6 @@ mod tests {
         assert_eq!(order, ["Квартира", "Еда", "Мелочи"]);
     }
 
-    /// Months read as months, whatever they cost.
     #[test]
     fn a_report_by_month_stays_chronological_when_converted() {
         let day = date!(2026 - 09 - 30);
@@ -1006,8 +928,6 @@ mod tests {
         assert_eq!(order, ["2026-07", "2026-08", "2026-09"]);
     }
 
-    /// A group short of a currency is still a group. Dropping it would hide
-    /// spending; totalling it as though the rate were one would invent it.
     #[test]
     fn a_group_no_rate_covers_is_listed_with_the_currency_it_is_short_of() {
         let day = date!(2026 - 09 - 30);
@@ -1016,7 +936,6 @@ mod tests {
             SummaryDimension::Category,
             vec![
                 row("Кафе", "EUR", 0, 1_000),
-                // Nothing relates the Swiss franc to the euro here.
                 row("Кафе", "CHF", 0, 7_000),
                 row("Такси", "CHF", 0, 9_000),
             ],
@@ -1042,7 +961,6 @@ mod tests {
         assert_eq!(taxi.missing, vec![currency("CHF")]);
     }
 
-    /// Net is income less expenses, computed once both are in.
     #[test]
     fn a_converted_groups_net_is_what_it_kept() {
         let day = date!(2026 - 09 - 30);
@@ -1051,8 +969,6 @@ mod tests {
             SummaryDimension::Category,
             vec![
                 row("Переводы", "EUR", 3_000, 1_000),
-                // 29 389.64 dong is one euro, so this is a hundred minor
-                // units of income on top of the thirty euros above.
                 row("Переводы", "VND", 2_938_964, 0),
             ],
         );
@@ -1066,7 +982,6 @@ mod tests {
         assert_eq!(converted[0].net.minor_units(), 2_100);
     }
 
-    /// No rates at all is nothing to show, not a table of zeroes.
     #[test]
     fn a_report_nothing_can_convert_produces_no_rows() {
         let day = date!(2026 - 09 - 30);

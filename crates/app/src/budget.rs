@@ -30,7 +30,6 @@ use crate::ports::{
     SettingsRepository, SummaryDimension, SummaryQuery, TransactionQuery, TransactionRepository,
 };
 
-/// Last second of a day, so a month's last day counts whole.
 const END_OF_DAY: Time = match Time::from_hms(23, 59, 59) {
     Ok(time) => time,
     Err(_) => unreachable!(),
@@ -109,8 +108,6 @@ impl<'a> ManageGroups<'a> {
             .groups()
             .into_iter()
             .map(|group| {
-                // The spellings as stored, not the folded keys the grouping
-                // indexes by: this is what a reader sees.
                 let mut categories: Vec<String> = members
                     .iter()
                     .filter(|member| member.group_key() == label_key(&group))
@@ -446,7 +443,6 @@ impl<'a> ReadBudget<'a> {
         let mut converted = false;
         let mut ungrouped = 0_i64;
 
-        // What each group cost, by the folded group name.
         let mut costs: Vec<(String, String, i64, Vec<Currency>)> = Vec::new();
         for row in self.transactions.summarize(&SummaryQuery {
             filter: TransactionQuery {
@@ -459,7 +455,6 @@ impl<'a> ReadBudget<'a> {
             if excluded.contains(&label_key(&row.group)) {
                 continue;
             }
-            // What the category cost: what went out, less what came back.
             let cost = Money::from_minor_units(row.expense_minor - row.income_minor, row.currency);
             let (money, day) = self.convert(cost, currency, on)?;
             stale(&mut used, day);
@@ -484,12 +479,6 @@ impl<'a> ReadBudget<'a> {
             }
         }
 
-        // A group money arrives through is not a thing to budget, so it is
-        // taken out of the table here rather than left for the reader to
-        // exclude category by category. What it brought in is kept, because
-        // the profit chart is what it is for; the sign is flipped because
-        // costing less than nothing is what income looks like from the
-        // spending side.
         let income_groups = Self::income_groups(self.settings)?;
         let is_income = |group: &str| income_groups.contains(&label_key(group));
         let mut income = 0_i64;
@@ -501,7 +490,6 @@ impl<'a> ReadBudget<'a> {
             true
         });
 
-        // Every group with a plan, or with spending, or both.
         let mut lines = Vec::new();
         for budget in &budgets {
             if is_income(budget.group()) {
@@ -587,12 +575,8 @@ impl<'a> ReadBudget<'a> {
         let mut month = from;
         let mut converted = false;
         loop {
-            // The month as the Budget page shows it: income groups already
-            // taken out of `lines`, what they brought in kept in `income`.
-            // There is no second split to get wrong here.
             let read = self.of(month, currency)?;
             converted |= read.converted;
-            // The typed figure, in whatever currency it was typed in.
             let planned_income = self.budgets.income(month)?;
             let (planned_income_converted, day) = match planned_income {
                 Some(amount) => self.convert(amount, currency, month.last_day())?,
@@ -642,10 +626,6 @@ impl<'a> ReadBudget<'a> {
         })
     }
 
-    /// `amount` in `currency`, and the day of the rate that got it there.
-    ///
-    /// The day is `None` when no rate was needed, which is how the caller
-    /// knows the figure is exact rather than converted.
     fn convert(
         &self,
         amount: Money,
@@ -662,7 +642,6 @@ impl<'a> ReadBudget<'a> {
     }
 }
 
-/// Keep the furthest day from the one asked for.
 fn stale(used: &mut Option<Date>, day: Option<Date>) {
     if let Some(day) = day
         && used.is_none_or(|held| day < held)
@@ -671,8 +650,6 @@ fn stale(used: &mut Option<Date>, day: Option<Date>) {
     }
 }
 
-/// Planned groups first, the most overspent at the top; then the ones money
-/// went to without a plan, largest first.
 fn order(lines: &mut [BudgetLine]) {
     lines.sort_by(|left, right| {
         match (left.planned.is_some(), right.planned.is_some()) {
@@ -699,17 +676,14 @@ mod tests {
         FakeBudgets, FakeGroups, FakeRates, FakeSettings, FakeTransactionRepository,
     };
 
-    /// A currency for fixtures.
     fn currency(code: &str) -> Currency {
         Currency::new(code).expect("fixture currency is valid")
     }
 
-    /// March 2026, which is the month every one of these plans.
     fn march() -> Month {
         Month::parse("2026-03").expect("a month")
     }
 
-    /// `minor` of `code` spent on `category` in March; negative is income.
     fn moved(category: &str, minor: i64, code: &str) -> Transaction {
         Transaction::builder(
             Source::sample(),
@@ -721,7 +695,6 @@ mod tests {
         .build()
     }
 
-    /// Cafés and restaurants in one group, as a person would put them.
     fn grouped() -> FakeGroups {
         let groups = FakeGroups::default();
         for category in ["Кафе", "Рестораны"] {
@@ -732,7 +705,6 @@ mod tests {
         groups
     }
 
-    /// A rate store holding the euro's rates for the end of March.
     fn rates() -> FakeRates {
         let store = FakeRates::default();
         let mut table = RateTable::new(date!(2026 - 03 - 31), currency("EUR"));
@@ -756,7 +728,6 @@ mod tests {
         assert_eq!(report[0].group, "Еда вне дома");
         assert_eq!(report[0].categories, vec!["Кафе", "Рестораны"]);
 
-        // Moving one to another group takes it out of the first.
         manage.assign("Развлечения", "Кафе").expect("assignable");
         let report = manage.report().expect("readable");
         assert_eq!(report.len(), 2);
@@ -853,7 +824,6 @@ mod tests {
             "both categories in the group, added up"
         );
         assert!(!line.is_over());
-        // Taxi is in no group, so it is not a line — but it is not lost.
         assert_eq!(month.ungrouped.minor_units(), 300_000);
         assert_eq!(month.spent.minor_units(), 1_410_000);
         assert_eq!(month.planned.minor_units(), 1_800_000);
@@ -873,7 +843,6 @@ mod tests {
             .expect("a budget");
         let store = FakeTransactionRepository::with_stored(vec![
             moved("Кафе", -1_000_000, "RUB"),
-            // A friend settles their half of the bill.
             moved("Кафе", 100_000, "RUB"),
         ]);
 
@@ -1024,10 +993,6 @@ mod tests {
         assert!(!month.lines[1].is_over());
     }
 
-    /// A group may be planned to *bring money in* — a shared flat somebody
-    /// else pays their half of, a salary. Beating such a plan is the good
-    /// outcome, and the page leads with trouble, so it must not float to the
-    /// top the way an overspend does.
     #[test]
     fn beating_a_plan_to_be_paid_is_not_overspending() {
         let groups = FakeGroups::default();
@@ -1040,10 +1005,8 @@ mod tests {
         let budgets = FakeBudgets::default();
         let rub = currency("RUB");
         let plan = ManageBudget::new(&budgets);
-        // Expect to be paid 10 000, and be paid 20 000: twice the plan.
         plan.set(march(), "Соседи", Money::from_minor_units(-1_000_000, rub))
             .expect("a budget");
-        // Expect to spend 10 000, and spend 11 000: a tenth over.
         plan.set(march(), "Дорога", Money::from_minor_units(1_000_000, rub))
             .expect("a budget");
         let store = FakeTransactionRepository::with_stored(vec![
@@ -1127,14 +1090,6 @@ mod tests {
         assert_eq!(grouping.group_of("Кафе"), None);
     }
 
-    /// The whole arithmetic of the profit chart, on one month: money in from
-    /// the income groups, money out from every other, planned beside actual.
-    ///
-    /// The figure that matters is `actual_profit`. A group's cost is already
-    /// signed, so counting the salary group on both sides of the subtraction
-    /// would add 100 000 and subtract −100 000, giving 140 000 where the
-    /// truth is 40 000 — a wrong answer no reader could catch, because it is
-    /// a plausible number.
     #[test]
     fn profit_counts_an_income_group_on_one_side_of_the_subtraction_only() {
         let groups = FakeGroups::default();
@@ -1188,14 +1143,10 @@ mod tests {
             4_000_000,
             "ten thousand in, six out — not fourteen"
         );
-        // The totals of one month are that month.
         assert_eq!(report.actual_profit, point.actual_profit);
         assert_eq!(report.planned_profit, point.planned_profit);
     }
 
-    /// A group money arrives through has no business in a table of what
-    /// things cost. Excluding its categories by hand is what people did
-    /// before this, one category at a time.
     #[test]
     fn an_income_group_is_not_a_line_on_the_budget() {
         let groups = FakeGroups::default();
@@ -1207,8 +1158,6 @@ mod tests {
         }
         let budgets = FakeBudgets::default();
         let rub = currency("RUB");
-        // Even a plan on an income group is left out: there is no row for it
-        // to appear on.
         let plan = ManageBudget::new(&budgets);
         plan.set(
             march(),
@@ -1251,8 +1200,6 @@ mod tests {
         assert_eq!(read.ungrouped.minor_units(), 0);
     }
 
-    /// A month nobody planned is not a prediction of breaking even, and the
-    /// chart has to be able to tell the two apart.
     #[test]
     fn a_month_with_no_plan_at_all_says_so_rather_than_predicting_zero() {
         let budgets = FakeBudgets::default();
@@ -1278,8 +1225,6 @@ mod tests {
         );
     }
 
-    /// The run of months is inclusive at both ends and in order, so a chart
-    /// drawn from it has an x axis it can trust.
     #[test]
     fn profit_covers_every_month_of_the_span_in_order() {
         let budgets = FakeBudgets::default();

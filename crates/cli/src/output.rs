@@ -9,21 +9,15 @@ use bms_app::{
 };
 use bms_domain::{CategoryRule, Money, Transaction};
 
-/// Gap between table columns.
 const GUTTER: &str = "  ";
 
-/// Shown when a column has no value for a row.
 const BLANK: &str = "";
 
-/// A cell holding only this marks a horizontal rule.
 const RULE: &str = "-";
 
-/// How a column's cells line up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Align {
-    /// Text columns.
     Left,
-    /// Numeric columns.
     Right,
 }
 
@@ -37,10 +31,6 @@ pub fn print_transactions(transactions: &[Transaction]) {
     println!("{} transaction(s)", transactions.len());
 }
 
-/// Render transactions as an aligned table.
-///
-/// The original amount only earns a column when at least one row has one, so
-/// single-currency histories stay narrow.
 fn transaction_table(transactions: &[Transaction]) -> String {
     let with_original = transactions
         .iter()
@@ -89,7 +79,6 @@ pub fn print_summary(report: &SummaryReport) {
     print!("{}", summary_table(report));
 }
 
-/// Render a summary as an aligned table, with the totals below a rule.
 fn summary_table(report: &SummaryReport) -> String {
     let owned_headers = [
         &report.group_by.as_str().to_uppercase(),
@@ -213,7 +202,6 @@ pub fn print_vocabulary(report: &VocabularyReport) {
     print_unreviewed(&report.unreviewed);
 }
 
-/// Report the labels the vocabulary has not settled yet.
 fn print_unreviewed(unreviewed: &[LabelGroup]) {
     if unreviewed.is_empty() {
         return;
@@ -355,7 +343,6 @@ pub fn print_rule_change(change: &RuleChange) {
     );
 }
 
-/// One summary row's cells.
 fn summary_cells(row: &SummaryRow) -> Vec<String> {
     let amount = |minor| format!("{:#}", Money::from_minor_units(minor, row.currency));
     vec![
@@ -368,9 +355,6 @@ fn summary_cells(row: &SummaryRow) -> Vec<String> {
     ]
 }
 
-/// Render a table, sizing every column to its widest cell.
-///
-/// Widths count characters rather than bytes, so Cyrillic labels line up.
 fn table(headers: &[&str], rows: &[Vec<String>], alignment: &[Align]) -> String {
     let widths: Vec<usize> = headers
         .iter()
@@ -390,15 +374,12 @@ fn table(headers: &[&str], rows: &[Vec<String>], alignment: &[Align]) -> String 
             .enumerate()
             .map(|(column, cell)| pad(cell, widths[column], alignment[column]))
             .collect();
-        // Trailing padding on the last column would be invisible here but
-        // noisy downstream, so each line is trimmed at the end.
         line.join(GUTTER).trim_end().to_owned()
     };
 
     let mut lines = Vec::with_capacity(rows.len() + 1);
     lines.push(format_row(&mut headers.iter().copied()));
     for row in rows {
-        // A row of single dashes is a rule: stretch each cell to its column.
         if row.iter().all(|cell| cell == RULE) {
             let rule: Vec<String> = widths.iter().map(|width| RULE.repeat(*width)).collect();
             lines.push(rule.join(GUTTER));
@@ -410,7 +391,6 @@ fn table(headers: &[&str], rows: &[Vec<String>], alignment: &[Align]) -> String 
     lines.join("\n")
 }
 
-/// Pad `cell` to `width` characters on the requested side.
 fn pad(cell: &str, width: usize, alignment: Align) -> String {
     let padding = " ".repeat(width.saturating_sub(cell.chars().count()));
     match alignment {
@@ -530,8 +510,6 @@ mod tests {
 
     #[test]
     fn a_categorisation_that_did_nothing_prints_nothing() {
-        // Both branches are exercised for their absence of output; the test
-        // fails only if either one panics.
         print_categories(&CategoryOutcome::default());
         print_categories(&CategoryOutcome {
             unresolved: vec!["MARKETPAY*FRESH".to_owned()],

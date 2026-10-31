@@ -15,11 +15,6 @@
 use std::path::Path;
 use std::{fs, io};
 
-/// Lowest port worth asking for.
-///
-/// Below this are the well known ones, which this program has no business with
-/// and, on most machines, no privilege for. A file naming one is a file to
-/// ignore rather than a request to honour.
 const LOWEST: u16 = 1024;
 
 /// Read a port back from `text`, or nothing if it does not hold one.
@@ -78,9 +73,6 @@ mod tests {
 
     #[test]
     fn a_port_this_program_could_not_have_been_given_is_ignored() {
-        // Zero is "choose one for me", which is the question rather than the
-        // answer; the rest are the well known ports, which this program is not
-        // entitled to and never chose.
         assert_eq!(parse("0"), None);
         assert_eq!(parse("80"), None);
         assert_eq!(parse("1023"), None);
@@ -89,7 +81,6 @@ mod tests {
 
     #[test]
     fn a_line_with_more_on_it_than_a_port_still_reads() {
-        // Written with a newline, and a later version may write more beside it.
         assert_eq!(parse("54321\n"), Some(54_321));
         assert_eq!(parse("54321 something else\n"), Some(54_321));
     }

@@ -16,8 +16,6 @@ pub fn database(arguments: impl IntoIterator<Item = String>) -> Option<PathBuf> 
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
         if argument == "--db" {
-            // Nothing after `--db` is a person who meant to type a path, which
-            // is not the same as a person who wants the default.
             return arguments.next().map(PathBuf::from);
         }
         if let Some(path) = argument.strip_prefix("--db=") {
@@ -31,7 +29,6 @@ pub fn database(arguments: impl IntoIterator<Item = String>) -> Option<PathBuf> 
 mod tests {
     use super::*;
 
-    /// What `std::env::args().skip(1)` would hand over.
     fn typed(line: &[&str]) -> Vec<String> {
         line.iter().map(|word| (*word).to_owned()).collect()
     }
@@ -54,8 +51,6 @@ mod tests {
     fn nothing_said_is_the_default() {
         assert_eq!(database(typed(&[])), None);
         assert_eq!(database(typed(&["--something-else", "x"])), None);
-        // `--db` with nothing after it is a typo, not a request for the
-        // default: it reads as nothing, and the default is what follows.
         assert_eq!(database(typed(&["--db"])), None);
     }
 

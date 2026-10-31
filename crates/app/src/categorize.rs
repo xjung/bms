@@ -107,27 +107,17 @@ impl<'a> CategorizeTransactions<'a> {
     }
 }
 
-/// Apply rules and the vocabulary to every row, and report the gaps.
-///
-/// A row the rules claim is assigned; a row carrying a label the vocabulary
-/// resolves is rewritten to the approved spelling; everything else is counted
-/// under the description nothing covered, or under the bare bank label.
 fn resolve(
     transactions: &mut [Transaction],
     rules: &RuleMap,
     vocabulary: &Vocabulary,
     outcome: &mut CategoryOutcome,
 ) {
-    // Folded keys of the descriptions already reported, so one description is
-    // reported once whatever its spellings.
     let mut asked: HashSet<String> = HashSet::new();
-    // Positions in `unreviewed` by folded label, so the spellings of one label
-    // count together.
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut unreviewed: Vec<UnreviewedLabel> = Vec::new();
 
     for transaction in transactions.iter_mut() {
-        // Bound before mutating: this borrow of the transaction ends here.
         let ruled = rules
             .category_for(&Facts::of(transaction))
             .map(str::to_owned);
@@ -289,19 +279,10 @@ impl<'a> ManageRules<'a> {
         limit: usize,
     ) -> Result<RulePreview, CategorizationError> {
         let vocabulary = Vocabulary::new(self.vocabulary.categories()?, self.vocabulary.aliases()?);
-        // Resolved if the vocabulary knows it, taken as typed if not. `set`
-        // would approve it; a test has no business adding to the vocabulary
-        // of somebody who has not decided yet.
         let approved = vocabulary.resolve(category).unwrap_or(category).to_owned();
         let rule = CategoryRule::matching(description, &approved, matching)?;
-        // The rule is not stored, so the map is the rules as they stand; what
-        // outranks it is the same question `set` asks after storing it.
         let outranking = RuleMap::new(self.rules.all()?).outranking(&rule);
         let matches = self.transactions.matching(&rule, &outranking, limit)?;
-        // A sentence tested as a description matches nothing, and says so
-        // without saying why — somebody who wrote a condition and left the
-        // box unticked gets a blank answer to a good question. Worth one
-        // parse to be able to point at the box.
         let meant_a_condition = matching == Matching::Literal
             && matches.matched == 0
             && bms_domain::Condition::parse(description).is_ok();
@@ -337,27 +318,10 @@ impl<'a> ManageRules<'a> {
         Ok(true)
     }
 
-    /// Decide the category of every stored row the rules cover, again.
-    ///
-    /// A rule change is a decision about a merchant, and the history follows
-    /// it — whichever front door made the change. One pass per rule, each
-    /// leaving the rows a stricter rule covers alone, so the rules as a whole
-    /// decide in their own order and no row is written twice. A pinned row is
-    /// nobody's to move, and a row no rule covers keeps the category it
-    /// carries: the vocabulary may have put it there, and nothing here undoes
-    /// a decision that is not this one's.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CategorizationError`] if the rules cannot be read or a pass
-    /// cannot be written.
     fn redecide(&self) -> Result<usize, CategorizationError> {
         let rules = self.rules.all()?;
         let map = RuleMap::new(rules.clone());
         let mut updated = 0;
-        // A rule naming one description is the first thing an import tries,
-        // and nothing outranks it; every condition then leaves the rows a
-        // stricter rule claims to that rule.
         for rule in rules.iter().filter(|rule| !rule.is_condition()) {
             updated += self.transactions.recategorize(rule, &[])?;
         }
@@ -524,7 +488,6 @@ mod tests {
         let vocabulary = FakeVocabulary::with(vec![category("Путешествия")], Vec::new());
         let mut batch = vec![
             transaction("MARKETPAY*FRESH", None),
-            // Same merchant, re-spelled by a later export.
             dated_transaction(datetime!(2026-07-20 11:20:00), "marketpay*fresh  ", None),
         ];
 
@@ -544,7 +507,6 @@ mod tests {
 
     #[test]
     fn a_rule_outranks_the_label_the_bank_supplied() {
-        // Answered once for this merchant, whatever the statement calls it.
         let rules =
             FakeRuleRepository::with_rules(vec![rule("Между своими счетами", "Свои счета")]);
         let vocabulary = FakeVocabulary::with(vec![category("Свои счета")], Vec::new());
@@ -605,7 +567,6 @@ mod tests {
             .apply(&mut batch)
             .expect("unreviewed labels are not a failure");
 
-        // Spellings fold together, most used first, and nothing is rewritten.
         assert_eq!(
             outcome.unreviewed,
             vec![
@@ -622,8 +583,6 @@ mod tests {
         assert_eq!(batch[1].category(), Some("супермаркеты"));
     }
 
-    /// Nothing decides a description the rules and the vocabulary do not
-    /// cover, so it is named for a rule to be written about it.
     #[test]
     fn a_description_nothing_covers_is_reported() {
         let rules = FakeRuleRepository::with_rules(vec![rule("Магазин 21", "Продукты")]);
@@ -639,7 +598,6 @@ mod tests {
             .expect("an unknown description is not a failure");
 
         assert_eq!(outcome.assigned, 1);
-        // Reported once, whatever the spellings.
         assert_eq!(outcome.unresolved, vec!["MARKETPAY*FRESH"]);
         assert!(!outcome.is_complete());
         assert_eq!(batch[0].category(), Some("Продукты"));
@@ -668,7 +626,6 @@ mod tests {
             "both spellings of the description matched"
         );
         assert_eq!(manage.list().expect("readable").len(), 1);
-        // The category typed by hand is approved, like an answer at import.
         assert_eq!(
             vocabulary.categories().expect("readable"),
             vec![category("Подписки")]
@@ -684,7 +641,6 @@ mod tests {
                 .remove("MARKETPAY*FRESH", Matching::Literal)
                 .expect("readable")
         );
-        // Forgetting a rule leaves the transactions it categorised alone.
         assert_eq!(store.stored()[0].category(), Some("Подписки"));
     }
 
@@ -714,14 +670,12 @@ mod tests {
         assert!(change.rule.is_condition());
         assert_eq!(change.updated, 2, "both rides, whatever their case");
         assert_eq!(store.stored()[2].category(), None, "and nothing else");
-        // The category a condition names is approved like any other answer.
         assert_eq!(
             vocabulary.categories().expect("readable"),
             vec![category("Такси")]
         );
     }
 
-    /// A Uber payment of `minor` in dong, charged against a euro account.
     fn uber_payment(occurred_at: PrimitiveDateTime, minor: i64) -> Transaction {
         let vnd = Currency::new("VND").expect("VND is a valid code");
         let eur = Currency::new("EUR").expect("EUR is a valid code");
@@ -735,8 +689,6 @@ mod tests {
         .build()
     }
 
-    /// The fare at 250000 dong, the 5000 tip, and 100000 which is neither:
-    /// below the bound one rule sets and not an amount the other names.
     fn uber_history() -> FakeTransactionRepository {
         FakeTransactionRepository::with_stored(vec![
             uber_payment(datetime!(2026-09-11 9:30:00), 25_000_000),
@@ -752,8 +704,6 @@ mod tests {
         let vocabulary = FakeVocabulary::default();
         let manage = ManageRules::new(&rules, &vocabulary, &store);
 
-        // Written strictest first, with the fallback last: the order that used
-        // to leave every row in the last category written.
         manage
             .set(
                 r#"description like "Uber\*.*" and amount > 200000"#,
@@ -844,10 +794,6 @@ mod tests {
         assert_eq!(left.category(), "Подарки");
     }
 
-    /// The report behind the bug: a rule written for one description keeps the
-    /// rows a later condition covers, which is right; forgetting that rule
-    /// must hand the rows to the condition that remains, not leave them where
-    /// the forgotten decision had put them.
     #[test]
     fn a_forgotten_rule_hands_its_rows_to_the_rule_that_remains() {
         let store =
@@ -878,12 +824,9 @@ mod tests {
                 .expect("readable")
         );
 
-        // With the description rule gone, the sentence decides the row again.
         assert_eq!(store.stored()[0].category(), Some("Доставка"));
     }
 
-    /// Forgetting a decision is not a decision about the rows it used to own:
-    /// where no remaining rule covers them, they keep the category they carry.
     #[test]
     fn a_row_no_remaining_rule_covers_keeps_its_category() {
         let store =
@@ -920,8 +863,6 @@ mod tests {
 
     #[test]
     fn a_pinned_row_keeps_its_category_when_the_rule_disagrees() {
-        // The case this exists for: the same friend, the same wording, money
-        // returned one week and paid for a service the next.
         let store = FakeTransactionRepository::with_stored(vec![
             transaction("Ольга П.", None),
             dated_transaction(datetime!(2026-08-12 10:00:00), "Ольга П.", None),
@@ -936,7 +877,6 @@ mod tests {
 
         assert!(pinned.found);
         assert_eq!(pinned.category.name(), "Услуги");
-        // Typing a category pins nothing else: it is approved like any answer.
         assert_eq!(
             vocabulary.categories().expect("readable"),
             vec![category("Услуги")]
@@ -965,8 +905,6 @@ mod tests {
         let row = store.stored()[0].fingerprint().to_hex();
         pin.pin(&row, "Услуги").expect("pinnable");
 
-        // The rule was there all along; the pin was the only thing keeping it
-        // off the row.
         let released = pin.release(&row).expect("readable");
         assert_eq!(
             released,
@@ -992,8 +930,6 @@ mod tests {
         let row = store.stored()[0].fingerprint().to_hex();
         pin.pin(&row, "Услуги").expect("pinnable");
 
-        // No rule covers the description, and the bank's own label is gone
-        // with the pin: there is nothing to invent a category from.
         let released = pin.release(&row).expect("readable");
         assert_eq!(
             released,
@@ -1056,9 +992,6 @@ mod tests {
         ));
     }
 
-    /// Three Uber rows: one a stricter stored rule already claims, one free,
-    /// one already in the category the rule would assign. A preview that
-    /// reported "three" would be promising two moves that will not happen.
     #[test]
     fn a_preview_counts_what_would_move_apart_from_what_matches() {
         let rules = FakeRuleRepository::default();
@@ -1073,8 +1006,6 @@ mod tests {
             )
             .expect("storable");
         let vocabulary = FakeVocabulary::default();
-        // A condition's `amount` is written the way money is written, so
-        // `> 20000` is twenty thousand dong: 2 000 000 minor units.
         let store = FakeTransactionRepository::with_stored(vec![
             spent("Uber* TRI", 2_500_000, None),
             spent("Uber* CAB-01", 500_000, None),
@@ -1109,10 +1040,6 @@ mod tests {
         );
     }
 
-    /// The promise a preview makes has to be the promise saving keeps: every
-    /// row it flagged as moving lands in the rule's category. Saving may move
-    /// *more* — the rules as a whole decide the history, so a row an older
-    /// rule had been leaving behind is settled too — but never less.
     #[test]
     fn what_a_preview_promises_is_what_saving_does() {
         let build = || {
@@ -1176,8 +1103,6 @@ mod tests {
         }
     }
 
-    /// A test must leave nothing behind: approving the category would mean
-    /// trying a rule and finding a category you never decided to keep.
     #[test]
     fn previewing_a_rule_writes_nothing() {
         let rules = FakeRuleRepository::default();
@@ -1200,8 +1125,6 @@ mod tests {
         );
     }
 
-    /// The same refusal `rules set` gives, at the same word, before anything
-    /// is stored — which is the point of testing a sentence first.
     #[test]
     fn a_sentence_that_does_not_read_is_refused_by_the_preview_too() {
         let rules = FakeRuleRepository::default();
@@ -1218,9 +1141,6 @@ mod tests {
         assert!(matches!(refused, Err(CategorizationError::Invalid(_))));
     }
 
-    /// Writing a sentence and leaving the box unticked tests it as a
-    /// description, which matches nothing and says nothing about why. The
-    /// preview has to be able to point at the box.
     #[test]
     fn a_sentence_tried_as_a_description_says_it_reads_as_a_condition() {
         let rules = FakeRuleRepository::default();
@@ -1241,8 +1161,6 @@ mod tests {
         assert_eq!(as_text.matched, 0, "no row is described by that sentence");
         assert!(as_text.meant_a_condition);
 
-        // Ticked, the same text finds the row, and there is nothing to warn
-        // about.
         let as_condition = manage
             .preview(
                 "description like \".*Uber.*\"",
@@ -1255,8 +1173,6 @@ mod tests {
         assert!(!as_condition.meant_a_condition);
     }
 
-    /// A description that finds nothing and is not a sentence gets no such
-    /// hint: there is nothing to suggest.
     #[test]
     fn a_plain_description_that_matches_nothing_is_not_mistaken_for_a_sentence() {
         let rules = FakeRuleRepository::default();
@@ -1271,8 +1187,6 @@ mod tests {
         assert!(!preview.meant_a_condition);
     }
 
-    /// A spent row with a description, a magnitude and whatever category it
-    /// already carries.
     fn spent(description: &str, minor: i64, category: Option<&str>) -> Transaction {
         Transaction::builder(
             Source::sample(),

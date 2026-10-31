@@ -71,15 +71,11 @@ pub struct SkippedRecord {
 }
 
 impl SkippedRecord {
-    /// Longest raw excerpt kept for reporting, in characters.
     const MAX_RAW: usize = 160;
 
     /// Record a skip, collapsing the record onto one line and truncating it.
     #[must_use]
     pub fn new(raw: impl AsRef<str>, reason: impl Into<String>) -> Self {
-        // A record can span many wrapped lines; collapse it so reports stay
-        // one row per skip, then cap the length by characters (not bytes, which
-        // would split multi-byte Cyrillic mid-character).
         let collapsed = raw
             .as_ref()
             .split_whitespace()

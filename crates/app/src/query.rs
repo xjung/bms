@@ -57,7 +57,6 @@ impl<'a> QueryTransactions<'a> {
     }
 }
 
-/// Fold summary rows into one total per currency, preserving first-seen order.
 fn total_per_currency(rows: &[SummaryRow]) -> Vec<SummaryRow> {
     let mut totals: Vec<SummaryRow> = Vec::new();
     for row in rows {
@@ -119,9 +118,6 @@ mod tests {
         assert!(total_per_currency(&[]).is_empty());
     }
 
-    /// Summarising by group asks the store to resolve a membership, which is
-    /// a different question from any other dimension: the rest read a column
-    /// off the row itself.
     #[test]
     fn a_report_by_group_follows_the_memberships() {
         use bms_domain::{Money, Source, Transaction};

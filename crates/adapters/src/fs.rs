@@ -17,11 +17,6 @@ impl FileStatementReader {
 }
 
 impl StatementReader for FileStatementReader {
-    /// Read the whole file into memory.
-    ///
-    /// Statements are a few hundred kilobytes at most, so they are read in one
-    /// call instead of streamed; both parsers need random access to the whole
-    /// document anyway.
     fn read(&self, path: &Path) -> Result<Vec<u8>, ReaderError> {
         let bytes = std::fs::read(path).map_err(|error| ReaderError::Unavailable {
             location: path.display().to_string(),

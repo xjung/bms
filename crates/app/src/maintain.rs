@@ -24,7 +24,6 @@ use crate::ports::{
     BackupRepository, CategoryVocabularyRepository, RepositoryError, TransactionRepository,
 };
 
-/// `YYYYMMDD_HHMM`, which sorts chronologically in a file listing.
 const STAMP: &[time::format_description::BorrowedFormatItem<'static>] =
     format_description!("[year][month][day]_[hour][minute]");
 
@@ -200,8 +199,6 @@ impl<'a> EditTransaction<'a> {
             approve(self.vocabulary, entry)?,
             previous.is_pinned(),
         )?;
-        // Checked here rather than left to the store, so a collision reads as
-        // something a person did and not as a database failure.
         if transaction.fingerprint() != previous.fingerprint()
             && self.transactions.find(transaction.fingerprint())?.is_some()
         {
@@ -230,12 +227,6 @@ impl<'a> EditTransaction<'a> {
         Ok(transaction)
     }
 
-    /// The stored transaction `fingerprint` names, if it is ours to change.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`EntryError`] if the fingerprint is not one, names nothing, or
-    /// names a row a bank exported.
     fn by_hand(&self, fingerprint: &str) -> Result<Transaction, EntryError> {
         let identity = Fingerprint::from_hex(fingerprint)?;
         let stored = self
@@ -250,15 +241,6 @@ impl<'a> EditTransaction<'a> {
     }
 }
 
-/// Build the transaction `entry` describes, with its category already approved.
-///
-/// Shared by writing a row and correcting one, so a correction is validated
-/// exactly as the first version of it was.
-///
-/// # Errors
-///
-/// Returns [`EntryError::Invalid`] if a field is blank, if the amount is not a
-/// number or is zero, and [`EntryError::Domain`] if the bank is not a name.
 fn compose(
     entry: &Entry,
     category: Option<String>,
@@ -280,8 +262,6 @@ fn compose(
             "a transaction needs an amount".to_owned(),
         ));
     }
-    // The form asks for a positive figure and a direction; the sign is this
-    // program's business, not the typist's.
     let amount = amount.with_negative(matches!(entry.kind, TransactionKind::Expense));
 
     Ok(
@@ -293,14 +273,6 @@ fn compose(
     )
 }
 
-/// The approved spelling of the entry's category, approving a new name.
-///
-/// A category typed by a person is an approval in itself: only the labels
-/// banks supply need reviewing.
-///
-/// # Errors
-///
-/// Returns [`EntryError`] if the name cannot be approved or stored.
 fn approve(
     vocabulary: &dyn CategoryVocabularyRepository,
     entry: &Entry,
@@ -331,10 +303,8 @@ mod tests {
     use super::*;
     use crate::testing::{FakeTransactionRepository, FakeVocabulary, transaction};
 
-    /// Backup store that remembers where it was asked to write.
     #[derive(Default)]
     struct FakeBackup {
-        /// Paths it was given, in order.
         written: Mutex<Vec<PathBuf>>,
     }
 
@@ -348,7 +318,6 @@ mod tests {
         }
     }
 
-    /// An entry with the fields a form would fill in.
     fn entry(kind: TransactionKind, amount: &str) -> Entry {
         Entry {
             occurred_at: datetime!(2026-10-03 0:00:00),
@@ -389,12 +358,10 @@ mod tests {
             .add(&entry(TransactionKind::Expense, "12,50"))
             .expect("every field is filled");
 
-        // The form asks for a positive figure; the direction decides the sign.
         assert_eq!(spent.amount().to_string(), "-12.50 EUR");
         assert_eq!(spent.source().as_str(), "наличные");
         assert_eq!(spent.description(), "Рынок");
         assert_eq!(spent.category(), Some("Продукты"));
-        // The category was typed, so it is approved like any other answer.
         assert_eq!(
             vocabulary
                 .categories()
@@ -454,8 +421,6 @@ mod tests {
         let stored = store.stored();
         assert_eq!(stored.len(), 1, "the row was replaced, not doubled");
         assert_eq!(stored[0].fingerprint(), corrected.fingerprint());
-        // Correcting the amount changes what the transaction is, so the old
-        // fingerprint names nothing afterwards.
         let gone = EditTransaction::new(&store, &vocabulary)
             .change(
                 &written.fingerprint().to_hex(),
@@ -529,7 +494,6 @@ mod tests {
 
         assert_eq!(removed.description(), "Рынок");
         assert!(store.stored().is_empty());
-        // A fingerprint that names nothing, and text that is not one at all.
         assert!(matches!(
             edit.remove(&written.fingerprint().to_hex()),
             Err(EntryError::Unknown(_))
@@ -561,8 +525,6 @@ mod tests {
             )
             .expect("the row was written by hand");
 
-        // Correcting the amount is not a change of mind about what the money
-        // was for, so the rules still keep away from the row.
         assert!(corrected.is_pinned());
         assert_eq!(corrected.category(), Some("Долг"));
     }

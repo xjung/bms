@@ -11,15 +11,8 @@ use crate::error::AppError;
 /// What every handler is given.
 #[derive(Clone)]
 pub struct AppState {
-    /// The store, shared by every request; `rusqlite` serialises access to it
-    /// behind its own lock.
     store: Arc<SqliteStore>,
-    /// Where that store lives, which is where a backup is written.
     database: Arc<PathBuf>,
-    /// The time zone of the machine, read before any thread was spawned.
-    ///
-    /// `time` refuses to read it from a running multi-threaded program, and a
-    /// backup named in UTC would be named for the wrong day half the evening.
     offset: UtcOffset,
 }
 

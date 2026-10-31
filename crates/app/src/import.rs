@@ -83,8 +83,6 @@ impl ImportReport {
     /// Records skipped across every file.
     pub fn skipped(&self) -> impl Iterator<Item = (&Path, &SkippedRecord)> {
         self.files.iter().flat_map(|file| {
-            // `Result::iter` yields the `Ok` value zero or one times, which
-            // drops failed files without a match arm.
             file.outcome
                 .iter()
                 .flat_map(|summary| summary.skipped.iter())
@@ -127,7 +125,6 @@ impl ParserRegistry {
     /// The parser for `source`, if one is registered.
     #[must_use]
     pub fn get(&self, source: &Source) -> Option<&dyn StatementParser> {
-        // Linear search over a handful of parsers beats hashing a short key.
         self.parsers
             .iter()
             .find(|parser| &parser.source() == source)
@@ -214,7 +211,6 @@ impl<'a> ImportStatements<'a> {
         self.progress
             .finish(&format!("parsed {} file(s)", paths.len()));
 
-        // Collect into one batch so storage sees a single atomic write.
         let total: usize = parsed
             .iter()
             .map(|(_, outcome)| {
@@ -237,8 +233,6 @@ impl<'a> ImportStatements<'a> {
             files.push(FileReport { path, outcome });
         }
 
-        // Categorisation may ask questions on the terminal, so it runs between
-        // the two progress bars rather than under one.
         let categories = match self.categories {
             Some(categorize) => Some(categorize.apply(&mut batch)?),
             None => None,
@@ -261,11 +255,6 @@ impl<'a> ImportStatements<'a> {
         })
     }
 
-    /// Read and parse a single file.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StatementError`] if the file cannot be read or parsed.
     fn load(
         &self,
         parser: &dyn StatementParser,
@@ -285,7 +274,6 @@ mod tests {
     use crate::ports::{ParsedStatement, SilentProgress, TransactionQuery};
     use crate::testing::FakeTransactionRepository;
 
-    /// Reader backed by an in-memory map from path to bytes.
     struct StubReader(Vec<(PathBuf, Vec<u8>)>);
 
     impl StatementReader for StubReader {
@@ -301,7 +289,6 @@ mod tests {
         }
     }
 
-    /// Parser that emits one transaction per byte of input.
     struct StubParser(Source);
 
     impl StatementParser for StubParser {
@@ -452,7 +439,6 @@ mod tests {
         let categories = report.categories.expect("the categoriser ran");
         assert_eq!(categories.assigned, 1);
         assert!(categories.is_complete());
-        // The category is stored with the transaction, not applied afterwards.
         assert_eq!(repository.stored()[0].category(), Some("Кафе"));
         assert!(
             repository

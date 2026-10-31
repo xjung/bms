@@ -23,59 +23,25 @@ use tower_http::compression::CompressionLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
-// Both are named by `AppState::query`, which is public: a method whose error
-// type cannot be spelled by a caller is not really public at all.
 pub use crate::error::AppError;
 pub use crate::state::AppState;
 
-/// Largest statement upload accepted, in bytes.
-///
-/// A quarter of statement is tens of kilobytes; this is room for a year of
-/// them at once and still small enough that a stray upload cannot fill memory.
 const UPLOAD_LIMIT: usize = 32 * 1024 * 1024;
 
-/// Longest a request may take before it is abandoned.
-///
-/// Every handler is one indexed query against a local file, so anything near
-/// this is a bug rather than a slow disk.
 const TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Longest a reading of the rates may take.
-///
-/// The one route that is not a local query: the site publishes a day at a
-/// time, so a period is one exchange a week across it — fifty-odd for a year.
-/// `LoadRates` refuses a period needing more than it will sit through; this
-/// is the outer bound on the waiting, and the only reason this route cannot
-/// share the fifteen seconds every other one gets.
 const RATES_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-/// The page, compiled in so the binary needs nothing beside it.
 const INDEX: &str = include_str!("../assets/index.html");
 
-/// Its stylesheet.
 const STYLES: &str = include_str!("../assets/app.css");
 
-/// Its script.
 const SCRIPT: &str = include_str!("../assets/app.js");
 
-/// Pico, which supplies the reset and the form controls the page is built on.
-///
-/// Carried rather than linked. A ledger is a local program holding one
-/// person's money: it has no business telling a content delivery network when
-/// that person opens it, and no business being unreadable on a machine that is
-/// offline — which, before this, it was, since a page with no reset and no
-/// form controls is not a page. See `assets/vendor/LICENSES.md`.
 const PICO: &str = include_str!("../assets/vendor/pico.min.css");
 
-/// The three families the page is set in, as `@font-face` rules naming
-/// [`FACES`].
 const FONTS: &str = include_str!("../assets/vendor/fonts.css");
 
-/// Those families, one variable font per subset.
-///
-/// Latin and Cyrillic only: the ledger is written in English and Russian, and
-/// a Greek or Vietnamese name in a statement is better set in whatever the
-/// machine has than carried here for the one row that holds it.
 const FACES: [(&str, &[u8]); 10] = [
     (
         "inter-latin.woff2",
@@ -177,9 +143,6 @@ pub fn router(state: AppState) -> Router {
             StatusCode::REQUEST_TIMEOUT,
             TIMEOUT,
         ))
-        // Merged after that layer, so it keeps its own, longer bound: a
-        // reading of the rates is one request to another machine per week of
-        // the period, and fifteen seconds would abandon most of them.
         .merge(
             Router::new()
                 .route("/api/rates", post(api::load_rates))
@@ -192,11 +155,6 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Serve a compiled-in asset with its media type.
-///
-/// Nothing is cached: the page ships inside the binary, so a rebuilt server
-/// must never be read through a browser still holding yesterday's script. The
-/// cost is a request over loopback.
 fn asset(content_type: &'static str, body: &'static str) -> impl IntoResponse {
     (
         [
@@ -210,33 +168,26 @@ fn asset(content_type: &'static str, body: &'static str) -> impl IntoResponse {
     )
 }
 
-/// The page.
 async fn index() -> impl IntoResponse {
     asset("text/html; charset=utf-8", INDEX)
 }
 
-/// Its stylesheet.
 async fn styles() -> impl IntoResponse {
     asset("text/css; charset=utf-8", STYLES)
 }
 
-/// Its script.
 async fn script() -> impl IntoResponse {
     asset("text/javascript; charset=utf-8", SCRIPT)
 }
 
-/// The reset and the form controls under it.
 async fn pico() -> impl IntoResponse {
     asset("text/css; charset=utf-8", PICO)
 }
 
-/// The faces it is set in.
 async fn fonts() -> impl IntoResponse {
     asset("text/css; charset=utf-8", FONTS)
 }
 
-/// One of those faces, or nothing if [`FONTS`] named one this build does not
-/// carry.
 async fn face(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
     let Some((_, bytes)) = FACES.iter().find(|(name, _)| *name == file) else {
         return StatusCode::NOT_FOUND.into_response();
@@ -269,7 +220,6 @@ mod tests {
 
     use super::*;
 
-    /// A router over an in-memory database holding one euro payment.
     fn served() -> Router {
         let store = SqliteStore::in_memory().expect("in-memory database opens");
         let currency = bms_domain::Currency::new("EUR").expect("EUR is a code");
@@ -289,7 +239,6 @@ mod tests {
         ))
     }
 
-    /// Send one request and read the status and the body back.
     async fn call(router: Router, request: Request<Body>) -> (StatusCode, String) {
         let response = router.oneshot(request).await.expect("the router answers");
         let status = response.status();
@@ -302,7 +251,6 @@ mod tests {
         (status, String::from_utf8_lossy(&body).into_owned())
     }
 
-    /// A GET of `uri`.
     fn get(uri: &str) -> Request<Body> {
         Request::builder()
             .uri(uri)
@@ -310,17 +258,14 @@ mod tests {
             .expect("the request is well formed")
     }
 
-    /// A POST of `payload` to `uri`.
     fn post(uri: &str, payload: &str) -> Request<Body> {
         sent("POST", uri, payload)
     }
 
-    /// A PUT of `payload` to `uri`.
     fn put(uri: &str, payload: &str) -> Request<Body> {
         sent("PUT", uri, payload)
     }
 
-    /// A DELETE of `uri`.
     fn delete(uri: &str) -> Request<Body> {
         Request::builder()
             .method("DELETE")
@@ -329,7 +274,6 @@ mod tests {
             .expect("the request is well formed")
     }
 
-    /// A request carrying a JSON body.
     fn sent(method: &str, uri: &str, payload: &str) -> Request<Body> {
         Request::builder()
             .method(method)
@@ -339,11 +283,9 @@ mod tests {
             .expect("the request is well formed")
     }
 
-    /// The row added by hand that the editing tests work on.
     const BY_HAND: &str = r#"{"date":"03/10/2026","source":"Наличные","description":"Рынок",
         "category":"Продукты","kind":"expense","amount":"12,50","currency":"EUR"}"#;
 
-    /// Add [`BY_HAND`] and answer with its fingerprint.
     async fn written_by_hand(router: &Router) -> String {
         let (status, body) = call(router.clone(), post("/api/transactions/manual", BY_HAND)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -401,8 +343,6 @@ mod tests {
     #[tokio::test]
     async fn a_period_is_read_in_every_form_the_program_accepts() {
         let router = served();
-        // The date control sends the last of these; the other two are what a
-        // person writes by hand, and what the command line takes.
         for period in [
             "from=19/07/2026&to=19/07/2026",
             "from=19.07.2026&to=19.07.2026",
@@ -414,7 +354,6 @@ mod tests {
             assert!(body.contains("MARKETPAY"), "{period} found nothing: {body}");
         }
 
-        // Day and month are never the other way round: there is no 13th month.
         let (_, july) = call(router.clone(), get("/api/transactions?from=07/19/2026")).await;
         assert!(july.contains("not a date"), "{july}");
 
@@ -425,7 +364,6 @@ mod tests {
     #[tokio::test]
     async fn a_filter_holding_several_values_keeps_any_of_them() {
         let router = served();
-        // Two rows by hand, so there are three banks and three currencies.
         for body in [
             r#"{"date":"03/10/2026","source":"Наличные","description":"Рынок",
                 "category":"Продукты","kind":"expense","amount":"12,50","currency":"EUR"}"#,
@@ -435,7 +373,6 @@ mod tests {
             call(router.clone(), post("/api/transactions/manual", body)).await;
         }
 
-        // Lines, which is what the chips on the page send.
         let (status, body) = call(
             router.clone(),
             get(
@@ -447,12 +384,9 @@ mod tests {
         let rows: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
         assert_eq!(rows.as_array().expect("an array").len(), 2, "{body}");
 
-        // One value without a line break is still one value, so a request
-        // written by hand reads as it always did.
         let (_, one) = call(router.clone(), get("/api/transactions?currency=RUB")).await;
         assert!(one.contains("Зарплата") && !one.contains("Рынок"), "{one}");
 
-        // The lists are combined with "and".
         let (_, none) = call(
             router.clone(),
             get("/api/transactions?currency=RUB&category=%D0%9F%D1%80%D0%BE%D0%B4%D1%83%D0%BA%D1%82%D1%8B"),
@@ -460,7 +394,6 @@ mod tests {
         .await;
         assert_eq!(none, "[]", "a Продукты row in roubles does not exist");
 
-        // And one unusable line is still a bad request.
         let (status, said) = call(router, get("/api/transactions?currency=RUB%0Aeuro")).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(said.contains("euro"), "{said}");
@@ -478,7 +411,6 @@ mod tests {
         assert!(body.contains("not a grouping"), "{body}");
     }
 
-    /// One BankA-Bank record, as the converted statement lays it out.
     const STATEMENT: &str = "\
 Дата и время отображения по счёту,Дата и время совершения,Тип операции,Описание,\
 Сумма в валюте операции,Сумма в валюте счёта,Остаток после операции,Город,МСС категория
@@ -486,24 +418,12 @@ mod tests {
 - 600000.00 VND,- 20.00 EUR,280.00 EUR,SOME CITY,9399
 ";
 
-    /// One of the BankS sample workbooks, compiled in.
-    ///
-    /// A spreadsheet is bytes rather than text, and the upload path had only
-    /// ever carried text before this.
     const WORKBOOK: &[u8] = include_bytes!("../../../data_examples/workbook.xlsx");
 
-    /// A `multipart/form-data` upload of one statement.
-    ///
-    /// Written out by hand rather than with a client library: the point of the
-    /// test is that the handler reads what a browser actually sends.
     fn upload(source: &str, name: &str, statement: &str) -> Request<Body> {
         uploaded(source, name, statement.as_bytes())
     }
 
-    /// The same, for a statement that is not text.
-    ///
-    /// Assembled as bytes rather than as a string: a spreadsheet is not UTF-8,
-    /// and a body built with `format!` would mangle it.
     fn uploaded(source: &str, name: &str, statement: &[u8]) -> Request<Body> {
         const EDGE: &str = "bmsbmsbms";
         let mut body = Vec::new();
@@ -540,8 +460,6 @@ mod tests {
 
         assert_eq!(status, StatusCode::OK, "{body}");
         let report: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
-        // Every row of the sample workbook, through a path that until now had
-        // only ever carried text.
         assert_eq!(report["files"][0]["parsed"], 11, "{body}");
         assert_eq!(report["inserted"], 11);
 
@@ -561,11 +479,8 @@ mod tests {
         assert_eq!(report["inserted"], 1);
         assert_eq!(report["files"][0]["name"], "BankA-Bank.csv");
         assert_eq!(report["files"][0]["parsed"], 1);
-        // Nothing can be asked of a browser, so the description is reported.
         assert_eq!(report["unresolved"][0], "MARKETPAY*FRESH");
 
-        // The same file again adds nothing: the fingerprints are already
-        // stored, exactly as a second `bms import` would find.
         let (_, again) = call(router, upload("demo", "BankA-Bank.csv", STATEMENT)).await;
         let report: serde_json::Value = serde_json::from_str(&again).expect("valid JSON");
         assert_eq!(report["inserted"], 0);
@@ -574,8 +489,6 @@ mod tests {
 
     #[tokio::test]
     async fn an_import_without_a_bank_or_a_file_is_refused() {
-        // A bank nobody has a parser for is a perfectly good source for a row
-        // added by hand, and no use at all for a statement file.
         let (status, body) = call(served(), upload("horsebank", "x.txt", STATEMENT)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(body.contains("no parser registered"), "{body}");
@@ -616,7 +529,6 @@ mod tests {
             .to_bytes();
         let csv = String::from_utf8_lossy(&body);
 
-        // A byte order mark, so a spreadsheet reads the Cyrillic as UTF-8.
         assert!(csv.starts_with('\u{feff}'));
         let rows: Vec<&str> = csv.lines().collect();
         assert!(rows[0].ends_with("mcc;in_analytics"), "{}", rows[0]);
@@ -626,7 +538,6 @@ mod tests {
             rows[1]
         );
 
-        // The filters narrow the file the same way they narrow the ledger.
         let (_, filtered) = call(router, get("/api/transactions.csv?exclude=marketpay")).await;
         assert_eq!(filtered.lines().count(), 1, "the header and nothing else");
     }
@@ -636,9 +547,6 @@ mod tests {
         let (status, page) = call(served(), get("/")).await;
         assert_eq!(status, StatusCode::OK);
 
-        // `app.js` is deferred to the end of the page, so a theme applied from
-        // there is applied to a page that has already been drawn once in the
-        // other one. Somebody who chose dark would see white first.
         let reads = page.find("bms-theme").expect("the page reads the theme");
         let body = page.find("<body").expect("the page has a body");
         let script = page.find("<script").expect("the page has a script");
@@ -660,9 +568,6 @@ mod tests {
         let (status, page) = call(router.clone(), get("/")).await;
         assert_eq!(status, StatusCode::OK);
 
-        // Not a style point: a page that fetches its stylesheet tells somebody
-        // else when a person opened their ledger, and has no stylesheet at all
-        // on a machine that is offline.
         assert!(!page.contains("//fonts.googleapis.com"), "{page}");
         assert!(!page.contains("//fonts.gstatic.com"), "{page}");
         assert!(!page.contains("//cdn.jsdelivr.net"), "{page}");
@@ -673,7 +578,6 @@ mod tests {
             );
         }
 
-        // And everything it does ask for is here.
         let (status, pico) = call(router.clone(), get("/pico.css")).await;
         assert_eq!(status, StatusCode::OK);
         assert!(pico.contains("--pico-"), "that is not Pico");
@@ -705,10 +609,6 @@ mod tests {
 
     #[tokio::test]
     async fn an_export_is_a_download_however_many_values_a_filter_holds() {
-        // `Кафе`, a line break, `Продукты`: two chosen categories cross as two
-        // lines, and the name of the file is made of the filters. A line break
-        // is the one thing a header value may not hold, so a name taken
-        // straight from them refused the download rather than writing it.
         let two = "%D0%9A%D0%B0%D1%84%D0%B5%0A%D0%9F%D1%80%D0%BE%D0%B4%D1%83%D0%BA%D1%82%D1%8B";
         let response = served()
             .oneshot(get(&format!("/api/transactions.csv?category={two}")))
@@ -746,8 +646,6 @@ mod tests {
         let (_, rows) = call(router.clone(), get("/api/transactions")).await;
         assert!(rows.contains("Подписки"), "the stored row took the category");
 
-        // The same sentence with a threshold the row does not clear reaches
-        // nothing, which is how one knows the amount is really being read.
         let (_, body) = call(
             router,
             post(
@@ -781,7 +679,6 @@ mod tests {
         let pinned: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
         assert_eq!(pinned["category"], "Услуги");
 
-        // A rule for the same description leaves it where it is.
         let (_, change) = call(
             router.clone(),
             post(
@@ -797,8 +694,6 @@ mod tests {
         assert_eq!(rows[0]["category"], "Услуги");
         assert_eq!(rows[0]["pinned"], true);
 
-        // Released, the rule that was waiting decides the row at once — no
-        // rule has to be re-saved for the row to follow it.
         let (_, released) = call(
             router.clone(),
             post(
@@ -841,7 +736,6 @@ mod tests {
         );
         assert_eq!(row["category"], "Продукты");
 
-        // It is a transaction like any other: listed, and filtered by its bank.
         let (_, listed) = call(
             router.clone(),
             get("/api/transactions?source=%D0%BD%D0%B0%D0%BB%D0%B8%D1%87%D0%BD%D1%8B%D0%B5"),
@@ -849,7 +743,6 @@ mod tests {
         .await;
         assert!(listed.contains("Рынок"), "{listed}");
 
-        // And it is fingerprinted, so the same row twice is one row.
         let (status, again) = call(
             router,
             post(
@@ -886,13 +779,10 @@ mod tests {
         let now = corrected["fingerprint"].as_str().expect("a fingerprint");
         assert_ne!(now, fingerprint, "a correction changes what the row is");
 
-        // The ledger holds the correction and nothing else.
         let (_, listed) = call(router.clone(), get("/api/transactions")).await;
         assert!(listed.contains("Рынок, зелень"), "{listed}");
         assert_eq!(listed.matches("Рынок").count(), 1, "{listed}");
 
-        // The old fingerprint names nothing now, which is a stale page rather
-        // than a bad request.
         let (status, body) = call(
             router.clone(),
             delete(&format!("/api/transactions/{fingerprint}")),
@@ -930,7 +820,6 @@ mod tests {
         assert_eq!(changed, StatusCode::BAD_REQUEST);
         assert_eq!(removed, StatusCode::BAD_REQUEST);
         assert!(said.contains("came from a statement"), "{said}");
-        // And it is still there.
         let (_, listed) = call(router, get("/api/transactions")).await;
         assert!(listed.contains("MARKETPAY"), "{listed}");
     }
@@ -961,7 +850,6 @@ mod tests {
 
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(body.contains("already stored"), "{body}");
-        // Neither row was lost in the refusing.
         let (_, listed) = call(router, get("/api/transactions")).await;
         assert!(
             listed.contains("Рынок") && listed.contains("Кофе"),
@@ -1018,8 +906,6 @@ mod tests {
         .await;
 
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        // The answer names the word that broke it and what may stand there,
-        // because the page shows the server's sentence beside the field.
         assert!(body.contains("colour"), "{body}");
         assert!(body.contains("description, amount"), "{body}");
     }
@@ -1075,7 +961,6 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         let meta: serde_json::Value = serde_json::from_str(&meta).expect("valid JSON");
         assert_eq!(meta["main_currency"], "EUR");
-        // The page names the site in the question it asks before reading any.
         assert!(
             meta["rate_site"]
                 .as_str()
@@ -1083,15 +968,11 @@ mod tests {
             "{meta}"
         );
 
-        // Chosen, but with no rates stored there is still nothing to say: the
-        // one stored row is already in euros and needs no rate, so the figure
-        // is that row alone.
         let (_, body) = call(router.clone(), get("/api/summary")).await;
         let report: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
         assert_eq!(report["approximate"]["currency"], "EUR");
         assert_eq!(report["approximate"]["net"]["minor"], -2000);
 
-        // And unchoosing it takes the figure away again.
         call(
             router.clone(),
             post("/api/settings", r#"{"main_currency":""}"#),
@@ -1115,8 +996,6 @@ mod tests {
         )
         .await;
 
-        // Nothing left the machine: the request is refused before the site is
-        // ever asked, which is also what keeps this test off the network.
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(body.contains("currency"), "{body}");
     }
@@ -1131,9 +1010,6 @@ mod tests {
         .await;
         let asking = |body: &str| call(router.clone(), post("/api/rates", body));
 
-        // Each of these is refused before the site is asked anything, so this
-        // test too stays off the network — and each is the request's fault,
-        // which is the status the page needs to show the message on the form.
         let (status, body) =
             asking(r#"{"from":"01/09/2026","to":"30/09/2026","currencies":"EUR"}"#).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");

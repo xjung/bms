@@ -8,19 +8,15 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use time::macros::format_description;
 use time::{Date, PrimitiveDateTime, Time};
 
-/// `YYYY-MM-DD`, the preferred way to write a date on the command line.
 const ISO_DATE: &[time::format_description::BorrowedFormatItem<'static>] =
     format_description!("[year]-[month]-[day]");
 
-/// `DD.MM.YYYY`, accepted because it is how the statements themselves read.
 const DOTTED_DATE: &[time::format_description::BorrowedFormatItem<'static>] =
     format_description!("[day].[month].[year]");
 
-/// `DD/MM/YYYY`, accepted because it is what the page asks for.
 const SLASHED_DATE: &[time::format_description::BorrowedFormatItem<'static>] =
     format_description!("[day]/[month]/[year]");
 
-/// Last second of a day, so `--to` is inclusive when given as a bare date.
 const END_OF_DAY: Time = match Time::from_hms(23, 59, 59) {
     Ok(time) => time,
     Err(_) => unreachable!(),
@@ -272,54 +268,22 @@ impl From<GroupByArg> for SummaryDimension {
     }
 }
 
-/// Parse the name of a bank.
-///
-/// Any label is a source: `bms import` refuses one it has no parser for, but a
-/// filter may well name a bank whose rows were added by hand.
-///
-/// # Errors
-///
-/// Returns a message if `text` is blank.
 fn parse_source(text: &str) -> Result<Source, String> {
     Source::new(text).map_err(|error| error.to_string())
 }
 
-/// Parse a currency code.
-///
-/// # Errors
-///
-/// Returns a message if `text` is not a three letter code.
 fn parse_currency(text: &str) -> Result<Currency, String> {
     Currency::new(text).map_err(|error| error.to_string())
 }
 
-/// Parse the lower bound of a period.
-///
-/// # Errors
-///
-/// Returns a message naming the accepted formats if `text` is not a date.
 fn parse_start(text: &str) -> Result<PrimitiveDateTime, String> {
     parse_bound(text, Time::MIDNIGHT)
 }
 
-/// Parse the upper bound of a period, which covers the whole day given.
-///
-/// # Errors
-///
-/// Returns a message naming the accepted formats if `text` is not a date.
 fn parse_end(text: &str) -> Result<PrimitiveDateTime, String> {
     parse_bound(text, END_OF_DAY)
 }
 
-/// Parse a date, or a full timestamp, into a period bound.
-///
-/// A bare date takes `default_time`, so `--from 2026-07-01 --to 2026-07-31`
-/// selects the whole of July rather than stopping at midnight on the 31st.
-///
-/// # Errors
-///
-/// Returns a message naming the accepted formats if `text` is neither a date
-/// nor a timestamp.
 fn parse_bound(text: &str, default_time: Time) -> Result<PrimitiveDateTime, String> {
     let text = text.trim();
     let date = Date::parse(text, ISO_DATE)
@@ -462,8 +426,6 @@ mod tests {
         assert!(Cli::try_parse_from(["bms", "categories", "rename", "Переводы"]).is_err());
         assert!(Cli::try_parse_from(["bms", "categories", "remove"]).is_err());
         assert!(Cli::try_parse_from(["bms", "categories"]).is_err());
-        // The review walk is gone: a category is decided by a rule, not by
-        // answering questions.
         assert!(Cli::try_parse_from(["bms", "categories", "normalize"]).is_err());
         assert!(
             Cli::try_parse_from(["bms", "import", "-s", "sample", "--no-prompt", "a.csv"]).is_err()

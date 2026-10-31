@@ -1,13 +1,3 @@
-/*
- * bms — a ledger, not a dashboard.
- *
- * Pico supplies the reset and the form controls; everything below is this
- * application's own. Money is the point of the page, so figures are set in a
- * monospace with tabular figures and right aligned, and colour is spent only
- * where it carries meaning: the direction of an amount, and one accent for
- * whatever the reader can act on.
- */
-
 :root {
   --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-display: "Space Grotesk", var(--font-body);
@@ -60,8 +50,6 @@
   --ledger-mark: #f0c05a;
 }
 
-/* A grid or a flex row beats the user agent's `display: none`, and the page
-   hides sections by setting `hidden`. */
 [hidden] {
   display: none !important;
 }
@@ -109,9 +97,6 @@ body {
   overflow-x: auto;
 }
 
-/* Pico dresses every button as a filled control, including the one marked
-   `aria-current`. The bar is navigation, not a row of buttons, so these say
-   what they want outright rather than through Pico's variables. */
 .tab,
 .theme,
 .chip,
@@ -219,9 +204,6 @@ body {
 .dialog input {
   margin: 0;
   font-size: 0.88rem;
-  /* `background-color`, never `background`: the shorthand also clears the
-     `background-image` Pico draws a select's arrow with, which leaves a
-     dropdown looking exactly like a text box. */
   background-color: var(--ledger-surface);
   border-color: var(--ledger-line);
   color: var(--ledger-ink);
@@ -244,7 +226,6 @@ body {
   border-color: var(--ledger-accent);
 }
 
-/* The entry form asks seven small questions, so they share rows. */
 .entry-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
@@ -259,7 +240,6 @@ body {
   margin: 0;
 }
 
-/* A section heading inside a view, with its own count beside it. */
 .view-head--section {
   margin-top: 2.2rem;
   margin-bottom: 0.4rem;
@@ -414,9 +394,6 @@ h2.section {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   gap: 0.7rem 0.9rem;
-  /* Fields of different heights line up along their bottom edge, so a button
-     sits on the same line as the boxes beside it rather than floating above
-     them. The filter panel overrides this; see below. */
   align-items: end;
   padding: 0.95rem 1.1rem;
   margin-bottom: 1.6rem;
@@ -438,13 +415,9 @@ h2.section {
   gap: 0.5rem;
 }
 
-/* Nothing closes the filter panel any more, so its only button is Reset, in
-   the corner: quiet, out of the way, and not a row of its own. */
 .filters {
   position: relative;
   padding-top: 1.9rem;
-  /* The one grid that hangs its fields from the top: a picker that grows a row
-     of chips would otherwise push every field beside it down the panel. */
   align-items: start;
 }
 
@@ -473,8 +446,6 @@ h2.section {
   border: 0;
 }
 
-/* The chips a picker holds hang under it, and the dropdown covers them while
-   it is open — which is where they are least in the way. */
 .picker + .chips {
   margin-top: 0.35rem;
 }
@@ -514,9 +485,6 @@ h2.section {
   flex-basis: 100%;
 }
 
-/* A box the same colour as the panel it sits on is not a box. Pico draws these
-   itself, so what it needs is an edge dark enough to find and a fill in the
-   page's own accent rather than the browser's blue. */
 .field--check input[type="checkbox"],
 .filters input[type="checkbox"] {
   border-color: var(--ledger-muted);
@@ -546,10 +514,6 @@ h2.section {
   resize: vertical;
 }
 
-/* Every button in the form except the × on a chip. A form holding a picker
-   has chips inside it, and `.inline-form button` would outrank `.chip-x` by
-   the element in it — dressing each remove button as a submit, which is the
-   same trap `.filters button` fell into. Style a chip by its class. */
 .inline-form button:not(.chip-x) {
   margin: 0;
   width: auto;
@@ -577,7 +541,6 @@ h2.section {
   border-color: var(--ledger-accent);
 }
 
-/* The one action a reader comes to the ledger to take. */
 button.primary {
   width: auto;
   margin: 0;
@@ -598,7 +561,6 @@ button.primary:focus-visible {
   border-color: color-mix(in srgb, var(--ledger-mark) 85%, white);
 }
 
-/* A report is one report per currency; this is where one of them starts. */
 .group-head th {
   padding: 0.9rem 0.6rem 0.3rem;
   font-family: var(--font-mono);
@@ -617,7 +579,6 @@ button.primary:focus-visible {
 
 /* ---------- the budget ---------- */
 
-/* The month on show, stepped a month at a time. */
 .month-step {
   display: flex;
   align-items: center;
@@ -631,14 +592,6 @@ button.primary:focus-visible {
   text-align: center;
 }
 
-/*
- * One row per category: what was spent as a bar, the plan as a line across
- * it. Horizontal because a category name is a word, and a word under a
- * vertical column has to be turned on its side or cut short.
- *
- * Every bar is scaled against the widest figure on the page rather than
- * against its own plan, so the categories can be compared with each other.
- */
 .budget-chart {
   display: grid;
   grid-template-columns: minmax(6rem, 12rem) 1fr auto;
@@ -673,17 +626,10 @@ button.primary:focus-visible {
   background: color-mix(in srgb, var(--ledger-expense) 45%, transparent);
 }
 
-/* A group that brought more back than it cost. The bar always runs left to
-   right — it draws magnitudes — so the colour is what says which way the
-   money went. The over-plan rule above names three classes to this one's
-   two, so it wins wherever both apply, which is deliberate: a group planned
-   to be paid through that was paid too little is trouble, and trouble is
-   what the chart is read for. */
 .budget-spent.is-income {
   background: color-mix(in srgb, var(--ledger-income) 55%, transparent);
 }
 
-/* The plan, as a line the bar is meant to stop at. */
 .budget-mark {
   position: absolute;
   top: -0.15rem;
@@ -778,23 +724,6 @@ tbody tr:hover {
   white-space: nowrap;
 }
 
-/*
- * The table fills the page and no more, and the description is the column
- * that gives.
- *
- * Every other column holds something short that should not be broken — a
- * timestamp, a category pill, an amount — so each is left to size itself to
- * what it holds. The description is the one that can be fifty characters of
- * card number, code and timestamp with nothing in them to break a line at,
- * and that is what used to push the table off the page: a column can never
- * be narrower than its longest unbreakable word, so the table could not
- * shrink either.
- *
- * `anywhere` rather than `break-word`, because only `anywhere` lowers the
- * column's *minimum* width, and that minimum is what the table's own width
- * is built from. With it the description takes whatever room the other
- * columns leave and wraps inside it.
- */
 .table--wrapping {
   width: 100%;
 }
@@ -820,15 +749,12 @@ tbody tr:hover {
   opacity: 0.75;
 }
 
-/* The category a row would get, in a preview: not yet true of anything, so
-   it is the accent rather than the quiet grey a stored category wears. */
 .tag--new {
   border-color: var(--ledger-accent);
   color: var(--ledger-accent);
   background: color-mix(in srgb, var(--ledger-accent) 10%, transparent);
 }
 
-/* A category is a decision, so it is a control: the cell opens an editor. */
 button.tag {
   cursor: pointer;
   width: auto;
@@ -846,7 +772,6 @@ button.tag:focus-visible {
   color: var(--ledger-accent);
 }
 
-/* A row changed by hand wears a mark: the decision is the row's own. */
 .tag--by-hand {
   border-style: solid;
   border-color: color-mix(in srgb, var(--ledger-accent) 60%, transparent);
@@ -906,8 +831,6 @@ button.tag:focus-visible {
   background: var(--ledger-surface);
 }
 
-/* These labels are segments, not field captions: the panel's own label rule
-   would set them in small uppercase letters. */
 .segments label {
   flex: 1 1 0;
   display: block;
@@ -919,7 +842,6 @@ button.tag:focus-visible {
   color: inherit;
 }
 
-/* The radio still holds the state and the keyboard; only its look is ours. */
 .segments input {
   position: absolute;
   width: 1px;
@@ -1022,7 +944,6 @@ button.tag:focus-visible {
   position: fixed;
   z-index: 40;
   width: min(24rem, 92vw);
-  /* A window shorter than the form scrolls it rather than cutting it off. */
   max-height: calc(100vh - 1rem);
   overflow-y: auto;
   margin: 0;
@@ -1065,8 +986,6 @@ button.tag:focus-visible {
   font-size: 0.8rem;
 }
 
-/* The rule is the usual answer, so it gets a line of its own; the rarer
-   choices share the one below it. */
 .editor-actions .link[type="submit"] {
   flex-basis: 100%;
   text-align: left;
@@ -1163,9 +1082,6 @@ button.tag:focus-visible {
   color: var(--ledger-muted);
 }
 
-/* The one total that is an estimate, and has to read as one beside figures
-   that are not. A dashed border and no raised ground say "working" rather
-   than "record"; the exact totals keep the solid card they always had. */
 .total--approximate {
   background: none;
   border-style: dashed;
@@ -1195,8 +1111,6 @@ button.tag:focus-visible {
   background: var(--ledger-surface);
 }
 
-/* The viewBox does the scaling, so the drawing fits whatever width it is
-   given and keeps its proportions on a phone. */
 .chart {
   display: block;
   width: 100%;
@@ -1208,8 +1122,6 @@ button.tag:focus-visible {
   stroke-width: 1;
 }
 
-/* Zero is not just another rule: above it and below it mean opposite
-   things, which is the whole point of a profit chart. */
 .chart-zero {
   stroke: var(--ledger-muted);
   stroke-width: 1.5;
@@ -1229,9 +1141,6 @@ button.tag:focus-visible {
   stroke-linecap: round;
 }
 
-/* Planned is the quieter of the two, and dashed: it is a prediction, and
-   the page has used dashes for "worked out rather than recorded" since the
-   approximate total. Actual is solid and in the accent. */
 .chart-line--planned {
   stroke: var(--ledger-muted);
   stroke-dasharray: 5 4;
@@ -1287,9 +1196,6 @@ button.tag:focus-visible {
   background: var(--ledger-accent);
 }
 
-/* A rule tried but not saved. Dashed like everything else in bms that is
-   worked out rather than recorded, so "this has not happened" is legible
-   before a word of it is read. */
 .preview {
   margin: 0 0 1.5rem;
   padding: 1rem 1rem 0.25rem;
@@ -1305,36 +1211,24 @@ button.tag:focus-visible {
   margin: 0 0 0.4rem;
 }
 
-/* A hundred rows would push the rules themselves off the screen, and the
-   rules are what the reader came here to work on. The preview scrolls inside
-   its own box instead. */
 .preview .scroller {
   max-height: 26rem;
   overflow-y: auto;
 }
 
-/* A row the rule matches but would not move. Quieter, because the answer
-   for that row is "nothing happens". */
 .preview .is-kept td {
   opacity: 0.6;
 }
 
-/* A sentence that does not read, answered where it was asked. */
 .preview-bad {
   color: var(--ledger-expense);
 }
 
-/* Not a failure — the test ran and the answer is "nothing" — but the answer
-   to a question that was probably not the one meant. Accent rather than the
-   expense red, which in this page means something went wrong. */
 .preview-hint {
   color: var(--ledger-accent);
   font-weight: 500;
 }
 
-/* The converted table, fenced off the way the approximate total card is: a
-   dashed border says "derived" before a single figure is read, and the ≈ on
-   each of them says it again. The exact tables above carry neither. */
 .converted {
   margin-top: 2rem;
   padding: 1rem 1rem 0.25rem;
@@ -1352,15 +1246,11 @@ button.tag:focus-visible {
   gap: 0.4rem;
 }
 
-/* Which currencies a row is short of. Beside the name rather than in a column
-   of its own: most rows have nothing to say here. */
 .missing {
   color: var(--ledger-expense);
   font-size: 0.74rem;
 }
 
-/* A currency the rates do not cover is missing from the figure above it, so
-   this is the one note in a total card that has to be read, not skimmed. */
 .total-note {
   margin: 0.35rem 0 0;
   font-size: 0.74rem;
@@ -1449,19 +1339,15 @@ td.share {
 
 /* ---------- a field that picks from a list ---------- */
 
-/* The box and its dropdown. Relative, so the list hangs off the box rather
-   than off the panel, and above everything under it in the panel. */
 .picker {
   position: relative;
 }
 
 .picker input {
   width: 100%;
-  /* Room for the caret, which is what says this is a list and not a box. */
   padding-right: 1.6rem;
 }
 
-/* Drawn rather than written: a glyph would be a font's opinion of an arrow. */
 .picker::after {
   content: "";
   position: absolute;
@@ -1505,7 +1391,6 @@ td.share {
 
 /* ---------- the period ---------- */
 
-/* Reads as a field, behaves as a button: the whole period in one control. */
 .period-box {
   width: 100%;
   margin: 0;
@@ -1552,7 +1437,6 @@ td.share {
   display: flex;
 }
 
-/* The periods worth one click, down the side. */
 .period-presets {
   display: flex;
   flex-direction: column;
@@ -1646,7 +1530,6 @@ td.share {
   background: transparent;
 }
 
-/* Today is worth marking even when it is not part of the period. */
 .period-day.is-today {
   text-decoration: underline;
   text-underline-offset: 0.15em;
@@ -1683,8 +1566,6 @@ td.share {
 
 /* ---------- the About page ---------- */
 
-/* Questions a reader would ask, answers two sentences long. Closed by default:
-   the point is to scan the questions and open the one that is yours. */
 .faq {
   max-width: 64ch;
 }
@@ -1718,10 +1599,6 @@ td.share {
   color: var(--ledger-muted);
 }
 
-/* A heading inside one answer. The patterns for `like` belong to the question
-   about conditions — `like` is one of its nine comparisons — but they are a
-   page of symbols, and a reader who opened "what is a condition" should be
-   able to see where the sentence ends and the pattern reference begins. */
 .faq-sub {
   margin: 1.4rem 0 0.7rem;
   font-family: var(--font-display);
@@ -1737,9 +1614,6 @@ td.share {
   padding: 0.1em 0.35em;
 }
 
-/* A table of symbols and what they mean, which is a definition list and not
-   a table: there is one thing to say about each, and the pairs should stay
-   together when the column is narrow. */
 .legend {
   margin: 0 0 1rem;
 }

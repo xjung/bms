@@ -1,6 +1,3 @@
-//! End-to-end test of the import use case with the real adapters: file system
-//! reader, both statement parsers and a SQLite database on disk.
-
 use std::path::{Path, PathBuf};
 
 use bms_adapters::{CardCsvParser, FileStatementReader, SqliteStore, WalletCsvParser};
@@ -12,20 +9,17 @@ use bms_app::{
 };
 use bms_domain::{Matching, Source};
 
-/// A database path of its own for each test, removed when the guard drops.
 struct TempDatabase {
     path: PathBuf,
 }
 
 impl TempDatabase {
-    /// Reserve a unique path in the system temporary directory.
     fn new(name: &str) -> Self {
         let path = std::env::temp_dir().join(format!("bms-{}-{name}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         Self { path }
     }
 
-    /// Write [`SMALL_BankA`] beside the database and return its path.
     fn statement(&self) -> PathBuf {
         let path = self.path.with_extension("csv");
         std::fs::write(&path, SMALL_BankA).expect("the statement is writable");
@@ -35,7 +29,6 @@ impl TempDatabase {
 
 impl Drop for TempDatabase {
     fn drop(&mut self) {
-        // Write-ahead logging leaves two side files next to the database.
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", self.path.display()));
         }
@@ -43,12 +36,6 @@ impl Drop for TempDatabase {
     }
 }
 
-/// A five record BankA-Bank statement, written next to the test database.
-///
-/// The sample export in `data_examples/` is a whole quarter: the parser is
-/// held to it in `example_statements.rs`, while the use cases here want a
-/// statement small enough to answer every question about by hand. These are
-/// its first five rows, header and all.
 const SMALL_BankA: &str = "\
 Дата и время отображения по счёту,Дата и время совершения,Тип операции,Описание,Сумма в валюте операции,Сумма в валюте счёта,Остаток после операции,Город,МСС категория
 30.06.2026 09:21:45,30.06.2026 09:21:45,Капитализация по вкладу,-,0.00 EUR,0.00 EUR,0.00 EUR,-,-
@@ -58,14 +45,12 @@ const SMALL_BankA: &str = "\
 23.07.2026 14:10:03,20.07.2026 11:20:00,Безналичная оплата,MARKETPAY*FRESH,- 600000.00 VND,- 20.00 EUR,263.33 EUR,SOME CITY,9399
 ";
 
-/// Path of a sample export shipped with the repository.
 fn example(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../data_examples")
         .join(name)
 }
 
-/// Import both sample statements into `database`, returning the totals.
 fn import_samples(database: &Path) -> (usize, usize) {
     let repository = SqliteStore::open(database).expect("database opens");
     let reader = FileStatementReader::new();
@@ -95,8 +80,6 @@ fn importing_the_samples_twice_stores_them_once() {
     let first = import_samples(&database.path);
     let second = import_samples(&database.path);
 
-    // Six BankT rows, and the BankA quarter but for the ten operations the
-    // bank had not settled when the statement was taken.
     assert_eq!(first, (146, 0));
     assert_eq!(second, (0, 146));
 
@@ -105,14 +88,10 @@ fn importing_the_samples_twice_stores_them_once() {
         .list(&TransactionQuery::default())
         .expect("listing works");
     assert_eq!(stored.len(), 146);
-    // Newest first, across both banks. The newest of all is the last payment
-    // the bank had settled; the days after it are the ones it was still
-    // processing, which no statement has booked yet.
     let newest = &stored[0];
     assert_eq!(newest.source(), &Source::demo());
     assert_eq!(newest.description(), "MARKETPAY FRESH-09");
     assert!(newest.booked_at().is_some(), "nothing pending was stored");
-    // The oldest is the deposit's interest, the first row of the quarter.
     let oldest = stored.last().expect("the samples are not empty");
     assert_eq!(oldest.amount().to_string(), "0.00 EUR");
     assert_eq!(oldest.description(), "Капитализация по вкладу");
@@ -142,7 +121,6 @@ fn summarising_the_samples_keeps_currencies_and_transfers_apart() {
         .iter()
         .find(|total| total.currency.as_str() == "RUB")
         .expect("a rouble total exists");
-    // The two 40 000 RUB legs of the transfer between own accounts cancel out.
     assert_eq!(roubles.income_minor, 7_764_019);
     assert_eq!(roubles.expense_minor, 4_150_000);
 
@@ -155,8 +133,6 @@ fn summarising_the_samples_keeps_currencies_and_transfers_apart() {
             group_by: SummaryDimension::Category,
         })
         .expect("summary works");
-    // The only analytics-relevant transfer in the sample carries a payment
-    // message, so it is categorised by that message rather than as "Переводы".
     assert!(
         !spending.rows.iter().any(|row| row.group == "Переводы"),
         "the transfer label was replaced by the message"
@@ -170,7 +146,6 @@ fn summarising_the_samples_keeps_currencies_and_transfers_apart() {
     assert_eq!(cafe.expense_minor, 90_000);
 }
 
-/// Import the BankT sample.
 fn import_sample(database: &Path) -> bms_app::ImportReport {
     let repository = SqliteStore::open(database).expect("database opens");
     let reader = FileStatementReader::new();
@@ -182,7 +157,6 @@ fn import_sample(database: &Path) -> bms_app::ImportReport {
         .expect("the BankT sample imports")
 }
 
-/// Import [`SMALL_BankA`].
 fn import_demo(database: &TempDatabase) -> bms_app::ImportReport {
     let repository = SqliteStore::open(&database.path).expect("database opens");
     let reader = FileStatementReader::new();
@@ -194,8 +168,6 @@ fn import_demo(database: &TempDatabase) -> bms_app::ImportReport {
         .expect("the statement imports")
 }
 
-/// A rule written after the fact decides a re-import, exactly as one written
-/// before it would have.
 #[test]
 fn rules_written_after_an_import_decide_it_on_the_next_one() {
     let database = TempDatabase::new("categories");
@@ -226,14 +198,10 @@ fn rules_written_after_an_import_decide_it_on_the_next_one() {
             Matching::Condition,
         )
         .expect("a condition that reads");
-    // The parser reports the operation type where the bank left the
-    // description a dash, so the capitalisation is ruled by that wording.
     manage
         .set("Капитализация по вкладу", "Проценты", Matching::Literal)
         .expect("both sides are filled");
 
-    // Re-importing the same statement stores nothing new, but the rules the
-    // page and the command line now hold are what it would arrive as.
     let second = import_demo(&database);
     let categories = second.categories.expect("the categoriser ran");
     assert_eq!(second.duplicates, 5);
@@ -253,8 +221,6 @@ fn rules_written_after_an_import_decide_it_on_the_next_one() {
         .iter()
         .map(bms_domain::Transaction::category)
         .collect();
-    // What a rule decides, a rule keeps: the stored rows followed the rules
-    // the moment they were written, rather than waiting for a re-import.
     assert_eq!(
         labels,
         [
@@ -275,9 +241,6 @@ fn editing_a_rule_recategorises_history() {
     let repository = SqliteStore::open(&database.path).expect("database reopens");
     let manage = ManageRules::new(&repository, &repository, &repository);
 
-    // Re-spelled description: the rule lands on the stored rows whatever the
-    // case it was typed in, and its category is approved as typed, there being
-    // no approved spelling to adopt.
     let change = manage
         .set("marketpay*fresh", "перевод", Matching::Literal)
         .expect("both sides are filled");
@@ -287,7 +250,6 @@ fn editing_a_rule_recategorises_history() {
         "both Vietnamese payments were re-categorised"
     );
 
-    // A category nobody has used yet is stored exactly as typed.
     let change = manage
         .set("MARKETPAY*FRESH", "Подписки", Matching::Literal)
         .expect("both sides are filled");
@@ -312,8 +274,6 @@ fn editing_a_rule_recategorises_history() {
             .expect("the map is writable")
     );
     assert!(manage.list().expect("the map is readable").is_empty());
-    // No rule remains to decide the rows, so they keep the category they
-    // carry rather than being stripped of it.
     assert_eq!(
         repository
             .list(&TransactionQuery::default())
@@ -323,8 +283,6 @@ fn editing_a_rule_recategorises_history() {
     );
 }
 
-/// Forgetting the rule that won must hand its rows to the rule that remains —
-/// the report behind a rule change has to be the rules as a whole.
 #[test]
 fn forgetting_a_rule_hands_its_rows_to_the_rule_that_remains() {
     let database = TempDatabase::new("redecide");
@@ -384,8 +342,6 @@ fn an_unanswerable_import_reports_what_it_could_not_categorise() {
             .contains(&"MARKETPAY*FRESH".to_owned())
     );
 
-    // Nothing was decided on the way past: the rules and the vocabulary stay
-    // empty until a rule is written about these descriptions.
     let repository = SqliteStore::open(&database.path).expect("database reopens");
     assert!(repository.all().expect("the map is readable").is_empty());
     assert!(
@@ -398,8 +354,6 @@ fn an_unanswerable_import_reports_what_it_could_not_categorise() {
 #[test]
 fn the_report_lists_what_the_banks_left_undecided() {
     let database = TempDatabase::new("unreviewed");
-    // Imported with no rules at all: the BankT rows carry the bank's own
-    // labels, exactly the state a first import leaves behind.
     import_samples(&database.path);
     let store = SqliteStore::open(&database.path).expect("database reopens");
 
@@ -423,8 +377,6 @@ fn the_report_lists_what_the_banks_left_undecided() {
         "most used first"
     );
 
-    // Pointing a label at a category settles it for good: the alias, the
-    // stored rows, and every later statement spelling it that way.
     let renamed = ReviewCategories::new(&store, &store, &store, &store)
         .rename("Супермаркеты", "Продукты")
         .expect("both sides are filled");
@@ -439,8 +391,6 @@ fn the_report_lists_what_the_banks_left_undecided() {
     assert_eq!(settled.unreviewed.len(), 4);
     assert_eq!(settled.categories.len(), 1);
 
-    // Re-importing the same statement needs no decision: the alias applies
-    // silently, and the labels nothing covers are reported again.
     let repeat = import_sample(&database.path);
     let categories = repeat.categories.expect("the categoriser ran");
     assert_eq!(repeat.duplicates, 6, "nothing new was stored");
@@ -464,8 +414,6 @@ fn a_merge_under_the_wrong_name_can_be_renamed_afterwards() {
         .set("Маркет", "Супермаркеты", Matching::Literal)
         .expect("a rule is settable");
 
-    // Two labels folded into one category, under the name of the label that
-    // happened to be typed first.
     let renaming = review
         .rename("Кафе", "Супермаркеты")
         .expect("both sides are filled");
@@ -474,7 +422,6 @@ fn a_merge_under_the_wrong_name_can_be_renamed_afterwards() {
         "a label nobody approved is a label, not a category"
     );
 
-    // The name that was wanted all along, decided after the merge.
     let renaming = review
         .rename("Супермаркеты", "Продукты")
         .expect("both sides are filled");
@@ -499,19 +446,13 @@ fn a_merge_under_the_wrong_name_can_be_renamed_afterwards() {
         .map(|entry| (entry.category.name(), entry.transactions))
         .collect();
     assert_eq!(approved, [("Продукты", 2)]);
-    // Both old names still resolve, so a later statement using either lands in
-    // the renamed category without asking again.
     let repeat = import_sample(&database.path);
     let categories = repeat.categories.expect("the categoriser ran");
     assert_eq!(categories.unified, 2, "Супермаркеты and Кафе both folded");
 
-    // Forgetting one of those labels leaves the category, and its own rows,
-    // alone.
     let removal = review.remove("кафе").expect("readable");
     assert!(matches!(removal, Removal::Alias(_)));
 
-    // Forgetting the category itself puts its labels back up for review
-    // without touching a single transaction.
     let Removal::Category(removed) = review.remove("Продукты").expect("readable") else {
         panic!("an approved category is removed as a category")
     };

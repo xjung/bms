@@ -33,74 +33,43 @@ use crate::error::AppError;
 use crate::state::AppState;
 use crate::upload::UploadedStatements;
 
-/// `DD/MM/YYYY`, which is what the period boxes on the page ask for.
 const SLASHED_DATE: &[time::format_description::BorrowedFormatItem<'static>] =
     format_description!("[day]/[month]/[year]");
 
-/// `DD.MM.YYYY`, accepted because it is how the statements themselves read.
 const DOTTED_DATE: &[time::format_description::BorrowedFormatItem<'static>] =
     format_description!("[day].[month].[year]");
 
-/// `YYYY-MM-DD`, accepted because a script or a date picker writes that.
 const ISO_DATE: &[time::format_description::BorrowedFormatItem<'static>] =
     format_description!("[year]-[month]-[day]");
 
-/// Every way a period bound may be written, tried in order.
 const DATE_FORMS: [&[time::format_description::BorrowedFormatItem<'static>]; 3] =
     [SLASHED_DATE, DOTTED_DATE, ISO_DATE];
 
-/// Last second of a day, so a `to` date covers the whole of it.
 const END_OF_DAY: Time = match Time::from_hms(23, 59, 59) {
     Ok(time) => time,
     Err(_) => unreachable!(),
 };
 
-/// Rows one listing returns before the page starts asking for less.
 const PAGE: usize = 500;
 
 /// The filters every read shares, as the query string carries them.
 #[derive(Debug, Default, Deserialize)]
 pub struct FilterParams {
-    /// Earliest operation date, `DD/MM/YYYY`.
     from: Option<String>,
-    /// Latest operation date, inclusive of the whole day.
     to: Option<String>,
-    /// Banks to keep, one per line; `sample`, `demo`, or one named by hand.
-    ///
-    /// One field of lines rather than a repeated parameter, because that is
-    /// what the exclusions already are and what the chips on the page hold.
-    /// A single value with no line break is still one value, so a request
-    /// written by hand reads the same as it always did.
     source: Option<String>,
-    /// Approved categories or bank labels to keep, one per line.
     category: Option<String>,
-    /// Budget groups to keep, one per line: every category in any of them.
     group: Option<String>,
-    /// Three letter currency codes of the account amount, one per line.
     currency: Option<String>,
-    /// `income` or `expense`.
     kind: Option<String>,
-    /// Leave out what the bank excludes from its own analytics.
     #[serde(default)]
     analytics_only: bool,
-    /// Categories to leave out, one per line.
     exclude_categories: Option<String>,
-    /// Descriptions to leave out, one per line.
-    ///
-    /// A repeated query parameter would need a form encoding of its own; one
-    /// field of lines is what the textarea on the page already holds.
     exclude: Option<String>,
-    /// Maximum rows to return.
     limit: Option<usize>,
 }
 
 impl FilterParams {
-    /// Map the parameters onto a repository query.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AppError::Request`] if a date, currency, bank or direction is
-    /// not one this program knows.
     fn to_query(&self, limit: Option<usize>) -> Result<TransactionQuery, AppError> {
         Ok(TransactionQuery {
             from: parse_bound(self.from.as_deref(), Time::MIDNIGHT)?,
@@ -123,15 +92,6 @@ impl FilterParams {
         })
     }
 
-    /// What a file of the rows these filters select is called, without the
-    /// `bms-` in front or the `.csv` behind.
-    ///
-    /// The filters themselves, so that a folder of exports says what each one
-    /// holds. They are a person's own typing, though, and a file name is not:
-    /// a period is written with slashes, and a filter holding two categories
-    /// holds the line break between them — which a header value may not carry
-    /// at all. So the parts are joined and then tidied, and nothing of what a
-    /// person chose reaches the header as they typed it.
     fn name(&self) -> String {
         let mut parts = Vec::new();
         if let Some(from) = &self.from {
@@ -162,31 +122,20 @@ impl FilterParams {
             parts.push(format!("limit={limit}"));
         }
         let joined = parts.join("_");
-        // A reader who picked twenty categories wants a file, not a sentence,
-        // and a path component stops being one somewhere past this.
         squeeze(&joined[..cut(&joined, NAME)], |character| {
             character.is_alphanumeric() || matches!(character, ' ' | '-' | '_' | '.')
         })
     }
 }
 
-/// Longest a download's name may be before the filters in it are cut short.
 const NAME: usize = 80;
 
-/// Where to cut `text` so it is no longer than `most` characters and still
-/// text.
 fn cut(text: &str, most: usize) -> usize {
     text.char_indices()
         .nth(most)
         .map_or(text.len(), |(at, _)| at)
 }
 
-/// `text` with every character `keep` rejects turned into a single hyphen.
-///
-/// Runs collapse, and the ends are cleared of what a name should not begin or
-/// end with — Windows refuses a file whose name ends in a dot or a space, and
-/// a hyphen or an underscore at either end is only the mark of something taken
-/// out: the plain form of a Russian name is all separator and no word.
 fn squeeze(text: &str, keep: impl Fn(char) -> bool) -> String {
     let mut name = String::with_capacity(text.len());
     for character in text.chars() {
@@ -200,13 +149,6 @@ fn squeeze(text: &str, keep: impl Fn(char) -> bool) -> String {
         .to_owned()
 }
 
-/// How a download tells the browser what to call it.
-///
-/// Twice, as RFC 6266 asks. The plain form carries what a reader that knows
-/// nothing else can use, which is the ASCII of it; the encoded form carries
-/// the whole name, which for these filters is mostly Russian. A browser that
-/// understands both prefers the second, so the Cyrillic survives rather than
-/// arriving as whatever the reader guessed the bytes meant.
 fn disposition(name: &str) -> String {
     if name.is_empty() {
         return "attachment; filename=\"bms.csv\"".to_owned();
@@ -225,8 +167,6 @@ fn disposition(name: &str) -> String {
     )
 }
 
-/// `text` as the `value-chars` of RFC 5987: the unreserved characters as they
-/// are, and every other byte written out.
 fn encoded(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
@@ -239,7 +179,6 @@ fn encoded(text: &str) -> String {
     out
 }
 
-/// The filled lines of a field, trimmed.
 fn lines(text: Option<&str>) -> Vec<String> {
     text.iter()
         .flat_map(|value| value.lines())
@@ -249,19 +188,12 @@ fn lines(text: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-/// The value of a filled field, or nothing.
 fn filled(text: Option<&str>) -> Option<String> {
     text.map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
 }
 
-/// Parse every filled line of a field with `parse`.
-///
-/// # Errors
-///
-/// Returns [`AppError::Request`] with whatever `parse` objected to, naming the
-/// line it objected to.
 fn parse_lines<T>(
     text: Option<&str>,
     parse: impl Fn(&str) -> Result<T, String>,
@@ -272,11 +204,6 @@ fn parse_lines<T>(
         .collect()
 }
 
-/// Parse a filled field with `parse`, treating a blank one as absent.
-///
-/// # Errors
-///
-/// Returns [`AppError::Request`] with whatever `parse` objected to.
 fn parse_optional<T>(
     text: Option<&str>,
     parse: impl Fn(&str) -> Result<T, String>,
@@ -286,17 +213,6 @@ fn parse_optional<T>(
         .transpose()
 }
 
-/// Parse one end of a period, which is a bare date taking `default_time`.
-///
-/// A date input of its own would be rendered in whatever order the reader's
-/// browser prefers, which for a European statement is the wrong one and not
-/// something a page can decide. So the boxes are ordinary text, and every
-/// form a person here would plausibly type is accepted.
-///
-/// # Errors
-///
-/// Returns [`AppError::Request`] if the text is not a date in any of
-/// [`DATE_FORMS`].
 fn parse_bound(
     text: Option<&str>,
     default_time: Time,
@@ -310,26 +226,13 @@ fn parse_bound(
     })
 }
 
-/// What separates one group of three digits from the next.
-///
-/// A no-break space, so a figure never wraps across two lines, and one of the
-/// separators [`Money::parse`] already drops — which is what lets a page send
-/// a grouped figure straight back, as the entry form does when it fills itself
-/// in from a row.
 const DIGIT_GROUP: char = '\u{a0}';
 
 /// An amount, as a number to compute with and as text to show.
 #[derive(Debug, Serialize)]
 pub struct MoneyView {
-    /// Minor units, for sorting and charting.
     minor: i64,
-    /// Three letter code.
     currency: String,
-    /// The amount as a person reads it: `-1 234 567.89`.
-    ///
-    /// Grouped here rather than in [`Money`]'s own `Display`, which the CSV
-    /// export uses: a spreadsheet reading a column of figures wants digits and
-    /// nothing else.
     text: String,
 }
 
@@ -343,11 +246,6 @@ impl From<Money> for MoneyView {
     }
 }
 
-/// Put [`DIGIT_GROUP`] between every three digits of the whole part.
-///
-/// Works on the rendered amount rather than on the number, so there is one
-/// place that decides how money is written and this only decides how it is
-/// read.
 fn group_digits(amount: &str) -> String {
     let (whole, fraction) = amount.split_once('.').unwrap_or((amount, ""));
     let (sign, digits) = whole.split_at(usize::from(whole.starts_with('-')));
@@ -355,8 +253,6 @@ fn group_digits(amount: &str) -> String {
     let mut grouped = String::with_capacity(amount.len() + digits.len() / 3 + 1);
     grouped.push_str(sign);
     for (position, digit) in digits.chars().enumerate() {
-        // Counted from the left, a separator goes wherever the digits still to
-        // come are a multiple of three.
         if position > 0 && (digits.len() - position) % 3 == 0 {
             grouped.push(DIGIT_GROUP);
         }
@@ -380,13 +276,10 @@ mod tests {
 
         assert_eq!(shown(123_456_789), "1\u{a0}234\u{a0}567.89");
         assert_eq!(shown(-123_456_789), "-1\u{a0}234\u{a0}567.89");
-        // A separator belongs between groups, never at either end.
         assert_eq!(shown(100_000), "1\u{a0}000.00");
         assert_eq!(shown(99_999), "999.99");
         assert_eq!(shown(0), "0.00");
         assert_eq!(shown(-5), "-0.05");
-        // And what is written must read back, since the entry form sends it
-        // straight back when it fills itself in from a row.
         assert_eq!(
             Money::parse(&shown(-123_456_789), eur).expect("a grouped figure is an amount"),
             Money::from_minor_units(-123_456_789, eur)
@@ -398,8 +291,6 @@ mod tests {
         let filters = FilterParams {
             from: Some("01/07/2026".to_owned()),
             to: Some("31/07/2026".to_owned()),
-            // Two chosen categories cross as two lines, which is the one a
-            // header value may not carry at all.
             category: Some("Кафе\nПродукты".to_owned()),
             ..FilterParams::default()
         };
@@ -410,8 +301,6 @@ mod tests {
             HeaderValue::from_str(&disposition).is_ok(),
             "a name must be sendable: {disposition}"
         );
-        // The plain form is what a reader that knows only ASCII can use; the
-        // encoded one carries the Russian.
         assert!(
             disposition.starts_with("attachment; filename=\"bms-01-07-2026_31-07-2026.csv\";"),
             "{disposition}"
@@ -431,8 +320,6 @@ mod tests {
             "no filters is the whole ledger, and that is what it is called"
         );
 
-        // A filter written in nothing but punctuation leaves no name behind,
-        // and a file called `bms-.csv` is not an improvement on `bms.csv`.
         let filters = FilterParams {
             category: Some("///".to_owned()),
             ..FilterParams::default()
@@ -456,40 +343,22 @@ mod tests {
 /// One stored transaction.
 #[derive(Debug, Serialize)]
 pub struct TransactionView {
-    /// What names this row when the page asks to pin its category.
     fingerprint: String,
-    /// Whether its category was set on the row by hand.
     pinned: bool,
-    /// Whether a person typed the row rather than a bank exporting it, which
-    /// is what decides whether the page may offer to change or remove it.
     manual: bool,
-    /// When the operation was performed.
     occurred_at: String,
-    /// When it reached the account, when that differs.
     booked_at: Option<String>,
-    /// Which bank it came from.
     source: String,
-    /// Account name, where the export names one.
     account: Option<String>,
-    /// Card, where the export names one.
     card: Option<String>,
-    /// What the statement called it.
     description: String,
-    /// The bank's own kind of operation.
     operation_type: Option<String>,
-    /// The category it counts as, if it has one yet.
     category: Option<String>,
-    /// Amount in the account currency.
     amount: MoneyView,
-    /// Amount in the currency it was made in, when that differs.
     original: Option<MoneyView>,
-    /// Where it happened.
     city: Option<String>,
-    /// Merchant category code.
     mcc: Option<u16>,
-    /// `income` or `expense`.
     kind: String,
-    /// Whether the bank counts it as spending.
     analytics: bool,
 }
 
@@ -520,17 +389,11 @@ impl From<&Transaction> for TransactionView {
 /// One aggregated group, or one per-currency total.
 #[derive(Debug, Serialize)]
 pub struct SummaryRowView {
-    /// Category, month or bank, depending on the grouping.
     group: String,
-    /// Currency the figures are in.
     currency: String,
-    /// Money in.
     income: MoneyView,
-    /// Money out, as a positive figure.
     expense: MoneyView,
-    /// Income less expenses.
     net: MoneyView,
-    /// Transactions behind the group.
     count: u64,
 }
 
@@ -551,17 +414,10 @@ impl From<&SummaryRow> for SummaryRowView {
 /// A summary and its totals.
 #[derive(Debug, Serialize)]
 pub struct SummaryView {
-    /// What the rows are grouped by.
     group_by: String,
-    /// The groups, most used first.
     rows: Vec<SummaryRowView>,
-    /// One total per currency.
     totals: Vec<SummaryRowView>,
-    /// All of them together in one currency, when one has been chosen and
-    /// there are rates to do it with.
     approximate: Option<ApproximateView>,
-    /// Every row converted into that currency, the currencies of a group
-    /// added together. Empty when nothing could be converted.
     converted: Vec<ApproximateRowView>,
 }
 
@@ -584,18 +440,11 @@ impl From<&SummaryReport> for SummaryView {
 /// exact per-currency tables beside it are untouched.
 #[derive(Debug, Serialize)]
 pub struct ApproximateRowView {
-    /// The group, spelled as the exact rows spell it.
     group: String,
-    /// Converted income.
     income: MoneyView,
-    /// Converted expenses, as a positive magnitude.
     expense: MoneyView,
-    /// Income less expenses.
     net: MoneyView,
-    /// Transactions behind it, across every currency.
     count: u64,
-    /// Currencies of this group no stored rate covered, so the figures above
-    /// are short of them.
     missing: Vec<String>,
 }
 
@@ -621,25 +470,16 @@ impl From<&ApproximateRow> for ApproximateRowView {
 /// available.
 #[derive(Debug, Serialize)]
 pub struct ApproximateView {
-    /// The currency everything was converted into.
     currency: String,
-    /// Converted income.
     income: MoneyView,
-    /// Converted expenses, as a positive magnitude.
     expense: MoneyView,
-    /// Income less expenses.
     net: MoneyView,
-    /// The day the rates were read for, `YYYY-MM-DD`.
     on: String,
-    /// Whether `on` is the last day of the period being reported.
     exact: bool,
-    /// Currencies no stored rate covered, and which are therefore not in the
-    /// figures above.
     missing: Vec<String>,
 }
 
 impl ApproximateView {
-    /// Render an approximation, saying whether its rates are of the right day.
     fn of(approximation: &Approximation, period_ends: Date) -> Self {
         Self {
             currency: approximation.currency.to_string(),
@@ -660,31 +500,23 @@ impl ApproximateView {
 /// An approved category and how much it is used.
 #[derive(Debug, Serialize)]
 pub struct CategoryView {
-    /// The approved spelling.
     name: String,
-    /// Transactions resolving to it.
     transactions: u64,
-    /// Labels that resolve to it, its own name included.
     labels: usize,
 }
 
 /// A bank label nobody has decided about yet.
 #[derive(Debug, Serialize)]
 pub struct UnreviewedView {
-    /// The most common spelling.
     label: String,
-    /// Every spelling in use.
     spellings: Vec<String>,
-    /// Transactions carrying any of them.
     transactions: u64,
 }
 
 /// The state of the vocabulary.
 #[derive(Debug, Serialize)]
 pub struct VocabularyView {
-    /// Approved categories, most used first.
     categories: Vec<CategoryView>,
-    /// Labels still waiting for a decision.
     unreviewed: Vec<UnreviewedView>,
 }
 
@@ -716,11 +548,8 @@ impl From<&VocabularyReport> for VocabularyView {
 /// One rule of the category map.
 #[derive(Debug, Serialize)]
 pub struct RuleView {
-    /// The description as first seen, or the condition as written.
     description: String,
-    /// The category it assigns.
     category: String,
-    /// `literal` or `condition`.
     matching: String,
 }
 
@@ -737,24 +566,12 @@ impl From<&CategoryRule> for RuleView {
 /// What the filter controls can offer.
 #[derive(Debug, Serialize)]
 pub struct MetaView {
-    /// Banks present in the database, and the ones this build can read.
     sources: Vec<String>,
-    /// Currencies present in the database.
     currencies: Vec<String>,
-    /// Every label a filter could name: approved categories and the labels
-    /// still waiting for review.
     categories: Vec<String>,
-    /// Every budget group there is, so a filter and the group form can both
-    /// offer them without asking twice.
     groups: Vec<String>,
-    /// The groups counted as income rather than spending, as the setting
-    /// holds them.
     income_groups: Vec<String>,
-    /// The currency the accounts are kept in: what reports are totalled in
-    /// and what budgets are compared in, if one has been chosen.
     main_currency: Option<String>,
-    /// The site rates would be read from, so the page can name it in the
-    /// question it asks before reading them.
     rate_site: String,
 }
 
@@ -784,8 +601,6 @@ pub async fn meta(State(state): State<AppState>) -> Result<Json<MetaView>, AppEr
                 .collect();
             categories.sort_unstable();
             categories.dedup();
-            // Grouping by bank names every source that is stored, which is
-            // how one typed by hand on a manual row reaches the filters.
             let mut sources: Vec<String> = report
                 .rows
                 .iter()
@@ -848,7 +663,6 @@ pub async fn transactions(
 /// How a summary is grouped, as the query string carries it.
 #[derive(Debug, Deserialize)]
 pub struct GroupParams {
-    /// `category`, `group`, `month` or `source`.
     group_by: Option<String>,
 }
 
@@ -875,9 +689,6 @@ pub async fn summary(
         }
     };
     let filter = params.to_query(None)?;
-    // Rates are a fact about a day, so the period's last day is the one to
-    // convert at. A period with no end is running up to now, and now is
-    // today.
     let ends = filter
         .to
         .map_or_else(|| state.now().date(), PrimitiveDateTime::date);
@@ -906,10 +717,7 @@ pub async fn summary(
 /// The settings a person chooses about the program itself.
 #[derive(Debug, Deserialize)]
 pub struct SettingsBody {
-    /// Currency to keep the accounts in, or `null` to keep them in none.
     main_currency: Option<String>,
-    /// Groups money arrives through, one per line; absent leaves the setting
-    /// alone, blank clears it.
     income_groups: Option<String>,
 }
 
@@ -926,8 +734,6 @@ pub async fn set_settings(
     State(state): State<AppState>,
     Json(body): Json<SettingsBody>,
 ) -> Result<Json<MetaView>, AppError> {
-    // Blank and absent both mean "no total", which is what the empty option in
-    // the picker sends.
     let chosen = body
         .main_currency
         .as_deref()
@@ -936,8 +742,6 @@ pub async fn set_settings(
         .map(Currency::new)
         .transpose()
         .map_err(|error| AppError::Request(error.to_string()))?;
-    // Absent leaves the setting alone; present and blank clears it. A form
-    // that only changes the currency must not quietly forget the groups.
     let income = body.income_groups.map(|groups| {
         groups
             .lines()
@@ -967,57 +771,33 @@ pub async fn set_settings(
 /// One category's month: what was planned, and what it came to.
 #[derive(Debug, Serialize)]
 pub struct BudgetLineView {
-    /// The group, in its approved spelling.
     group: String,
-    /// What was planned, in the currency it was planned in. `null` for a
-    /// group that was spent in without a plan.
     planned: Option<MoneyView>,
-    /// That figure in the main currency, which is what the bar is drawn
-    /// against. `null` when no stored rate covers the two.
     planned_converted: Option<MoneyView>,
-    /// What the group cost: spending less income, in the main currency.
     spent: MoneyView,
-    /// Whether more was spent than planned.
     over: bool,
-    /// Currencies this group was spent in that no rate covered.
     missing: Vec<String>,
 }
 
 /// A month, planned against what happened.
 #[derive(Debug, Serialize)]
 pub struct BudgetView {
-    /// The month, `YYYY-MM`.
     month: String,
-    /// The currency everything is compared in.
     currency: String,
-    /// The groups, planned ones first and most overspent at the top.
     lines: Vec<BudgetLineView>,
-    /// Everything planned, in the main currency.
     planned: MoneyView,
-    /// Everything the groups cost, in the main currency.
     spent: MoneyView,
-    /// What was spent in categories belonging to no group at all.
     ungrouped: MoneyView,
-    /// What this month is expected to bring in, in the currency it was
-    /// typed in, or `null` if nobody has said.
     income: Option<MoneyView>,
-    /// What the income groups actually brought in, in the main currency.
-    /// Those groups are not among `lines`.
     received: MoneyView,
-    /// The categories the budget page leaves out, as the setting holds them.
     excluded: Vec<String>,
-    /// Every group there is, so the form can offer them.
     groups: Vec<String>,
-    /// The day of the rates used, `YYYY-MM-DD`, if any were needed.
     on: Option<String>,
-    /// Whether the month's last day is the day those rates are from.
     exact: bool,
-    /// Whether anything here had to be converted to be compared.
     converted: bool,
 }
 
 impl BudgetView {
-    /// Render a month, with what the form around it needs.
     fn of(
         month: &BudgetMonth,
         excluded: Vec<String>,
@@ -1053,12 +833,6 @@ impl BudgetView {
     }
 }
 
-/// A month rendered with everything the page draws around it.
-///
-/// The groups and the exclusions are read beside the figures rather than from
-/// a route of their own: the page needs all three to draw one screen, and
-/// three requests to show one month is three chances to show a mismatched
-/// one.
 fn budget_view(
     store: &bms_adapters::SqliteStore,
     month: Month,
@@ -1074,9 +848,6 @@ fn budget_view(
         .filter(|line| !line.is_empty())
         .map(str::to_owned)
         .collect();
-    // The form offers only groups there is a cost to plan: a group money
-    // arrives through is not in the table, so offering it would be offering
-    // a plan nothing would ever show.
     let income_groups = ReadBudget::income_groups(store)?;
     let groups = ManageGroups::new(store, store)
         .report()?
@@ -1091,16 +862,10 @@ fn budget_view(
 /// Which month to read.
 #[derive(Debug, Deserialize)]
 pub struct MonthParams {
-    /// The month, `YYYY-MM`. This one when absent.
     month: Option<String>,
 }
 
 impl MonthParams {
-    /// The month asked for, or the one we are in.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AppError::Request`] if the month is not a month.
     fn month(&self, today: Date) -> Result<Month, AppError> {
         match self.month.as_deref() {
             Some(text) => Month::parse(text).map_err(|error| AppError::Request(error.to_string())),
@@ -1136,12 +901,8 @@ pub async fn budget(
 /// A figure planned for one category.
 #[derive(Debug, Deserialize)]
 pub struct BudgetBody {
-    /// The month, `YYYY-MM`.
     month: Option<String>,
-    /// The group it is planned for.
     group: String,
-    /// How much. Negative for a group a person expects to be paid through.
-    /// Blank or absent forgets the plan.
     amount: Option<String>,
 }
 
@@ -1163,9 +924,6 @@ pub async fn set_budget(
         month: body.month.clone(),
     }
     .month(today)?;
-    // Owned, because the closure below outlives this body: a blank figure and
-    // no figure at all both mean "forget what was planned", which is what the
-    // page sends when the box is cleared.
     let typed = body
         .amount
         .as_deref()
@@ -1199,7 +957,6 @@ pub async fn set_budget(
 /// Which month to copy a plan from.
 #[derive(Debug, Deserialize)]
 pub struct CopyBudgetBody {
-    /// The month to copy into, `YYYY-MM`.
     month: Option<String>,
 }
 
@@ -1231,9 +988,7 @@ pub async fn copy_budget(
 /// One group and what is in it.
 #[derive(Debug, Serialize)]
 pub struct GroupView {
-    /// The group, in its approved spelling.
     group: String,
-    /// The categories in it, sorted.
     categories: Vec<String>,
 }
 
@@ -1261,9 +1016,7 @@ pub async fn groups(State(state): State<AppState>) -> Result<Json<Vec<GroupView>
 /// Which category goes in which group.
 #[derive(Debug, Deserialize)]
 pub struct GroupBody {
-    /// The group. Blank or absent takes the category out of its group.
     group: Option<String>,
-    /// The category being placed.
     category: String,
 }
 
@@ -1303,18 +1056,14 @@ pub async fn set_group(
 /// A group being renamed.
 #[derive(Debug, Deserialize)]
 pub struct RenameGroupBody {
-    /// The group as it is named now.
     from: String,
-    /// What to call it. An existing group merges the two.
     to: String,
 }
 
 /// What renaming a group did.
 #[derive(Debug, Serialize)]
 pub struct GroupRenameView {
-    /// Memberships rewritten to the new name.
     moved: usize,
-    /// Budgets carried over, added together where both months were planned.
     budgets: usize,
 }
 
@@ -1340,9 +1089,7 @@ pub async fn rename_group(
 /// What a month is expected to bring in.
 #[derive(Debug, Deserialize)]
 pub struct IncomeBody {
-    /// The month, `YYYY-MM`. This one when absent.
     month: Option<String>,
-    /// How much. Blank or absent forgets the expectation.
     amount: Option<String>,
 }
 
@@ -1392,40 +1139,22 @@ pub async fn set_budget_income(
 /// Which months the profit chart covers.
 #[derive(Debug, Deserialize)]
 pub struct ProfitParams {
-    /// First month of the run, `YYYY-MM`. This one when absent.
     month: Option<String>,
-    /// How many months to cover, that one included. Twelve when absent.
-    ///
-    /// Counted as months *shown*, not as months added: twelve from January
-    /// ends in December, not the January after. The chart's own labels say
-    /// "12 months", and showing thirteen would make a liar of them.
     months: Option<u32>,
 }
 
-/// Longest run the chart will draw, in months.
-///
-/// Ten years of dots is not a chart anybody reads, and each month is a query.
 const MOST_MONTHS: u32 = 60;
 
 /// One month of the profit chart.
 #[derive(Debug, Serialize)]
 pub struct ProfitPointView {
-    /// The month, `YYYY-MM`.
     month: String,
-    /// What was expected to come in.
     planned_income: MoneyView,
-    /// What the groups that are not income groups were planned to cost.
     planned_spend: MoneyView,
-    /// The first less the second.
     planned_profit: MoneyView,
-    /// Whether anything was planned for this month at all, so the page can
-    /// leave a gap rather than draw a prediction of breaking even.
     planned: bool,
-    /// What the income groups brought in.
     actual_income: MoneyView,
-    /// What every other group cost.
     actual_spend: MoneyView,
-    /// The first less the second.
     actual_profit: MoneyView,
 }
 
@@ -1447,25 +1176,15 @@ impl From<&ProfitPoint> for ProfitPointView {
 /// Profit over a run of months, planned beside actual.
 #[derive(Debug, Serialize)]
 pub struct ProfitView {
-    /// The currency every figure is in.
     currency: String,
-    /// The months, in order.
     points: Vec<ProfitPointView>,
-    /// Everything expected across the run.
     planned_income: MoneyView,
-    /// Everything planned to be spent across it.
     planned_spend: MoneyView,
-    /// The first less the second.
     planned_profit: MoneyView,
-    /// Everything that actually came in.
     actual_income: MoneyView,
-    /// Everything that actually went out.
     actual_spend: MoneyView,
-    /// The first less the second.
     actual_profit: MoneyView,
-    /// Whether any figure here had to be converted to be compared.
     converted: bool,
-    /// The groups counted as income, as the setting holds them.
     income_groups: Vec<String>,
 }
 
@@ -1479,9 +1198,6 @@ pub async fn budget_profit(
     State(state): State<AppState>,
     Query(params): Query<ProfitParams>,
 ) -> Result<Json<ProfitView>, AppError> {
-    // The month on show is where the run *starts*, so the chart reads
-    // forward from it: a budget is about what is coming, and a plan for next
-    // March is worth seeing beside the one for this one.
     let first = MonthParams {
         month: params.month.clone(),
     }
@@ -1527,9 +1243,7 @@ pub async fn budget_profit(
 /// The categories the budget page leaves out.
 #[derive(Debug, Deserialize)]
 pub struct ExcludeBody {
-    /// The month to read back afterwards, `YYYY-MM`.
     month: Option<String>,
-    /// Categories to leave out, one per line.
     categories: Option<String>,
 }
 
@@ -1575,31 +1289,20 @@ pub async fn set_budget_exclude(
 /// Which days to read rates for, and between which currencies.
 #[derive(Debug, Deserialize)]
 pub struct RatesBody {
-    /// First day, in any of the forms a filter date takes. Today when absent.
     from: Option<String>,
-    /// Last day. Today when absent.
     to: Option<String>,
-    /// The currencies to read rates between, one per line, as the chips on
-    /// the form hold them. At least two.
     currencies: Option<String>,
 }
 
 /// What one reading of the rates brought back.
 #[derive(Debug, Serialize)]
 pub struct RateLoadView {
-    /// The site they were read from.
     site: String,
-    /// First day read for, `YYYY-MM-DD`.
     from: String,
-    /// Last day read for, `YYYY-MM-DD`.
     to: String,
-    /// The currency they are quoted against.
     base: String,
-    /// How many days the site had rates for.
     days: usize,
-    /// How many rates were stored across those days.
     stored: usize,
-    /// How many days in the period the site published nothing for.
     skipped: usize,
 }
 
@@ -1667,9 +1370,7 @@ pub async fn categories(State(state): State<AppState>) -> Result<Json<Vocabulary
 /// A rename asked for by the page.
 #[derive(Debug, Deserialize)]
 pub struct RenameBody {
-    /// Approved category to rename, or bank label to map.
     from: String,
-    /// The name it should have.
     to: String,
 }
 
@@ -1679,22 +1380,13 @@ pub struct RenameBody {
 /// language has to be able to write its own.
 #[derive(Debug, Serialize)]
 pub struct RenamingView {
-    /// `category` when a category was renamed or merged, `label` when a bank
-    /// label was pointed at one.
     kind: &'static str,
-    /// What was named.
     from: String,
-    /// What it is called now.
     to: String,
-    /// Whether the target already existed, making this a merge.
     merged: bool,
-    /// Labels resolving to the target afterwards.
     labels: usize,
-    /// Rules that followed the rename.
     rules: usize,
-    /// Stored transactions whose category changed.
     updated: usize,
-    /// One sentence saying what happened, for a reader of the API.
     message: String,
 }
 
@@ -1754,26 +1446,18 @@ pub async fn rename_category(
 /// A removal asked for by the page.
 #[derive(Debug, Deserialize)]
 pub struct RemoveCategoryBody {
-    /// Approved category, or one bank label.
     name: String,
 }
 
 /// What a removal forgot.
 #[derive(Debug, Serialize)]
 pub struct RemovalView {
-    /// `category`, `alias` or `unknown`.
     kind: &'static str,
-    /// What was named.
     name: String,
-    /// The category a forgotten label used to resolve to.
     target: Option<String>,
-    /// Labels that stop resolving.
     labels: usize,
-    /// Transactions whose label needs reviewing again.
     transactions: u64,
-    /// Rules that still name what was removed.
     rules: Vec<RuleView>,
-    /// One sentence saying what happened, for a reader of the API.
     message: String,
 }
 
@@ -1848,11 +1532,8 @@ pub async fn rules(State(state): State<AppState>) -> Result<Json<Vec<RuleView>>,
 /// A rule the page wants written.
 #[derive(Debug, Deserialize)]
 pub struct SetRuleBody {
-    /// Description to match, or the condition when `condition` is set.
     description: String,
-    /// Category to assign.
     category: String,
-    /// Whether the text is a condition rather than one description.
     #[serde(default)]
     condition: bool,
 }
@@ -1860,9 +1541,7 @@ pub struct SetRuleBody {
 /// What writing a rule did.
 #[derive(Debug, Serialize)]
 pub struct RuleChangeView {
-    /// The rule as stored.
     rule: RuleView,
-    /// Stored transactions it re-categorised.
     updated: usize,
 }
 
@@ -1892,33 +1571,23 @@ pub async fn set_rule(
     Ok(Json(view))
 }
 
-/// How many rows a preview lists. The counts cover every match regardless.
 const PREVIEW_ROWS: usize = 100;
 
 /// One row a rule would match, with what the rule would make of it.
 #[derive(Debug, Serialize)]
 pub struct RuleMatchView {
-    /// The row as it stands.
     transaction: TransactionView,
-    /// Whether saving the rule would actually change its category.
     would_move: bool,
 }
 
 /// What saving a rule would do, asked before deciding to.
 #[derive(Debug, Serialize)]
 pub struct RulePreviewView {
-    /// The rule as it would be stored.
     rule: RuleView,
-    /// The first matching rows, newest first.
     rows: Vec<RuleMatchView>,
-    /// How many rows the rule's sentence is true of.
     matched: usize,
-    /// How many of those saving it would move.
     moving: usize,
-    /// Whether `rows` is short of `matched` because of the row limit.
     truncated: bool,
-    /// Whether this was tried as a description, found nothing, and reads as
-    /// a condition — so the page can point at the box that says so.
     meant_a_condition: bool,
 }
 
@@ -1967,9 +1636,7 @@ pub async fn preview_rule(
 /// A rule the page wants forgotten.
 #[derive(Debug, Deserialize)]
 pub struct RemoveRuleBody {
-    /// Description, or condition when `condition` is set.
     description: String,
-    /// Whether the condition spelled this way is the one to forget.
     #[serde(default)]
     condition: bool,
 }
@@ -1977,7 +1644,6 @@ pub struct RemoveRuleBody {
 /// Whether a rule was there to forget.
 #[derive(Debug, Serialize)]
 pub struct RemovedView {
-    /// `true` when a rule was removed.
     removed: bool,
 }
 
@@ -2002,22 +1668,15 @@ pub async fn remove_rule(
 /// A category the page wants set on one row.
 #[derive(Debug, Deserialize)]
 pub struct PinBody {
-    /// The row, as `TransactionView::fingerprint` gave it.
     fingerprint: String,
-    /// The category it should carry, or nothing to let the rules decide it
-    /// again.
     category: Option<String>,
 }
 
 /// What pinning one row did.
 #[derive(Debug, Serialize)]
 pub struct PinView {
-    /// Whether the row is pinned now.
     pinned: bool,
-    /// The approved category it carries, when it is pinned; on release, the
-    /// category the rules decided for it, when one covers it.
     category: Option<String>,
-    /// Whether a transaction with that fingerprint was stored at all.
     found: bool,
 }
 
@@ -2062,7 +1721,6 @@ pub async fn pin_category(
     Ok(Json(view))
 }
 
-/// How a rule the page just described matches.
 const fn matching(condition: bool) -> Matching {
     if condition {
         Matching::Condition
@@ -2071,18 +1729,10 @@ const fn matching(condition: bool) -> Matching {
     }
 }
 
-/// Byte order mark, so a spreadsheet opens Cyrillic as UTF-8 rather than
-/// guessing a single byte encoding.
 const BOM: &str = "\u{feff}";
 
-/// Separator the export is written with.
-///
-/// A semicolon, because that is what the banks themselves export and what a
-/// spreadsheet in a comma-decimal locale expects; a comma would put the whole
-/// row in one column there.
 const DELIMITER: u8 = b';';
 
-/// Columns of the export, in order.
 const COLUMNS: [&str; 15] = [
     "occurred_at",
     "booked_at",
@@ -2123,9 +1773,6 @@ pub async fn export(
         })
         .await?;
 
-    // Every character of this is one a header value may hold, which is the
-    // whole job of `disposition`; the question is asked anyway, because a
-    // header that cannot be built is not worth a panic in a handler.
     let disposition = HeaderValue::from_str(&disposition(&params.name()))
         .map_err(|error| AppError::Request(error.to_string()))?;
     Ok((
@@ -2140,12 +1787,6 @@ pub async fn export(
     ))
 }
 
-/// Render transactions as CSV.
-///
-/// # Errors
-///
-/// Returns [`AppError::Export`] if the writer fails, which for a `Vec` means
-/// the rows held something that is not text.
 fn write_csv(transactions: &[Transaction]) -> Result<String, AppError> {
     let mut writer = csv::WriterBuilder::new()
         .delimiter(DELIMITER)
@@ -2188,7 +1829,6 @@ fn write_csv(transactions: &[Transaction]) -> Result<String, AppError> {
     String::from_utf8(bytes).map_err(export_failed)
 }
 
-/// Report a failure to write the export.
 fn export_failed(error: impl std::fmt::Display) -> AppError {
     AppError::Export(error.to_string())
 }
@@ -2196,32 +1836,21 @@ fn export_failed(error: impl std::fmt::Display) -> AppError {
 /// What one uploaded statement did.
 #[derive(Debug, Serialize)]
 pub struct FileReportView {
-    /// The name the browser gave the file.
     name: String,
-    /// Transactions the parser produced, when it could read the file.
     parsed: Option<usize>,
-    /// Records it recognised but could not use, with the reason.
     skipped: Vec<String>,
-    /// Why the whole file failed, when it did.
     error: Option<String>,
 }
 
 /// What an import did.
 #[derive(Debug, Serialize)]
 pub struct ImportView {
-    /// One entry per uploaded file.
     files: Vec<FileReportView>,
-    /// Transactions newly written.
     inserted: usize,
-    /// Transactions already stored, recognised by their fingerprint.
     duplicates: usize,
-    /// Transactions a rule categorised on the way in.
     assigned: usize,
-    /// Descriptions no rule covers, which the page cannot ask about.
     unresolved: Vec<String>,
-    /// Bank labels nobody has reviewed yet.
     unreviewed: Vec<String>,
-    /// One sentence saying how it went.
     message: String,
 }
 
@@ -2350,9 +1979,7 @@ impl From<&ImportReport> for ImportView {
 /// Where a backup went.
 #[derive(Debug, Serialize)]
 pub struct BackupView {
-    /// The file that was written.
     path: String,
-    /// Its name on its own, which is what the page shows.
     name: String,
 }
 
@@ -2380,30 +2007,16 @@ pub async fn backup(State(state): State<AppState>) -> Result<Json<BackupView>, A
 /// A transaction the page wants written by hand.
 #[derive(Debug, Deserialize)]
 pub struct EntryBody {
-    /// Date it happened, in any form a period bound may be written.
     date: String,
-    /// Where it came from: a bank, a wallet, a cash box.
     source: String,
-    /// What it was.
     description: String,
-    /// The category it counts as, if one was named.
     category: Option<String>,
-    /// `income` or `expense`.
     kind: String,
-    /// How much, as a positive figure.
     amount: String,
-    /// Currency of that figure.
     currency: String,
 }
 
 impl EntryBody {
-    /// The entry this body describes.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AppError::Request`] if the date is not a date or the
-    /// direction is neither income nor expense. Everything else a field can be
-    /// wrong about belongs to the use case, which says so in its own words.
     fn into_entry(self) -> Result<Entry, AppError> {
         Ok(Entry {
             occurred_at: parse_bound(Some(&self.date), Time::MIDNIGHT)?
@@ -2419,11 +2032,6 @@ impl EntryBody {
     }
 }
 
-/// How a failure to write a row by hand reaches the browser.
-///
-/// A fingerprint the page offered and the database no longer holds is a stale
-/// listing rather than a bad request, so it answers 404; everything else is
-/// either the typist's doing or the database's.
 fn entry_failed(error: EntryError) -> AppError {
     match error {
         EntryError::Repository(failure) => AppError::Repository(failure),

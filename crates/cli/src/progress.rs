@@ -5,10 +5,8 @@ use std::sync::{Mutex, PoisonError};
 use bms_app::ProgressReporter;
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 
-/// Bar layout: spinner, gauge, counter and the current item.
 const TEMPLATE: &str = "{spinner:.cyan} [{bar:24}] {pos}/{len} {msg}";
 
-/// Characters the gauge is drawn with.
 const PROGRESS_CHARS: &str = "=> ";
 
 /// Progress reporter drawing to standard error.
@@ -17,7 +15,6 @@ const PROGRESS_CHARS: &str = "=> ";
 /// `indicatif` hides them automatically when standard error is not a
 /// terminal.
 pub struct TerminalProgress {
-    /// The bar of the stage currently running.
     bar: Mutex<ProgressBar>,
 }
 
@@ -30,10 +27,6 @@ impl TerminalProgress {
         }
     }
 
-    /// The current bar.
-    ///
-    /// A panic while the lock was held cannot corrupt a progress bar, so the
-    /// poisoned guard is taken rather than propagated.
     fn bar(&self) -> std::sync::MutexGuard<'_, ProgressBar> {
         self.bar.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -77,8 +70,6 @@ mod tests {
 
     #[test]
     fn stages_can_follow_each_other() {
-        // Hidden draw targets in tests: this exercises the state machine, not
-        // the terminal rendering.
         let progress = TerminalProgress::new();
         progress.start(2, "parsing");
         progress.advance("first");

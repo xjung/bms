@@ -37,18 +37,6 @@ pub enum AppError {
 }
 
 impl AppError {
-    /// The status a failure deserves.
-    ///
-    /// A blank category, a condition that does not read, a fingerprint that
-    /// is not one, a period too long or too few currencies to read rates
-    /// between are the browser's fault, not the database's, and are answered
-    /// as such so the page can show the message beside the field. A row the
-    /// page offered to edit and the database no longer holds is neither: the
-    /// page is simply looking at a stale listing.
-    ///
-    /// A site that will not answer is a third case again, and gets the status
-    /// that says so: it is nobody here's fault, and nothing about this
-    /// program will fix it.
     const fn status(&self) -> StatusCode {
         match self {
             Self::Missing(_) => StatusCode::NOT_FOUND,
@@ -71,10 +59,8 @@ impl AppError {
     }
 }
 
-/// The body of a failed request.
 #[derive(Debug, Serialize)]
 struct ErrorBody {
-    /// What went wrong, in one sentence.
     error: String,
 }
 

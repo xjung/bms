@@ -1,24 +1,8 @@
-/*
- * bms — the page.
- *
- * Vanilla, no build step, no framework. Nothing here decides anything about
- * money: every figure and every category on screen came from the server, which
- * runs the same use cases as the command line. This file fetches, renders and
- * asks; it never computes a total.
- */
+/* ---------- bms — the page ---------- */
 
 const THEMES = ["system", "light", "dark"];
 const MARKS = { system: "◐", light: "☀", dark: "☾" };
 
-/*
- * Russian, for a browser that asks for it. English is what the markup already
- * says, so only the other language needs a table: a key with no entry here
- * keeps whatever the page was written in, which is the right failure.
- *
- * The server answers in English — a malformed date, a condition that will not
- * read — because those are diagnostics about a request, not prose for a
- * reader. Everything the page says for itself is here.
- */
 const RU = {
   title: "bms — бюджет",
   "nav.ledger": "Операции",
@@ -503,14 +487,8 @@ const RU = {
   "report.parsed": "{name}: прочитано {n}, пропущено {n2}",
 };
 
-/* The language the page speaks: Russian when the browser asks for it. */
 const LANGUAGE = (navigator.language || "en").toLowerCase().startsWith("ru") ? "ru" : "en";
 
-/*
- * One string, with `{n}`, `{n2}`, `{name}`, `{category}`, `{from}` and `{to}`
- * filled in. The English text is the fallback the caller passes, so the page
- * reads properly whether or not a key was ever added to the table.
- */
 function t(key, fallback, values = {}) {
   const template = (LANGUAGE === "ru" && RU[key]) || fallback;
   return template.replace(/{(\w+)}/g, (whole, name) =>
@@ -518,7 +496,6 @@ function t(key, fallback, values = {}) {
   );
 }
 
-/* Put the page into Russian, where the markup said a string was translatable. */
 function translate() {
   if (LANGUAGE !== "ru") {
     return;
@@ -535,35 +512,22 @@ function translate() {
 const state = {
   view: "transactions",
   groupBy: "category",
-  /* Which half of the categories view is showing. */
   panel: "vocabulary",
-  /* The currency the accounts are kept in, or null. From the database. */
   mainCurrency: null,
-  /* The site rates are read from, named in the question before reading. */
   rateSite: "",
 };
 
 const $ = (id) => document.getElementById(id);
 
-/* Columns in the report table, for the rows that span all of them. */
 const REPORT_COLUMNS = 6;
 
-/* Stands in for the category when a rule is tested without one. "What does
-   this catch" is a fair question with no answer yet about where it goes, but
-   a rule needs both sides, so the preview supplies one that cannot be
-   mistaken for a decision. It is never stored: a preview writes nothing. */
 const PREVIEW_CATEGORY = "?";
 
-/* What the store calls the two buckets that are not really names: rows
-   nobody has categorised, and categories in no budget group. `UNCATEGORISED`
-   and `UNGROUPED` in `sqlite.rs`. They are labels, not messages, so the page
-   says them in its own language. */
 const BUCKETS = {
   "(uncategorised)": ["unreviewed", "uncategorised"],
   "(no group)": ["report.noGroup", "no group"],
 };
 
-/* A row's name as a reader should see it. */
 function groupName(group) {
   const bucket = BUCKETS[group];
   return bucket ? t(bucket[0], bucket[1]) : group;
@@ -578,17 +542,10 @@ function applyTheme(theme) {
   } else {
     root.setAttribute("data-theme", theme);
   }
-  // What the browser draws itself — the scrollbar, the controls it has not
-  // been told about — follows this and nothing else.
   root.style.colorScheme = theme === "system" ? "" : theme;
-  // And if there is a window around this page, it is told too. Not so that it
-  // can do anything now, but so that the next time it opens it can paint
-  // itself this colour before there is a page in it: an empty window is white
-  // otherwise, which is a second of glare in front of a dark ledger.
   try {
     window.ipc?.postMessage(`theme:${theme}`);
   } catch {
-    // A browser tab has no window to tell, which is the usual case.
   }
   const button = $("theme");
   $("theme-mark").textContent = MARKS[theme];
@@ -602,7 +559,6 @@ function initTheme() {
   try {
     stored = localStorage.getItem("bms-theme") || "system";
   } catch {
-    // Private windows and blocked site data: the default is still a theme.
   }
   applyTheme(THEMES.includes(stored) ? stored : "system");
   $("theme").addEventListener("click", () => {
@@ -612,7 +568,6 @@ function initTheme() {
     try {
       localStorage.setItem("bms-theme", next);
     } catch {
-      // A theme that cannot be remembered is still worth applying.
     }
   });
 }
@@ -631,8 +586,6 @@ function say(message, bad = false) {
 }
 
 async function api(path, options = {}) {
-  // Only a string body is JSON; a FormData one must keep the multipart
-  // content type the browser writes, boundary and all.
   const json = typeof options.body === "string";
   const response = await fetch(path, {
     headers: json ? { "content-type": "application/json" } : {},
@@ -651,39 +604,19 @@ async function send(path, payload) {
 
 /* ---------- filters ---------- */
 
-/*
- * Everything in the panel is the page's own state rather than a form control:
- * chips and a period are not things `<form>` knows how to hold. `FormData`
- * still carries the two bounds and the direction, because those are inputs; the
- * rest is read from the fields below.
- *
- * Anything you *click* takes effect at once — a period, a chip, a direction —
- * and anything you *type* takes effect when you press Enter or Apply. Nothing
- * on screen is ever a choice the ledger has not been told about.
- */
-
-/* Where the panel is remembered between visits. */
 const FILTERS_KEY = "bms-filters";
 
-/* The list-backed fields, by the name their ids are built from. */
 const picked = {};
 
-/* The free-text one: descriptions are words, not a list to choose from. */
 let excludedDescriptions = null;
 
-/* Which currencies a reading of the rates should cover. Not part of the
-   panel: it belongs to the rates form, and is neither saved nor reset. */
 let ratesCurrencies = null;
 
-/* Which categories the budget page leaves out. A setting, not a filter: it
-   is kept in the database, so it is the same wherever the page is opened. */
 let budgetExcluded = null;
 let groupCategories = null;
 let incomeGroups = null;
 
 function filterQuery() {
-  // Anything still sitting in a box counts: a value typed and not turned into
-  // a chip would otherwise be dropped without a word.
   for (const field of Object.values(picked)) {
     field.take();
   }
@@ -696,7 +629,6 @@ function filterQuery() {
       params.set(name, text);
     }
   }
-  // Every list crosses as lines, which is how the server reads "any of these".
   const lines = (values) => values.join("\n");
   if (picked.category.values.length) {
     params.set("category", lines(picked.category.values));
@@ -719,7 +651,6 @@ function filterQuery() {
   return params;
 }
 
-/* Show what the filters now select, and remember them for next time. */
 function applyFilters() {
   saveFilters();
   guard(LOADERS[state.view]);
@@ -743,17 +674,9 @@ function saveFilters() {
   try {
     localStorage.setItem(FILTERS_KEY, JSON.stringify(filterState()));
   } catch {
-    // A private window cannot remember a filter. It can still apply one.
   }
 }
 
-/*
- * Put the panel back the way it was left.
- *
- * Read defensively: this is last session's shape, which a later version of the
- * page may not recognise, and a filter that cannot be restored must not stop
- * the ledger from loading.
- */
 function loadFilters() {
   let saved = null;
   try {
@@ -780,13 +703,11 @@ function forgetFilters() {
   try {
     localStorage.removeItem(FILTERS_KEY);
   } catch {
-    // Nothing was remembered, so nothing needs forgetting.
   }
 }
 
 /* ---------- chips ---------- */
 
-/* One chip: the value, and the × that takes it off again. */
 function chip(value, remove) {
   const tag = element("li", "chip-tag");
   tag.append(element("span", null, value));
@@ -798,12 +719,6 @@ function chip(value, remove) {
   return tag;
 }
 
-/*
- * A field of words nobody can offer a list for: type one, Enter keeps it.
- *
- * "Descriptions containing" is the only one of these left — a category or a
- * bank is something the database knows, and those are pickers.
- */
 function chipField(boxId, listId) {
   const field = { values: [] };
 
@@ -830,7 +745,6 @@ function chipField(boxId, listId) {
     field.render();
   };
 
-  /* Take what the box holds, if anything, and keep it as a chip. */
   field.take = () => {
     const typed = $(boxId).value.trim();
     if (!typed) {
@@ -847,15 +761,12 @@ function chipField(boxId, listId) {
   const box = $(boxId);
   box.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
-      // Enter belongs to the chip, not to the form around it.
       event.preventDefault();
       if (field.take()) {
         applyFilters();
       }
     }
   });
-  // Leaving the box with something in it keeps it too: with no Apply button,
-  // a word typed and abandoned would otherwise never be asked about.
   box.addEventListener("change", () => {
     if (field.take()) {
       applyFilters();
@@ -866,21 +777,10 @@ function chipField(boxId, listId) {
 
 /* ---------- a field that picks from a list ---------- */
 
-/*
- * Click it and the list drops down; click a value and it becomes a chip; click
- * again for the next one. Typing narrows the list, Enter takes what is
- * highlighted, Backspace in an empty box takes the last chip off.
- *
- * The values are what the database holds — categories, banks, currencies — so
- * a filter always names something that exists, and several of them read as
- * "any of these".
- */
 function pickerField(
   name,
   emptyKey = "any",
   emptyEnglish = "any",
-  /* What a change means. For the filter panel it is "run the query again";
-     the rates form has a button of its own, so for that one it is nothing. */
   changed = () => applyFilters(),
 ) {
   const box = $(`pick-${name}`);
@@ -913,11 +813,6 @@ function pickerField(
         const item = element("li", at === field.active ? "is-active" : null, option);
         item.setAttribute("role", "option");
         item.setAttribute("aria-selected", String(at === field.active));
-        // On the press rather than the click: a click would land after the box
-        // had already lost focus, and the list would be gone. Stopped here as
-        // well, because picking redraws the list — the dismissal below would
-        // then find this very item detached, read that as a press outside, and
-        // put the list away just as the reader reached for the next value.
         item.addEventListener("pointerdown", (event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -951,11 +846,9 @@ function pickerField(
         }),
       ),
     );
-    // What an empty field means: every category, or no exclusion at all.
     box.placeholder = field.values.length ? "" : t(emptyKey, emptyEnglish);
   };
 
-  /* Offer these values, keeping whatever is already chosen. */
   field.offer = (options) => {
     field.options = options;
     if (!list.hidden) {
@@ -975,7 +868,6 @@ function pickerField(
     field.render();
   };
 
-  /* Commit what the box holds, if it names one of the options. */
   field.take = () => {
     const typed = box.value.trim();
     if (!typed) {
@@ -998,7 +890,6 @@ function pickerField(
 
   box.addEventListener("focus", show);
   box.addEventListener("pointerdown", () => {
-    // A second press on an open box closes it again, the way a select does.
     if (list.hidden) {
       setTimeout(show, 0);
     } else {
@@ -1037,7 +928,6 @@ function pickerField(
       changed();
     }
   });
-  // A press anywhere else puts the list away.
   document.addEventListener("pointerdown", (event) => {
     if (!list.hidden && !list.contains(event.target) && event.target !== box) {
       close();
@@ -1050,36 +940,22 @@ function pickerField(
 
 /* ---------- the budget ---------- */
 
-/*
- * One month at a time, because a month is what people plan in.
- *
- * The plan is kept in whatever currency it was typed in and the spending is
- * in whatever currencies the cards were used in, so laying one against the
- * other needs a rate. Everything that needed one is marked: the heading says
- * which day the rates came from, and a figure nothing could convert is named
- * rather than quietly left out.
- */
 const budget = {
-  /* The month on show, as `YYYY-MM`. */
   month: null,
-  /* How many months the profit chart covers, ending at that one. */
   span: 12,
 };
 
-/* This month, which is where the page opens. */
 function thisMonth() {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
 
-/* A month as a reader says it: "March 2026". */
 function monthName(month) {
   const [year, number] = month.split("-");
   const when = new Date(Number(year), Number(number) - 1, 1);
   return new Intl.DateTimeFormat(LANGUAGE, { month: "long", year: "numeric" }).format(when);
 }
 
-/* Step `count` months from the one on show. */
 function stepMonth(count) {
   const [year, number] = budget.month.split("-").map(Number);
   const when = new Date(year, number - 1 + count, 1);
@@ -1087,35 +963,16 @@ function stepMonth(count) {
   guard(loadBudget);
 }
 
-/*
- * One category's bar: what was spent, with the plan marked across it.
- *
- * Each row is scaled to itself — the track is the larger of the plan and the
- * spending — so the bar answers the question actually being asked, which is
- * how much of *this* plan is gone. Scaled against the widest row on the page
- * instead, a category planned at three thousand beside one planned at two
- * hundred thousand is a bar too short to read, and comparing categories with
- * each other is what the report's own bars are for. Past the plan the bar
- * turns, because that is the thing worth seeing at a glance.
- */
 function budgetBar(line) {
   const row = element("div", "budget-row");
-  // No hint for a group with no plan: the missing mark on the track already
-  // says so, and a word beside it says it twice.
   const name = element("div", "budget-name", line.group);
   const track = element("div", line.over ? "budget-track is-over" : "budget-track");
   const planned = line.planned_converted ? line.planned_converted.minor : 0;
-  // The track draws magnitudes, because a group can net out either way: a
-  // month where more came back than went out is a negative figure, and so is
-  // a plan to be paid. The signs stay on the figures beside the bar, where a
-  // reader can see them; a bar cannot point backwards.
   const full = Math.max(Math.abs(planned), Math.abs(line.spent.minor));
   const spent = element("div", line.spent.minor < 0 ? "budget-spent is-income" : "budget-spent");
   spent.style.width = full > 0 ? `${(Math.abs(line.spent.minor) / full) * 100}%` : "0";
   track.append(spent);
   if (line.planned_converted && full > 0) {
-    // The plan as a line across the track, which is where the bar is meant
-    // to stop. On an unspent plan it sits at the far end.
     const mark = element("div", "budget-mark");
     mark.style.left = `${(Math.abs(planned) / full) * 100}%`;
     mark.title = t("budget.amount", "Planned");
@@ -1136,8 +993,6 @@ function budgetBar(line) {
 
 async function loadBudget() {
   $("month-name").textContent = monthName(budget.month);
-  // No currency chosen means nothing to plan in; the page says so rather
-  // than showing an empty table nobody can fill.
   if (!state.mainCurrency) {
     $("budget-nothing").hidden = false;
     $("budget-figures").hidden = true;
@@ -1149,8 +1004,6 @@ async function loadBudget() {
   $("income-currency").textContent = state.mainCurrency;
 
   const month = await api(`/api/budget?month=${budget.month}`);
-  // Filled in from what is stored, so the box always shows the month's own
-  // figure rather than whatever was typed for the month before it.
   $("budget-income").value = month.income ? month.income.text : "";
   const card = (key, english, text, lines = []) => {
     const box = element("dl", "total");
@@ -1173,8 +1026,6 @@ async function loadBudget() {
     ]),
   ];
   if (month.converted) {
-    // Something here crossed a rate, so the page says which day's and stops
-    // pretending the comparison is exact.
     const note = element("dl", "total total--approximate");
     note.append(
       element("dt", null, `≈ ${month.currency}`),
@@ -1190,9 +1041,6 @@ async function loadBudget() {
     totals.push(note);
   }
   if (month.received.minor !== 0) {
-    // The income groups are not in the table below — they are not things
-    // that cost anything — so this is the only place the month says what
-    // came in.
     totals.push(
       card("budget.received", "Came in", month.received.text, [
         [t("budget.receivedHint", "through the income groups"), ""],
@@ -1200,8 +1048,6 @@ async function loadBudget() {
     );
   }
   if (month.ungrouped.minor !== 0) {
-    // The page is about groups, but money that went somewhere none of them
-    // covers is still money, and a page that hid it would be lying.
     totals.push(
       card("budget.ungrouped", "Outside the groups", month.ungrouped.text, [
         [t("budget.ungroupedHint", "not in any group"), ""],
@@ -1213,7 +1059,6 @@ async function loadBudget() {
   budgetExcluded.set(month.excluded);
 
   $("budget-chart").replaceChildren(...month.lines.map(budgetBar));
-  // The chart starts at the month on show, so stepping the month moves it.
   await loadProfit();
 
   fill($("budget-body"), month.lines, 5, t("budget.empty", "nothing planned yet"), (line) => {
@@ -1262,7 +1107,6 @@ async function loadBudget() {
   });
 }
 
-/* A figure in minor units, written the way the page writes money. */
 function money(minor) {
   const sign = minor < 0 ? "-" : "";
   const whole = String(Math.trunc(Math.abs(minor) / 100)).replace(
@@ -1276,12 +1120,8 @@ function money(minor) {
 
 /* ---------- the profit chart ---------- */
 
-/* The drawing box, in SVG user units. The viewBox scales to whatever width
-   the page gives it, so these are proportions rather than pixels. */
 const CHART = { width: 760, height: 260, left: 84, right: 16, top: 16, bottom: 34 };
 
-/* Make an SVG element: `document.createElement` would make an unknown HTML
-   element of the same name, which draws nothing at all. */
 function svg(tag, attributes = {}) {
   const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const [name, value] of Object.entries(attributes)) {
@@ -1290,9 +1130,6 @@ function svg(tag, attributes = {}) {
   return node;
 }
 
-/* A short label for an axis tick: thousands as `12k`, millions as `1.2M`.
-   A full figure every 40 pixels would be unreadable, and the totals above
-   the chart carry the exact numbers. */
 function axisFigure(minor) {
   const units = minor / 100;
   const size = Math.abs(units);
@@ -1305,12 +1142,8 @@ function axisFigure(minor) {
   return String(Math.round(units));
 }
 
-/* Nice round values for the horizontal rules, covering `low` to `high`. */
 function ticks(low, high) {
   const span = high - low || 1;
-  // Aim at six intervals and take the next nice value up, which lands at
-  // four or five lines: enough that a dot always has a rule near it to be
-  // read against — including below zero, where the losses are.
   const rough = span / 6;
   const power = 10 ** Math.floor(Math.log10(Math.abs(rough) || 1));
   const step = [1, 2, 2.5, 5, 10].map((size) => size * power).find((size) => size >= rough)
@@ -1322,11 +1155,6 @@ function ticks(low, high) {
   return marks;
 }
 
-/* Draw the profit chart: two series of circles joined by straight lines.
-
-   Everything is laid out from the data rather than from a fixed scale,
-   because profit is signed — a run of losing months has its zero line at the
-   top, a run of good ones at the bottom, and both have to read correctly. */
 function drawProfit(report) {
   const chart = $("profit-chart");
   chart.replaceChildren();
@@ -1340,16 +1168,11 @@ function drawProfit(report) {
   const values = [
     ...points.map((point) => point.actual_profit.minor),
     ...planned.map((point) => point.planned_profit.minor),
-    // Zero is always on the chart: a profit line that never crosses it still
-    // means something different above and below.
     0,
   ];
   const lowest = Math.min(...values);
   const highest = Math.max(...values);
   const marks = ticks(lowest, highest);
-  // Breathing room above and below, or the highest and lowest dots sit
-  // exactly on the frame: half a circle outside the plot, reading as
-  // clipped rather than as the extreme of the data.
   const room = (Math.max(highest, ...marks) - Math.min(lowest, ...marks) || 1) * 0.1;
   const low = Math.min(lowest, ...marks) - room;
   const high = Math.max(highest, ...marks) + room;
@@ -1361,7 +1184,6 @@ function drawProfit(report) {
   const y = (minor) =>
     CHART.top + plotHeight - ((minor - low) / (high - low || 1)) * plotHeight;
 
-  // The rules first, so every dot and line sits above them.
   for (const mark of marks) {
     const at = y(mark);
     chart.append(
@@ -1377,7 +1199,6 @@ function drawProfit(report) {
     chart.lastChild.textContent = axisFigure(mark);
   }
 
-  // A month label every so often, so they never collide however long the run.
   const every = Math.ceil(points.length / 12);
   points.forEach((point, at) => {
     if (at % every !== 0 && at !== points.length - 1) {
@@ -1389,8 +1210,6 @@ function drawProfit(report) {
       y: CHART.height - 12,
       "text-anchor": "middle",
     });
-    // `2026-03` as `03/26`: the year matters on a two-year chart and the
-    // month name would not fit under a dot.
     const [year, month] = point.month.split("-");
     label.textContent = `${month}/${year.slice(2)}`;
     chart.append(label);
@@ -1402,11 +1221,6 @@ function drawProfit(report) {
   );
 }
 
-/* One series: the line through its points, then a circle on each.
-
-   `drawn` is the subset that has a value — a month nobody planned is a gap,
-   not a zero, so the planned line stops and starts again around it rather
-   than dipping to the axis and claiming a prediction nobody made. */
 function series(points, drawn, x, y, name, pick) {
   const nodes = [];
   let run = [];
@@ -1448,8 +1262,6 @@ function series(points, drawn, x, y, name, pick) {
 async function loadProfit() {
   const params = new URLSearchParams({ month: budget.month, months: String(budget.span) });
   const report = await api(`/api/budget/profit?${params}`);
-  // Without the setting every group counts as spending, so the chart would
-  // show a loss every month and mean nothing. Say what is missing instead.
   $("profit-nothing").hidden = report.income_groups.length > 0;
 
   const card = (key, english, money, hint) => {
@@ -1482,29 +1294,17 @@ async function loadProfit() {
 
 /* ---------- groups of categories ---------- */
 
-/* The same fold the database compares labels through: `label_key` in Rust,
-   `rust_label_key` in SQL. Lower case, `ё` as `е`, runs of space as one. Used
-   here to tell whether a category is already in a group, which must agree
-   with how the server decided to put it there. */
 function labelKey(label) {
   return label.toLowerCase().replace(/ё/g, "е").trim().replace(/\s+/g, " ");
 }
 
-/* Every category there is, and the ones already spoken for. They arrive
-   separately — the whole list with the metadata, the taken ones with the
-   groups — so each is kept until the other turns up. */
 let allCategories = [];
 let groupedCategories = [];
 
-/* Offer the group form only the categories that are in no group.
-   A category belongs to one group at a time, so the rest are not choices;
-   to move one, take it off its group in the table below and pick it again. */
 function offerUngrouped() {
   const taken = new Set(groupedCategories.map(labelKey));
   const free = allCategories.filter((category) => !taken.has(labelKey(category)));
   groupCategories.offer(free);
-  // Nothing left to pick is a state worth saying out loud: an empty box that
-  // drops no list when clicked looks broken, and a tidy database reaches it.
   const box = $("pick-group-categories");
   const nothingLeft = allCategories.length > 0 && free.length === 0;
   box.disabled = nothingLeft;
@@ -1524,8 +1324,6 @@ async function loadGroups() {
   fill($("groups-body"), groups, 3, t("groups.empty", "no groups yet"), (entry) => {
     const tr = element("tr");
     const members = element("td");
-    // A chip each, with the × that takes the category out of the group —
-    // the same gesture as everywhere else a chip means "one of these".
     const list = element("ul", "chips");
     for (const category of entry.categories) {
       list.append(
@@ -1570,14 +1368,10 @@ async function loadGroups() {
 }
 
 function initGroups() {
-  // The form has a button of its own, so picking a category means nothing on
-  // its own — unlike the filter panel, where a chip reruns the query.
   groupCategories = pickerField("group-categories", "groups.pick", "Кафе, Рестораны…", () => {});
 
   $("group-form").addEventListener("submit", (event) => {
     event.preventDefault();
-    // A category typed and not yet turned into a chip still counts, the way
-    // it does in the filter panel.
     groupCategories.take();
     const categories = groupCategories.values.slice();
     const group = $("group-name").value.trim();
@@ -1586,8 +1380,6 @@ function initGroups() {
       return;
     }
     guard(async () => {
-      // One call each: `/api/groups` places one category, and placing several
-      // is that decision repeated, not a different one.
       for (const category of categories) {
         await send("/api/groups", { category, group });
       }
@@ -1606,9 +1398,6 @@ function initGroups() {
 
 function initBudget() {
   budget.month = thisMonth();
-  // Its own field rather than one of `picked`: that map is the filter panel,
-  // which is saved in the browser and cleared by Reset. This is a setting,
-  // and lives in the database with the main currency.
   budgetExcluded = pickerField("budget-exclude", "none", "nothing", () =>
     guard(async () => {
       await send("/api/budget/exclude", {
@@ -1621,8 +1410,6 @@ function initBudget() {
   $("month-back").addEventListener("click", () => stepMonth(-1));
   $("month-on").addEventListener("click", () => stepMonth(1));
 
-  // How many months the chart covers. The month above is still its last, so
-  // this only widens what is already on show.
   for (const chip of document.querySelectorAll("[data-span]")) {
     chip.addEventListener("click", () => {
       budget.span = Number(chip.dataset.span);
@@ -1673,36 +1460,17 @@ function initBudget() {
 
 /* ---------- the period ---------- */
 
-/*
- * One field rather than two boxes: a period is one thing, and nobody thinks of
- * it as a pair of dates. Presets for the periods people actually ask for, and a
- * two-month calendar for the rest — first click sets the start, second the end.
- *
- * The dates themselves live in two hidden inputs, so the form still carries
- * them, Reset still clears them and the server still reads `from` and `to`.
- */
-
 const period = {
-  /* First of the left-hand month on show. */
   month: null,
-  /* The start, while the end is still to be chosen. */
   pending: null,
-  /* Which pair of hidden inputs the calendar is editing just now. */
   field: null,
 };
 
-/*
- * The two places a period is picked: the filter panel, and the form that
- * reads exchange rates. One calendar serves both — a second copy of a
- * two-month grid with presets would be the same bugs twice — so it is told
- * which field it is editing when it opens.
- */
 const PERIOD_FIELDS = {
   filters: {
     from: "from",
     to: "to",
     box: "period",
-    /* A filter changed means the query runs again. */
     changed: () => applyFilters(),
     host: () => document.body,
   },
@@ -1710,33 +1478,21 @@ const PERIOD_FIELDS = {
     from: "rates-from",
     to: "rates-to",
     box: "rates-period",
-    /* Nothing: the form is submitted by its own button. */
     changed: () => {},
-    /*
-     * Inside the dialog, and this is load-bearing rather than tidy. A modal
-     * dialog and a popover are both in the top layer, and a popover that is
-     * not in the dialog's subtree loses to it: the calendar paints over the
-     * dialog but every click lands on the dialog underneath, which
-     * light-dismisses the calendar. Pressing a day did nothing at all until
-     * the popover moved in here.
-     */
     host: () => $("rates-dialog"),
   },
 };
 
-/* `YYYY-MM-DD`, which is what the two inputs and the server both hold. */
 function isoDay(date) {
   const pad = (number) => String(number).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-/* The day an ISO date names, read as local noon so no time zone can shift it. */
 function fromIso(text) {
   const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text || "");
   return parts ? new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3])) : null;
 }
 
-/* `DD/MM/YYYY`, which is how this program writes a date for a reader. */
 function shownDay(text) {
   const [year, month, day] = text.split("-");
   return `${day}/${month}/${year}`;
@@ -1757,7 +1513,6 @@ function setPeriod(field, from, to) {
   }
 }
 
-/* The periods worth one click, as [key, English, what they cover]. */
 const PRESETS = [
   ["period.thisMonth", "This month", () => monthsAgo(0)],
   ["period.lastMonth", "Last month", () => monthsAgo(1)],
@@ -1784,16 +1539,13 @@ function thisYear() {
   return [isoDay(new Date(now.getFullYear(), 0, 1)), isoDay(now)];
 }
 
-/* Monday first: these statements are European, and so is the reader. */
 function weekdayNames() {
   const format = new Intl.DateTimeFormat(LANGUAGE, { weekday: "short" });
-  // 2026-01-05 is a Monday; seven days from it name the week in order.
   return Array.from({ length: 7 }, (unused, day) =>
     format.format(new Date(2026, 0, 5 + day)),
   );
 }
 
-/* Draw both months, the range so far shaded. */
 function drawCalendar() {
   const from = fromIso($(period.field.from).value);
   const to = fromIso($(period.field.to).value);
@@ -1816,7 +1568,6 @@ function drawCalendar() {
       for (const name of weekdayNames()) {
         grid.append(element("span", "period-weekday", name));
       }
-      // Monday is 0 here; `getDay()` calls Sunday 0, so Sunday is 6.
       const lead = (new Date(month.getFullYear(), month.getMonth(), 1).getDay() + 6) % 7;
       for (let blank = 0; blank < lead; blank += 1) {
         grid.append(element("span", "period-blank"));
@@ -1840,7 +1591,6 @@ function drawCalendar() {
   );
 }
 
-/* First click starts the period, second finishes it. */
 function chooseDay(date) {
   const field = period.field;
   if (!period.pending) {
@@ -1849,7 +1599,6 @@ function chooseDay(date) {
     drawCalendar();
     return;
   }
-  // Picked backwards is still a period; the earlier day is the start.
   const [first, last] = [period.pending, date].sort((left, right) => left - right);
   period.pending = null;
   setPeriod(field, isoDay(first), isoDay(last));
@@ -1892,8 +1641,6 @@ function initPeriod() {
     $(field.box).addEventListener("click", () => {
       const pop = $("period-pop");
       const open = pop.classList.contains("is-open");
-      // Closed before anything else: moving a popover that is open takes it
-      // out of the top layer and leaves it neither shown nor dismissed.
       if (open) {
         hideFloating(pop);
       }
@@ -1903,7 +1650,6 @@ function initPeriod() {
       period.field = field;
       pop.remove();
       field.host().append(pop);
-      // Open on the month the period starts in, or on this one.
       const from = fromIso($(field.from).value);
       period.pending = null;
       period.month = new Date(
@@ -1921,11 +1667,9 @@ function initFilters() {
   for (const name of ["category", "group", "currency", "source"]) {
     picked[name] = pickerField(name);
   }
-  // An empty exclusion leaves nothing out, which is not the same "any".
   picked["exclude-category"] = pickerField("exclude-category", "none", "nothing");
   excludedDescriptions = chipField("exclude-description", "excluded-descriptions");
   initPeriod();
-  // A direction is one click and means one thing, so it takes effect at once.
   for (const choice of document.querySelectorAll('#filters input[name="kind"]')) {
     choice.addEventListener("change", applyFilters);
   }
@@ -1950,24 +1694,8 @@ function moneyCell(money, colour = true) {
 
 /* ---------- the category of a row ---------- */
 
-/*
- * A category is normally the decision this program keeps about a *merchant*:
- * saving one here writes the rule for the description, which is what the
- * import question and `bms rules set` write too.
- *
- * Pinning is the exception, and the reason it exists is the transfer that
- * breaks the rule: the same friend, the same empty description, money returned
- * one week and paid for a service the next. A pinned row keeps the category it
- * was given and no rule touches it again — though renaming that category still
- * moves it, because that is the same category under a new name.
- *
- * The editor is one floating form shared by every row. Editing inside the cell
- * would widen the column and shift the whole table under the reader's hands.
- */
-
 const POPOVER = typeof HTMLElement.prototype.showPopover === "function";
 
-/* The row being edited. */
 const editing = { row: null };
 
 function categoryCell(row) {
@@ -2022,8 +1750,6 @@ function openEditor(row, anchor) {
   input.select();
 }
 
-/* Put a panel under whatever was clicked, or above it when the window ends
-   first, and never off any edge. */
 function place(form, spot) {
   const margin = 8;
   const gap = 6;
@@ -2044,18 +1770,6 @@ function place(form, spot) {
   )}px`;
 }
 
-/*
- * Put a panel in the top layer at `spot`, and take it away again.
- *
- * Shared by the category editor and the period: both have to float over a
- * scrolling table without being clipped by it, and both want Escape and a
- * click outside to mean "never mind". `popover` gives all of that; where it is
- * missing, the listeners below do the same by hand.
- *
- * Shown before it is placed, always: a panel that is still `display: none`
- * measures zero, and `place` needs its height to know whether to open below
- * the anchor or flip above it.
- */
 const dismissals = new WeakMap();
 
 function showFloating(node, spot, onClose) {
@@ -2103,7 +1817,6 @@ function closeEditor() {
   editing.row = null;
 }
 
-/* Save what the editor holds: as the rule for the merchant, or for this row. */
 function saveCategory(pin) {
   const row = editing.row;
   const category = $("editor-input").value.trim();
@@ -2162,8 +1875,6 @@ function initEditor() {
       const released = await send("/api/transactions/category", {
         fingerprint: row.fingerprint,
       });
-      // The server re-decided the row as an import would: say where it landed,
-      // when a rule covered it back.
       say(
         released.category
           ? t("said.byRules", `this row is ${released.category} again, by the rules`, {
@@ -2174,7 +1885,6 @@ function initEditor() {
       await loadTransactions();
     });
   });
-  // The browser closes an `auto` popover by itself; the class has to follow.
   form.addEventListener("toggle", (event) => {
     if (event.newState === "closed") {
       form.classList.remove("is-open");
@@ -2260,12 +1970,6 @@ function totalCard(total) {
   return card;
 }
 
-/* The whole report in one currency, which is always an estimate.
- *
- * Marked as one in three ways, because a figure like this is easy to mistake
- * for a fact: the heading carries the approximately sign, the rates' own day
- * is named in brackets whenever it is not the last day of the period, and any
- * currency no rate covered is named outright rather than quietly left out. */
 function approximateCard(approximate, site) {
   const card = element("dl", "total total--approximate");
   const heading = element(
@@ -2273,8 +1977,6 @@ function approximateCard(approximate, site) {
     null,
     t("report.totalIn", `Total in ${approximate.currency}`, { currency: approximate.currency }),
   );
-  // The day in brackets only when it is not the period's own last day: when
-  // it is, the figure is as of the period end and there is nothing to say.
   if (!approximate.exact) {
     heading.append(element("small", null, ` (${approximate.on})`));
   }
@@ -2331,16 +2033,11 @@ async function loadReport() {
     return;
   }
 
-  // A share is a share of its own currency. The largest expense in the whole
-  // report would make every euro row a sliver beside a dong one, which says
-  // nothing about either.
   const widest = {};
   for (const row of report.rows) {
     widest[row.currency] = Math.max(widest[row.currency] || 0, row.expense.minor);
   }
 
-  // The rows arrive one currency at a time, so a heading per currency is a
-  // heading wherever the currency changes.
   const fragment = document.createDocumentFragment();
   let currency = null;
   for (const row of report.rows) {
@@ -2354,9 +2051,6 @@ async function loadReport() {
   showConverted(report);
 }
 
-/* Every row of the report in the main currency, under the exact tables.
-   Hidden when there is no main currency or no rate to do it with: an empty
-   approximate table says less than no table at all. */
 function showConverted(report) {
   const section = $("report-converted");
   if (!report.converted.length) {
@@ -2371,13 +2065,9 @@ function showConverted(report) {
     `dimension.${report.group_by}`,
     report.group_by,
   );
-  // The same day, and the same silence when it is the period's own end, as
-  // the approximate total card: they are converted at one moment or neither.
   $("converted-on").textContent =
     report.approximate && !report.approximate.exact ? ` (${report.approximate.on})` : "";
 
-  // One currency now, so one scale: this is the ranking the per-currency
-  // tables cannot show, and it is the whole reason the table exists.
   const widest = report.converted.reduce(
     (most, row) => Math.max(most, row.expense.minor),
     0,
@@ -2386,8 +2076,6 @@ function showConverted(report) {
   body.replaceChildren(...report.converted.map((row) => convertedRow(row, widest)));
 }
 
-/* One converted group. Every figure carries ≈, and a row short of a currency
-   says which, because a figure missing a currency is not that figure. */
 function convertedRow(row, widest) {
   const tr = element("tr");
   const name = element("td");
@@ -2426,7 +2114,6 @@ function convertedRow(row, widest) {
   return tr;
 }
 
-/* The heading that opens one currency's half of a report. */
 function currencyHead(currency) {
   const tr = element("tr", "group-head");
   const cell = element("th", null, currency);
@@ -2436,12 +2123,9 @@ function currencyHead(currency) {
   return tr;
 }
 
-/* One group of the report, with its share of what that currency bought. */
 function reportRow(row, widest) {
   const tr = element("tr");
   tr.append(
-    // The currency is the heading above and the code beside every figure; a
-    // column of its own would be the third time of asking.
     element("td", null, groupName(row.group)),
     moneyCell(row.income, false),
     moneyCell(row.expense, false),
@@ -2461,9 +2145,6 @@ function reportRow(row, widest) {
 
 /* ---------- rules ---------- */
 
-/* Try the rule in the form against the stored history, and show what saving
-   it would do. Nothing is written: this is the same question `Save rule`
-   answers, asked without committing to the answer. */
 async function previewRule() {
   const section = $("rule-preview");
   const description = $("rule-description").value.trim();
@@ -2475,15 +2156,10 @@ async function previewRule() {
   try {
     preview = await send("/api/rules/preview", {
       description,
-      // A test needs no category to be useful — "what does this catch" is
-      // the question — but the server wants one, and this is the one the
-      // rule would assign anyway.
       category: $("rule-category").value.trim() || PREVIEW_CATEGORY,
       condition: $("rule-condition").checked,
     });
   } catch (error) {
-    // Shown here rather than only in the corner: a sentence that does not
-    // read is the answer to the question just asked, and belongs under it.
     section.hidden = false;
     $("preview-count").textContent = "";
     $("preview-body").replaceChildren();
@@ -2502,9 +2178,6 @@ async function previewRule() {
   );
   const note = $("preview-note");
   if (preview.meant_a_condition) {
-    // A sentence tried as a description finds nothing and says nothing about
-    // why. This is the likeliest why, so it is said rather than left to be
-    // worked out.
     note.hidden = false;
     note.className = "note preview-hint";
     note.textContent = t(
@@ -2513,9 +2186,6 @@ async function previewRule() {
         'Tick "This is a condition" above and test again.',
     );
   } else if (preview.matched !== preview.moving) {
-    // The gap between the two numbers is the thing worth explaining: a rule
-    // can be true of a hundred rows and move three, because a stricter rule's
-    // rows stay that rule's.
     note.hidden = false;
     note.className = "note";
     note.textContent = t(
@@ -2528,8 +2198,6 @@ async function previewRule() {
   }
 
   const body = $("preview-body");
-  // Cleared first: `emptyRow` appends, so without this every press of Test
-  // leaves another "nothing matches" behind the last one.
   body.replaceChildren();
   if (!preview.rows.length) {
     emptyRow(
@@ -2548,13 +2216,9 @@ async function previewRule() {
   );
 }
 
-/* One row a rule would match, and what it would become. */
 function previewRow(row, would) {
   const transaction = row.transaction;
   const tr = element("tr", row.would_move ? null : "is-kept");
-  // The same `.tag` the ledger dresses a category in, so a category looks
-  // like a category wherever it is read; not a button, because nothing here
-  // is editable yet.
   const now = element("td");
   now.append(
     transaction.category
@@ -2577,7 +2241,6 @@ function previewRow(row, would) {
   return tr;
 }
 
-/* The tail of a long preview, said rather than silently cut off. */
 function moreRow(rest) {
   const tr = element("tr");
   const cell = element("td", "muted", t("preview.more", `and ${rest} more`, { n: rest }));
@@ -2721,7 +2384,6 @@ function importReport(report) {
 
 function initImportExport() {
   $("download").addEventListener("click", () => {
-    // The server answers with an attachment, so the page stays put.
     window.location.href = `/api/transactions.csv?${filterQuery()}`;
     say(t("said.exporting", "exporting the rows these filters select"));
   });
@@ -2769,26 +2431,11 @@ function initImportExport() {
 
 /* ---------- adding, correcting and removing a row by hand ---------- */
 
-/*
- * One form in two moods. Adding and correcting ask the same seven questions, so
- * they are the same dialog: what changes is the title, the note, the word on the
- * button and whether Delete is there.
- *
- * Only a row somebody typed is offered either. A row from a statement is the
- * bank's record of what happened; correcting it would change its fingerprint,
- * and the next import of that statement would write the original back as a
- * second row. The server refuses it as well — the page not offering it is the
- * courtesy, not the guard.
- */
-
 const entry = {
-  /* The row being corrected, or nothing while a row is being added. */
   editing: null,
-  /* The words the markup came with, already translated, for adding. */
   adding: {},
 };
 
-/* The ledger's last cell: a way in for a row that is ours to change. */
 function editCell(row) {
   const cell = element("td", "right");
   if (!row.manual) {
@@ -2802,7 +2449,6 @@ function editCell(row) {
   return cell;
 }
 
-/* Show the form: filled in from `row`, or empty for a new transaction. */
 function openEntry(row) {
   entry.editing = row;
   $("entry-title").textContent = row
@@ -2825,20 +2471,17 @@ function openEntry(row) {
     $("entry-source").value = row.source;
     $("entry-description").value = row.description;
     $("entry-category").value = row.category || "";
-    // The form asks for a positive figure; the direction carries the sign.
     $("entry-amount").value = row.amount.text.replace("-", "");
     $("entry-currency").value = row.amount.currency;
     for (const choice of document.querySelectorAll('#entry-form input[name="entry-kind"]')) {
       choice.checked = choice.value === row.kind;
     }
   } else if (!$("entry-date").value) {
-    // Today is the likeliest answer, and the only one worth filling in.
     $("entry-date").value = new Date().toISOString().slice(0, 10);
   }
   $("entry-dialog").showModal();
 }
 
-/* What the form holds, in the shape both the add and the edit route read. */
 function typedEntry() {
   return {
     date: $("entry-date").value,
@@ -2851,22 +2494,13 @@ function typedEntry() {
   };
 }
 
-/* What a row is called in a sentence about it. */
 const named = (row) => ({
   name: row.description,
   amount: `${row.amount.text} ${row.amount.currency}`,
 });
 
-/* Read exchange rates in, after asking.
- *
- * The one thing this program sends anywhere, so the question names the site
- * and the day before anything leaves the machine. The day is the end of the
- * period the filters currently show, because that is the day the report will
- * want a rate for; with no end date set, today. */
 function initRates() {
   const dialog = $("rates-dialog");
-  // Its own field rather than one of `picked`: that map is the filter panel,
-  // which is saved between visits and cleared by Reset, and this is neither.
   ratesCurrencies = pickerField("rates-currency", "rates.pick", "pick at least two", () => {});
 
   $("load-rates").addEventListener("click", () => {
@@ -2874,18 +2508,12 @@ function initRates() {
       say(t("said.noCurrency", "choose a main currency in Settings"));
       return;
     }
-    // The site is named before the form can be submitted, because submitting
-    // it is what sends something. The period starts as the one being looked
-    // at, which is the period whose rates a report will ask for.
     $("rates-note").textContent = t(
       "rates.note",
       `One reading a week over the period, and its last day, from ${state.rateSite}.` +
         ` A currency code and a date are all that leave this computer.`,
       { site: state.rateSite },
     );
-    // Both ends named, always: a half-open period would read as "everything
-    // up to here" while actually reading one day, and the form must say what
-    // it is about to do. With no period filtered, that is today alone.
     const today = isoDay(new Date());
     const to = $("to").value || today;
     setPeriod(PERIOD_FIELDS.rates, $("from").value || to, to);
@@ -2894,9 +2522,6 @@ function initRates() {
   });
 
   $("rates-close").addEventListener("click", () => dialog.close());
-  // The calendar is moved in here while this form uses it, so it has to be
-  // let go of again: left inside a closed dialog it is a popover nobody can
-  // reach, and the filter panel would open an empty space.
   dialog.addEventListener("close", () => {
     const pop = $("period-pop");
     hideFloating(pop);
@@ -2962,8 +2587,6 @@ function initRates() {
 
 function initSettings() {
   const dialog = $("settings-dialog");
-  // The dialog has a Save button, so picking a group means nothing on its
-  // own — as on the rates form.
   incomeGroups = pickerField("income-groups", "none", "none", () => {});
   $("open-settings").addEventListener("click", () => dialog.showModal());
   $("settings-close").addEventListener("click", () => dialog.close());
@@ -3012,8 +2635,6 @@ function initEntry() {
   $("entry-close").addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => {
     if (entry.editing) {
-      // The next row added should not arrive wearing the corrected one's
-      // description and amount; the bank and the currency are kept on purpose.
       $("entry-description").value = "";
       $("entry-amount").value = "";
       entry.editing = null;
@@ -3064,8 +2685,6 @@ function initEntry() {
             named(added),
           ),
         );
-        // The bank and the currency are usually the same for a run of these, so
-        // only what changes row to row is cleared.
         $("entry-description").value = "";
         $("entry-amount").value = "";
         $("entry-amount").focus();
@@ -3096,11 +2715,6 @@ function removalSaid(answer) {
 
 /* ---------- the two halves of the categories view ---------- */
 
-/*
- * Categories and rules are one subject — a rule is a sentence about a category
- * — but two long tables one after the other read as a wall. They share a view
- * and take turns in it.
- */
 function showPanel(panel) {
   state.panel = panel;
   for (const tab of document.querySelectorAll("[data-panel]")) {
@@ -3115,10 +2729,7 @@ const LOADERS = {
   transactions: loadTransactions,
   report: loadReport,
   budget: loadBudget,
-  // The one view with nothing to fetch: it is the page explaining itself.
   about: async () => {},
-  // Rules decide what a category means, so they are part of that view rather
-  // than a section of their own.
   categories: async () => {
     await Promise.all([loadCategories(), loadRules(), loadGroups()]);
   },
@@ -3134,8 +2745,6 @@ async function guard(work) {
 
 async function show(view) {
   state.view = view;
-  // The view lives in the fragment, so reloading, bookmarking and the back
-  // button all land where the reader was.
   if (location.hash.slice(1) !== view) {
     history.replaceState(null, "", `#${view}`);
   }
@@ -3151,21 +2760,16 @@ async function show(view) {
   for (const section of document.querySelectorAll(".view")) {
     section.hidden = section.id !== `view-${view}`;
   }
-  // Rules and categories are not filtered by period or currency; showing the
-  // panel there would promise something the page does not do.
   $("filters").hidden = view !== "transactions" && view !== "report";
   await guard(LOADERS[view]);
 }
 
-/* Fill a datalist with what the database actually holds. */
 function offerOptions(id, values) {
   $(id).replaceChildren(...values.map((value) => new Option(value, value)));
 }
 
 async function refreshMeta() {
   const meta = await api("/api/meta");
-  // What the filter fields offer, and what the plain boxes suggest: the same
-  // lists, read from what is actually stored.
   picked.category.offer(meta.categories);
   picked["exclude-category"].offer(meta.categories);
   picked.currency.offer(meta.currencies);
@@ -3173,32 +2777,16 @@ async function refreshMeta() {
   offerOptions("known-categories", meta.categories);
   offerOptions("known-sources", meta.sources);
   offerOptions("known-currencies", meta.currencies);
-  // The budget page's exclusions and the group form pick from the same list.
-  // Offered here rather than when either page loads: this runs once and is
-  // not awaited, so a page opened straight onto #budget or #categories draws
-  // itself first — and a picker handed the empty list then would stay empty,
-  // because nothing offers it again until something is written.
   budgetExcluded.offer(meta.categories);
   allCategories = meta.categories;
   offerUngrouped();
-  // The filter panel's groups, and the datalist the two group boxes suggest
-  // from. Both pages that filter are reached without loading the Categories
-  // view, so this list cannot wait for `loadGroups`.
   picked.group.offer(meta.groups);
   offerOptions("known-groups", meta.groups);
-  // Both the options and the chosen ones: the setting lives in the database,
-  // so the dialog reads it from here rather than remembering it.
   incomeGroups.offer(meta.groups);
   incomeGroups.set(meta.income_groups);
-  // The settings live in the database, so the dialog and the question asked
-  // before reading rates both read them from here rather than remembering.
   state.mainCurrency = meta.main_currency;
   state.rateSite = meta.rate_site;
   $("settings-currency").value = meta.main_currency || "";
-  // Rates are worth having between the currencies there are transactions in,
-  // and the one reports are totalled in — the other two hundred the site
-  // publishes are not this database's business. All of them to begin with,
-  // since that is what somebody pressing the button almost always wants.
   const relevant = meta.currencies.slice();
   if (meta.main_currency && !relevant.includes(meta.main_currency)) {
     relevant.push(meta.main_currency);
@@ -3277,8 +2865,6 @@ function initForms() {
   $("preview-close").addEventListener("click", () => {
     $("rule-preview").hidden = true;
   });
-  // A rule just saved is no longer a question, and the answer above it is
-  // about a history that has since changed.
   $("rule-form").addEventListener("submit", () => {
     $("rule-preview").hidden = true;
   });
@@ -3300,11 +2886,6 @@ function initForms() {
 
 /* ---------- sentences the page writes for itself ---------- */
 
-/*
- * The server answers with the parts as well as its own English sentence, so
- * these are written here rather than shown as they arrived.
- */
-
 function renamingSaid(answer) {
   const values = {
     from: answer.from,
@@ -3320,11 +2901,9 @@ function renamingSaid(answer) {
   return t(key, `${answer.message} — ${answer.updated} row(s) updated`, values);
 }
 
-// The view the address bar asks for, or the ledger itself.
 function opened() {
   const view = location.hash.slice(1);
   if (view === "rules") {
-    // Where the rules used to live, before they joined the categories.
     showPanel("rules");
     return "categories";
   }
@@ -3342,11 +2921,4 @@ initImportExport();
 initRates();
 initGroups();
 initBudget();
-// Nothing is drawn until the metadata is in. Several views read it — the
-// budget needs the main currency, the group form the list of categories — and
-// a view drawn before it arrives is not merely empty but *wrong*: the budget
-// page announcing that no currency is chosen when one is, which is what it
-// did on every reload that landed straight on `#budget`. One local request is
-// a cheaper thing to wait for than that. `guard` swallows its own failure, so
-// a server that cannot answer still gets a page rather than a blank one.
 guard(refreshMeta).then(() => show(opened()));

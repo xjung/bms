@@ -153,14 +153,12 @@ impl<'a> ReviewCategories<'a> {
         let vocabulary = Vocabulary::new(categories.clone(), aliases.clone());
         let usage = self.transactions.category_usage()?;
 
-        // Transactions per approved category, counted through the aliases.
         let mut counts: HashMap<String, u64> = HashMap::new();
         for entry in &usage {
             if let Some(approved) = vocabulary.resolve(&entry.label) {
                 *counts.entry(label_key(approved)).or_default() += entry.transactions;
             }
         }
-        // Every category answers to its own name, so that counts as a label.
         let mut labels: HashMap<String, usize> = HashMap::new();
         for category in &categories {
             labels.insert(category.key(), 1);
@@ -249,8 +247,6 @@ impl<'a> ReviewCategories<'a> {
             return Ok(Removal::Alias(alias));
         };
 
-        // Counted before the removal: afterwards nothing says which labels
-        // used to resolve here.
         let labels: Vec<String> = vocabulary
             .labels_for(category.name())
             .into_iter()
@@ -281,11 +277,6 @@ impl<'a> ReviewCategories<'a> {
         }))
     }
 
-    /// Move an approved category, and everything pointing at it, onto `to`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CategorizationError`] if `to` is blank or storage fails.
     fn rename_category(
         &self,
         vocabulary: &Vocabulary,
@@ -294,9 +285,6 @@ impl<'a> ReviewCategories<'a> {
     ) -> Result<CategoryRename, CategorizationError> {
         let target = Category::new(to)?;
         let merged = target.key() != from.key() && vocabulary.category(target.name()).is_some();
-        // Both sides' labels, because a merge inherits the target's too, plus
-        // the new name itself, which rows may already carry in another
-        // spelling. Sorted and deduplicated, so nothing is rewritten twice.
         let mut labels: Vec<String> = vocabulary
             .labels_for(from.name())
             .into_iter()
@@ -312,13 +300,9 @@ impl<'a> ReviewCategories<'a> {
         let mut rules = 0;
         let mut grouped = 0;
         for label in &labels {
-            // The key stands in for the label: it matches every spelling of
-            // it, which is exactly what the stored rows need rewriting by.
             let alias = CategoryAlias::new(label, target.name())?;
             updated += self.transactions.relabel(&alias)?;
             rules += self.rules.reassign(&alias)?;
-            // A renamed category keeps its place in its group, as it keeps
-            // its rows and its rules.
             grouped += self.groups.regroup(&alias)?;
         }
 
@@ -333,12 +317,6 @@ impl<'a> ReviewCategories<'a> {
         })
     }
 
-    /// Point `label` at `category`, approving the category if it is new.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CategorizationError`] if either side is blank or storage
-    /// fails.
     fn relabel(
         &self,
         vocabulary: &mut Vocabulary,
@@ -352,15 +330,6 @@ impl<'a> ReviewCategories<'a> {
         Ok(RelabelChange { alias, updated })
     }
 
-    /// The approved category for `name`, approving it if it is new.
-    ///
-    /// A name the vocabulary already resolves keeps the approved spelling, so
-    /// answering with a label that has itself been renamed lands on the
-    /// rename.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CategorizationError`] if `name` is blank or cannot be stored.
     fn approve(
         &self,
         vocabulary: &mut Vocabulary,
@@ -375,10 +344,6 @@ impl<'a> ReviewCategories<'a> {
     }
 }
 
-/// Fold the labels in use into groups the vocabulary does not resolve.
-///
-/// `usage` arrives most used first, so each group's first spelling is its most
-/// common one.
 fn group(usage: &[CategoryUsage], vocabulary: &Vocabulary) -> Vec<LabelGroup> {
     let mut groups: Vec<LabelGroup> = Vec::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
@@ -426,8 +391,6 @@ mod tests {
         CategoryAlias::new(label, name).expect("fixture alias is valid")
     }
 
-    /// Two spellings of one label plus a second label, as a bank would leave
-    /// them.
     fn store() -> FakeTransactionRepository {
         FakeTransactionRepository::with_stored(vec![
             transaction("Магазин 21", Some("Супермаркеты")),
@@ -459,14 +422,12 @@ mod tests {
             .report()
             .expect("readable");
 
-        // Both spellings of the aliased label count towards Продукты.
         assert_eq!(report.categories[0].category, category("Продукты"));
         assert_eq!(report.categories[0].transactions, 3);
         assert_eq!(
             report.categories[0].labels, 2,
             "its own name plus one alias"
         );
-        // An approved category nothing uses yet still shows.
         assert_eq!(report.categories[1].category, category("Подписки"));
         assert_eq!(report.categories[1].transactions, 0);
         assert_eq!(report.categories[1].labels, 1);
@@ -495,14 +456,11 @@ mod tests {
             vocabulary.categories().expect("readable"),
             vec![category("Продукты")]
         );
-        // The label now resolves, so the report stops counting it as waiting.
         let report = review.report().expect("readable");
         assert_eq!(report.unreviewed.len(), 1);
         assert!(review.rename("Переводы", " ").is_err());
     }
 
-    /// The mess a rename has to undo: `Долг` was merged into `В долг`, so the
-    /// wanted name is now only an alias of the unwanted one.
     fn merged_by_mistake() -> (
         FakeTransactionRepository,
         FakeVocabulary,
@@ -555,7 +513,6 @@ mod tests {
                 .all(|stored| stored.category() == Some("Долг"))
         );
         assert_eq!(rules.all().expect("readable")[0].category(), "Долг");
-        // A later statement using the old wording still lands in the category.
         let now = Vocabulary::new(
             vocabulary.categories().expect("readable"),
             vocabulary.aliases().expect("readable"),
@@ -639,16 +596,12 @@ mod tests {
         assert_eq!(removed.rules.len(), 1, "the rule would write it back");
         assert!(vocabulary.categories().expect("readable").is_empty());
         assert!(vocabulary.aliases().expect("readable").is_empty());
-        // The history keeps its label; it is simply unreviewed again.
         assert_eq!(store.stored()[0].category(), Some("В долг"));
         let report = review.report().expect("readable");
         assert_eq!(report.unreviewed.len(), 1);
         assert_eq!(report.unreviewed[0].transactions, 2);
     }
 
-    /// A membership names a category, so forgetting the category has to take
-    /// the membership with it — otherwise the Groups page goes on listing
-    /// something the vocabulary has never heard of.
     #[test]
     fn forgetting_a_category_takes_it_out_of_its_group() {
         let (store, vocabulary, rules) = merged_by_mistake();

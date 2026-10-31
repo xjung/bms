@@ -24,23 +24,17 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use time::Date;
 
-/// Migrations in order; the applied count is kept in `PRAGMA user_version`.
 const MIGRATIONS: [&str; 11] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11,
 ];
 
-/// Connection level settings.
-///
-/// Write-ahead logging keeps reads from blocking the import transaction, and
-/// `NORMAL` synchronous mode is the usual durability trade for a local file.
 const PRAGMAS: &str = "\
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
 PRAGMA foreign_keys = ON;
 PRAGMA busy_timeout = 5000;";
 
-/// The original schema.
 const SCHEMA_V1: &str = "\
 CREATE TABLE transactions (
     id                    INTEGER PRIMARY KEY,
@@ -65,7 +59,6 @@ CREATE INDEX idx_transactions_occurred_at ON transactions (occurred_at);
 CREATE INDEX idx_transactions_source ON transactions (source);
 CREATE INDEX idx_transactions_category ON transactions (category);";
 
-/// Adds the bank's operation type and the learned category map.
 const SCHEMA_V2: &str = "\
 ALTER TABLE transactions ADD COLUMN operation_type TEXT;
 CREATE TABLE category_rules (
@@ -75,11 +68,6 @@ CREATE TABLE category_rules (
     updated_at      TEXT NOT NULL
 ) STRICT;";
 
-/// Adds the approved category vocabulary and the aliases onto it.
-///
-/// Categories named by an existing rule were typed by the account owner, so
-/// they are approved as they stand; the labels banks put on transactions are
-/// not, and the review walk works through those.
 const SCHEMA_V3: &str = "\
 CREATE TABLE categories (
     name_key   TEXT NOT NULL PRIMARY KEY,
@@ -98,12 +86,6 @@ SELECT rust_label_key(category), category, datetime('now') FROM category_rules;
 INSERT OR IGNORE INTO category_aliases (label_key, label, name_key, decided_at)
 SELECT name_key, name, name_key, datetime('now') FROM categories;";
 
-/// Lets a rule match by pattern as well as by description.
-///
-/// SQLite cannot add a column to a primary key, so the table is rebuilt: a
-/// pattern and a description spelled the same way are two different rules, and
-/// only the pair identifies one. Every rule written before this migration
-/// names one description.
 const SCHEMA_V4: &str = "\
 CREATE TABLE category_rules_v4 (
     description_key TEXT    NOT NULL,
@@ -118,46 +100,13 @@ SELECT description_key, description, category, 0, updated_at FROM category_rules
 DROP TABLE category_rules;
 ALTER TABLE category_rules_v4 RENAME TO category_rules;";
 
-/// Lets one transaction keep a category its description's rule disagrees with.
-///
-/// The case it exists for: the same counterparty, the same wording, two
-/// different reasons for the money. Everything written before this migration
-/// was decided by a rule, so nothing is pinned.
 const SCHEMA_V5: &str = "\
 ALTER TABLE transactions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;";
 
-/// Marks the rows a person typed rather than a bank exported.
-///
-/// Only those can be changed or taken out again: a row from a statement is the
-/// bank's record of what happened, and the next import would write it back.
-///
-/// Rows written before this migration say nothing about where they came from,
-/// but their bank does: `bms import` refuses a bank it cannot read, so a row
-/// naming any other is one somebody typed. The converse does not hold — a
-/// hand-written row may well name `sample` — and that is the right way round to
-/// be wrong: it leaves a row uneditable rather than offering to rewrite a
-/// statement.
 const SCHEMA_V6: &str = "\
 ALTER TABLE transactions ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;
 UPDATE transactions SET manual = 1 WHERE source NOT IN ('sample', 'demo');";
 
-/// Turns the rules that were bare regular expressions into conditions.
-///
-/// A rule's second kind used to be a pattern — a regular expression matched
-/// against the description and nothing else. It is now a condition, a sentence
-/// about the whole transaction, and `description like \"…\"` is exactly what
-/// the old pattern meant. So every stored pattern is rewritten into the
-/// sentence it always was, and nobody has to retype a rule.
-///
-/// The quoting is the fiddly part, and only the quote needs escaping. A
-/// condition's reader passes every other backslash through untouched, so that
-/// `\*` and `\d` mean in a condition what they mean in a regular expression —
-/// which is the whole point of not doubling them here. (A pattern ending in a
-/// lone backslash would break that, and cannot exist: it is not a regular
-/// expression, so it was refused when it was written.)
-///
-/// `description_key` holds the rule's identity, which for this kind is the
-/// text as written, so it is rewritten the same way.
 const SCHEMA_V7: &str = r#"
 UPDATE category_rules
 SET description = 'description like "' || replace(description, '"', '\"') || '"',
@@ -166,16 +115,6 @@ SET description = 'description like "' || replace(description, '"', '\"') || '"'
     updated_at = datetime('now')
 WHERE is_pattern = 1;"#;
 
-/// Adds the two tables the approximate total needs: what a person chose, and
-/// what the rates were.
-///
-/// `settings` is a key/value table rather than a column per choice, because
-/// there are two or three of these and a column each would mean a migration
-/// each. A rate is keyed by day, base and quote: reading a day again replaces
-/// what it held rather than storing a second opinion about the same morning.
-/// The rate itself is a `REAL`, the one number in this database that is not an
-/// integer count of minor units — it is not money anybody holds, and the
-/// figure it produces is labelled approximate wherever it is shown.
 const SCHEMA_V8: &str = "\
 CREATE TABLE settings (
     key        TEXT PRIMARY KEY,
@@ -192,15 +131,6 @@ CREATE TABLE exchange_rates (
 );
 CREATE INDEX exchange_rates_pair ON exchange_rates (base, quote, on_day);";
 
-/// Adds what a month was meant to cost, and renames the currency setting now
-/// that it is not only the report's.
-///
-/// A budget is keyed by month and folded category, the way a rule is keyed by
-/// its folded description; the spelling is kept beside the key so the page can
-/// show the category as it was approved. The amount keeps the currency it was
-/// typed in rather than the one reports are read in: a plan is a decision
-/// somebody made in a currency they were thinking in, and rewriting it at a
-/// rate would lose the round number they chose.
 const SCHEMA_V9: &str = "\
 CREATE TABLE budgets (
     month        TEXT NOT NULL,
@@ -213,19 +143,6 @@ CREATE TABLE budgets (
 );
 UPDATE settings SET key = 'main_currency' WHERE key = 'report_currency';";
 
-/// Groups the categories, and moves budgets onto groups.
-///
-/// A budget belongs to a group and never to a category: nobody plans
-/// `Рестораны` and `Кафе` apart, they plan eating out. v9 keyed a budget by
-/// category, which was the wrong unit, so the table is rebuilt — SQLite
-/// cannot alter a primary key — and the few rows v9 could have held are not
-/// carried over, because a category's budget is not a group's and inventing a
-/// group to hold it would be worse than starting again. v9 was only ever an
-/// unreleased step, so in practice there is nothing to carry.
-///
-/// `category_groups` is keyed by the category, which is what makes a category
-/// belong to one group at a time, and that in turn is what lets a group's
-/// spending be added up without counting a payment twice.
 const SCHEMA_V10: &str = "\
 DROP TABLE IF EXISTS budgets;
 CREATE TABLE budgets (
@@ -246,13 +163,6 @@ CREATE TABLE category_groups (
 );
 CREATE INDEX category_groups_group ON category_groups (group_key);";
 
-/// Version 11: what a month is expected to bring in.
-///
-/// One figure per month, not per group: a plan to be paid is a single number
-/// a person has in mind, and the groups money arrives through are named in a
-/// setting rather than planned one at a time. Kept beside `budgets` and in
-/// the same shape — the currency it was typed in travels with it, so
-/// changing the main currency converts nothing and loses nothing.
 const SCHEMA_V11: &str = "\
 CREATE TABLE monthly_income (
     month        TEXT PRIMARY KEY,
@@ -261,10 +171,6 @@ CREATE TABLE monthly_income (
     updated_at   TEXT NOT NULL
 );";
 
-/// Insert that silently ignores a transaction already stored.
-/// A row written by an import carries neither flag; one put back by
-/// [`SqliteStore::replace`] keeps both, which is how an edited row stays
-/// editable and stays pinned.
 const INSERT: &str = "\
 INSERT OR IGNORE INTO transactions (
     fingerprint, source, account, card, occurred_at, booked_at, amount_minor, currency,
@@ -275,12 +181,6 @@ INSERT OR IGNORE INTO transactions (
     datetime('now')
 )";
 
-/// Columns read back, in the order [`transaction_from_row`] expects.
-///
-/// A macro rather than a constant because `concat!` takes literals only, and
-/// two statements need this list: the plain read below, and the rule preview,
-/// which appends a column of its own after it. Spelling seventeen column
-/// names twice is how the two quietly drift apart.
 macro_rules! transaction_columns {
     () => {
         "source, account, card, occurred_at, booked_at, amount_minor, currency,
@@ -289,103 +189,64 @@ macro_rules! transaction_columns {
     };
 }
 
-/// Every stored transaction, columns in the order the mapper expects.
 const SELECT: &str = concat!("SELECT ", transaction_columns!(), "\nFROM transactions");
 
-/// Label used for transactions the bank left uncategorised.
 const UNCATEGORISED: &str = "(uncategorised)";
 
-/// Label used, in a report by group, for everything in no group at all.
-///
-/// One bucket for two cases — a category belonging to no group, and a row
-/// carrying no category — because both answer "not planned for" the same way,
-/// and it is the same figure the Budget page shows beside its groups.
 const UNGROUPED: &str = "(no group)";
 
-/// Name of the label folding function registered on the connection.
-///
-/// SQLite's own `lower()` only folds ASCII, so matching Cyrillic categories
-/// and descriptions goes through [`bms_domain::label_key`] instead.
 const LABEL_KEY: &str = "rust_label_key";
 
-/// Name of the condition function registered on the connection.
-///
-/// A rule's condition is a sentence in a language SQL does not speak, so the
-/// rows a condition selects are chosen by [`bms_domain::Condition`] — the same
-/// type that decides it during an import, so the two can never disagree about
-/// what a rule covers.
 const CONDITION: &str = "rust_condition";
 
-/// Every category label in use, with how many transactions carry it.
 const SELECT_CATEGORY_USAGE: &str = "\
 SELECT category, COUNT(*) FROM transactions
 WHERE category IS NOT NULL
 GROUP BY category
 ORDER BY COUNT(*) DESC, category";
 
-/// Rewrite every spelling of one label to an approved category.
 const RELABEL: &str = "\
 UPDATE transactions SET category = ?1
 WHERE rust_label_key(category) = ?2 AND category <> ?1";
 
-/// The approved vocabulary.
 const SELECT_VOCABULARY: &str = "SELECT name FROM categories ORDER BY name";
 
-/// Every alias, resolved to the category it points at.
 const SELECT_ALIASES: &str = "\
 SELECT aliases.label, categories.name
 FROM category_aliases AS aliases
 JOIN categories ON categories.name_key = aliases.name_key
 ORDER BY aliases.label";
 
-/// Approve a category, keeping the spelling approved first.
 const UPSERT_CATEGORY: &str = "\
 INSERT INTO categories (name_key, name, created_at) VALUES (?1, ?2, datetime('now'))
 ON CONFLICT (name_key) DO NOTHING";
 
-/// Approve a category under a chosen spelling, replacing the one stored.
-///
-/// The counterpart of [`UPSERT_CATEGORY`] for a rename, where the spelling is
-/// the point of the exercise.
 const UPSERT_CATEGORY_NAME: &str = "\
 INSERT INTO categories (name_key, name, created_at) VALUES (?1, ?2, datetime('now'))
 ON CONFLICT (name_key) DO UPDATE SET name = ?2";
 
-/// Point every label of one category at another.
 const MOVE_ALIASES: &str = "UPDATE category_aliases SET name_key = ?1 WHERE name_key = ?2";
 
-/// Forget a category; the foreign key takes its aliases with it.
 const DELETE_CATEGORY: &str = "DELETE FROM categories WHERE name_key = ?1";
 
-/// Forget what one label resolves to.
 const DELETE_ALIAS: &str = "DELETE FROM category_aliases WHERE label_key = ?1";
 
-/// Record that a category answers to its own name, without disturbing a
-/// decision that already sends that label elsewhere.
 const INSERT_IDENTITY_ALIAS: &str = "\
 INSERT OR IGNORE INTO category_aliases (label_key, label, name_key, decided_at)
 VALUES (?1, ?2, ?1, datetime('now'))";
 
-/// Record what a label resolves to.
 const UPSERT_ALIAS: &str = "\
 INSERT INTO category_aliases (label_key, label, name_key, decided_at)
 VALUES (?1, ?2, ?3, datetime('now'))
 ON CONFLICT (label_key) DO UPDATE
 SET label = ?2, name_key = ?3, decided_at = datetime('now')";
 
-/// Write the whole database to another file.
-///
-/// `VACUUM INTO` rather than a file copy: it runs inside a read transaction,
-/// so the copy is consistent even while the page is being used, it folds the
-/// write-ahead log in, and it refuses to overwrite an existing file.
 const BACKUP: &str = "VACUUM INTO ?1";
 
-/// Every budget planned for one month.
 const SELECT_BUDGETS: &str = "\
 SELECT group_name, amount_minor, currency FROM budgets
 WHERE month = ?1 ORDER BY group_name";
 
-/// Plan a figure, replacing whatever that month and group held.
 const UPSERT_BUDGET: &str = "\
 INSERT INTO budgets (month, group_key, group_name, amount_minor, currency, updated_at)
 VALUES (?1, ?2, ?3, ?4, ?5, datetime('now'))
@@ -395,19 +256,15 @@ ON CONFLICT (month, group_key) DO UPDATE SET
     currency = excluded.currency,
     updated_at = excluded.updated_at";
 
-/// Forget one month's plan for one group.
 const DELETE_BUDGET: &str = "DELETE FROM budgets WHERE month = ?1 AND group_key = ?2";
 
-/// Every budget filed under one group key, whatever month.
 const SELECT_BUDGETS_OF: &str = "\
 SELECT month, group_name, amount_minor, currency FROM budgets
 WHERE group_key = ?1 ORDER BY month";
 
-/// What one month is expected to bring in.
 const SELECT_INCOME: &str = "\
 SELECT amount_minor, currency FROM monthly_income WHERE month = ?1";
 
-/// Expect a figure, replacing whatever that month held.
 const UPSERT_INCOME: &str = "\
 INSERT INTO monthly_income (month, amount_minor, currency, updated_at)
 VALUES (?1, ?2, ?3, datetime('now'))
@@ -416,14 +273,11 @@ ON CONFLICT (month) DO UPDATE SET
     currency = excluded.currency,
     updated_at = excluded.updated_at";
 
-/// Expect nothing of a month after all.
 const DELETE_INCOME: &str = "DELETE FROM monthly_income WHERE month = ?1";
 
-/// Every group membership.
 const SELECT_GROUPS: &str = "\
 SELECT group_name, category FROM category_groups ORDER BY group_name, category";
 
-/// Put a category in a group, taking it out of whichever it was in.
 const UPSERT_GROUP: &str = "\
 INSERT INTO category_groups (category_key, category, group_key, group_name, updated_at)
 VALUES (?1, ?2, ?3, ?4, datetime('now'))
@@ -433,70 +287,42 @@ ON CONFLICT (category_key) DO UPDATE SET
     group_name = excluded.group_name,
     updated_at = excluded.updated_at";
 
-/// Take a category out of its group.
 const DELETE_GROUP: &str = "DELETE FROM category_groups WHERE category_key = ?1";
 
-/// Rename a group, which is a rewrite of every membership naming it.
 const RENAME_GROUP: &str = "\
 UPDATE category_groups SET group_key = ?1, group_name = ?2, updated_at = datetime('now')
 WHERE group_key = ?3";
 
-/// Point the memberships of one category key at another.
 const REGROUP: &str = "\
 UPDATE OR REPLACE category_groups
 SET category_key = ?1, category = ?2, updated_at = datetime('now')
 WHERE category_key = ?3";
 
-/// Read one setting.
 const SELECT_SETTING: &str = "SELECT value FROM settings WHERE key = ?1";
 
-/// Write one setting, replacing whatever it held.
 const UPSERT_SETTING: &str = "\
 INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, datetime('now'))
 ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at";
 
-/// Forget one setting.
 const DELETE_SETTING: &str = "DELETE FROM settings WHERE key = ?1";
 
-/// Store one rate, replacing the one held for that day and pair.
 const UPSERT_RATE: &str = "\
 INSERT INTO exchange_rates (on_day, base, quote, units, read_at)
 VALUES (?1, ?2, ?3, ?4, datetime('now'))
 ON CONFLICT (on_day, base, quote)
 DO UPDATE SET units = excluded.units, read_at = excluded.read_at";
 
-/// The rate for a pair read nearest a given day.
-///
-/// The pair is matched in either direction, because a rate read backwards is
-/// the same rate and the caller may ask for it either way round; which way the
-/// stored row runs is read back from `base`.
-///
-/// Ordering by the distance in days needs the dates as dates, which is what
-/// `julianday` gives: the column is text so that it sorts chronologically, and
-/// subtracting text would subtract nothing. Among two days equally far off the
-/// earlier wins, which is the second ordering term: that is the rate that
-/// existed at the time rather than one from after the fact.
 const SELECT_RATE_NEAR: &str = "\
 SELECT on_day, base, units FROM exchange_rates
 WHERE (base = ?1 AND quote = ?2) OR (base = ?2 AND quote = ?1)
 ORDER BY abs(julianday(on_day) - julianday(?3)), julianday(on_day) - julianday(?4)
 LIMIT 1";
 
-/// Apply a rule to stored transactions, leaving rows that already match alone.
-///
-/// A pinned row is excluded: its category was set on the row itself, which is
-/// a decision about that transaction rather than about the merchant.
 const RECATEGORIZE: &str = "\
 UPDATE transactions SET category = ?1
 WHERE rust_label_key(description) = ?2 AND (category IS NULL OR category <> ?1)
   AND pinned = 0";
 
-/// Every field the condition language can name, in the order
-/// [`register_condition`] reads them.
-///
-/// The amount is the one the merchant charged, in the currency they charged it
-/// in, which is what `amount` means to somebody writing a rule — the account's
-/// conversion of it is a different figure and a different currency.
 const CONDITION_ROW: &str = "\
         description,
         abs(COALESCE(original_amount_minor, amount_minor)),
@@ -508,26 +334,11 @@ const CONDITION_ROW: &str = "\
         mcc,
         amount_minor >= 0";
 
-/// Rows a rule naming one description has already claimed.
-///
-/// Such a rule outranks every condition, and there may be hundreds of them, so
-/// they are asked about as a set with the primary key behind it rather than
-/// handed over one parameter at a time. The caller passes the stored rules, so
-/// this is the same question with an index to answer it.
 const A_NAMED_DESCRIPTION: &str = "\
   AND NOT EXISTS (SELECT 1 FROM category_rules
                   WHERE is_pattern = 0
                     AND description_key = rust_label_key(transactions.description))";
 
-/// Apply a rule written as a condition, leaving alone the rows a rule that
-/// outranks it has already decided.
-///
-/// `stricter` is how many conditions outrank it. They arrive as parameters
-/// from `?3` on, `?1` being the category and `?2` the rule's own sentence, and
-/// each one subtracts the rows it covers from what this rule may claim. The
-/// text is built rather than stored because the number of them is not known
-/// until a person writes the rule; `prepare_cached` keeps one statement per
-/// shape, and there are as many shapes as there are rules.
 fn recategorize_condition(stricter: usize) -> String {
     let mut sql = format!(
         "UPDATE transactions SET category = ?1
@@ -546,15 +357,7 @@ WHERE rust_condition(?2,
     sql
 }
 
-/// Whether applying a rule would actually move the row, as a SQL expression.
-///
-/// Exactly the conditions [`recategorize_condition`] puts after its own
-/// match — the stricter rules, a literal rule's claim, the category it
-/// already has, the pin — but asked about rather than acted on. Written from
-/// the same pieces so the preview and the update cannot answer differently.
 fn would_move(stricter: usize) -> String {
-    // The newline is load-bearing: the constant's own leading space is eaten
-    // by its line continuation, and its other caller supplies one too.
     let mut sql = format!("1 = 1\n{A_NAMED_DESCRIPTION}");
     for parameter in 0..stricter {
         let index = parameter + 3;
@@ -566,10 +369,6 @@ fn would_move(stricter: usize) -> String {
     sql
 }
 
-/// Rows a condition is true of, each flagged with whether it would move.
-///
-/// `?1` is the category and `?2` the sentence, as [`recategorize_condition`]
-/// takes them, so the two are built from one set of parameters.
 fn preview_condition(stricter: usize, counting: bool) -> String {
     let matches = format!("rust_condition(?2,\n{CONDITION_ROW}\n      )");
     let moves = would_move(stricter);
@@ -588,8 +387,6 @@ fn preview_condition(stricter: usize, counting: bool) -> String {
     )
 }
 
-/// The same, for a rule naming one description: nothing outranks it, so the
-/// only questions left are the category it already has and the pin.
 fn preview_literal(counting: bool) -> String {
     let matches = "rust_label_key(description) = ?2";
     let moves = "(category IS NULL OR category <> ?1) AND pinned = 0";
@@ -607,39 +404,30 @@ fn preview_literal(counting: bool) -> String {
     )
 }
 
-/// Set the category of one transaction by hand and keep the rules off it.
 const PIN_CATEGORY: &str = "\
 UPDATE transactions SET category = ?1, pinned = 1 WHERE fingerprint = ?2";
 
-/// Let the rules decide one transaction again.
 const RELEASE_CATEGORY: &str = "\
 UPDATE transactions SET pinned = 0 WHERE fingerprint = ?1 AND pinned = 1";
 
-/// Write the rules' decision on one transaction, which a pinned row is not
-/// theirs to make.
 const SET_CATEGORY: &str = "\
 UPDATE transactions SET category = ?1 WHERE fingerprint = ?2 AND pinned = 0";
 
-/// Forget one transaction entirely.
 const DELETE_TRANSACTION: &str = "DELETE FROM transactions WHERE fingerprint = ?1";
 
-/// Every stored rule, descriptions before patterns.
 const SELECT_RULES: &str = "\
 SELECT description, category, is_pattern FROM category_rules
 ORDER BY is_pattern, description";
 
-/// Store a rule, replacing any rule matching the same way on the same key.
 const UPSERT_RULE: &str = "\
 INSERT INTO category_rules (description_key, description, category, is_pattern, updated_at)
 VALUES (?1, ?2, ?3, ?4, datetime('now'))
 ON CONFLICT (is_pattern, description_key)
 DO UPDATE SET description = ?2, category = ?3, updated_at = datetime('now')";
 
-/// Forget a rule.
 const DELETE_RULE: &str = "\
 DELETE FROM category_rules WHERE description_key = ?1 AND is_pattern = ?2";
 
-/// Repoint every rule assigning one label at a category.
 const RELABEL_RULES: &str = "\
 UPDATE category_rules SET category = ?1, updated_at = datetime('now')
 WHERE rust_label_key(category) = ?2 AND category <> ?1";
@@ -677,11 +465,6 @@ impl SqliteStore {
         Self::prepare(connection)
     }
 
-    /// Apply pragmas, register helper functions and migrate the schema.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RepositoryError::Backend`] on any SQLite failure.
     fn prepare(connection: Connection) -> Result<Self, RepositoryError> {
         connection.execute_batch(PRAGMAS).map_err(backend)?;
         register_label_key(&connection)?;
@@ -692,12 +475,6 @@ impl SqliteStore {
         })
     }
 
-    /// Lock the connection.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RepositoryError::Backend`] if another thread panicked while
-    /// holding the lock.
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, RepositoryError> {
         self.connection
             .lock()
@@ -708,9 +485,6 @@ impl SqliteStore {
 impl TransactionRepository for SqliteStore {
     fn save_all(&self, transactions: &[Transaction]) -> Result<SaveOutcome, RepositoryError> {
         let mut connection = self.lock()?;
-        // One SQLite transaction for the whole batch: a partial import would
-        // leave the database in a state no statement file corresponds to, and
-        // per-row commits are orders of magnitude slower.
         let batch = connection.transaction().map_err(backend)?;
         let mut inserted = 0;
         {
@@ -751,11 +525,6 @@ impl TransactionRepository for SqliteStore {
         let (filter, values) = filter_clause(&query.filter);
         let group = match query.group_by {
             SummaryDimension::Category => format!("COALESCE(category, '{UNCATEGORISED}')"),
-            // The membership is keyed by the folded category, the way every
-            // other label comparison in this schema is, so the lookup goes
-            // through `rust_label_key` rather than SQLite's ASCII-only
-            // `lower()`. A row with no category cannot match any membership
-            // and falls to the same bucket as a category in no group.
             SummaryDimension::Group => format!(
                 "COALESCE((SELECT group_name FROM category_groups
                            WHERE category_key = {LABEL_KEY}(transactions.category)),
@@ -764,10 +533,6 @@ impl TransactionRepository for SqliteStore {
             SummaryDimension::Month => "substr(occurred_at, 1, 7)".to_owned(),
             SummaryDimension::Source => "source".to_owned(),
         };
-        // Currencies are never added together, so a summary is really one
-        // summary per currency: they are kept apart first and sorted within.
-        // Months read chronologically there; the other dimensions are most
-        // useful ordered by how much was spent.
         let order = match query.group_by {
             SummaryDimension::Month => "currency, \"group\"",
             SummaryDimension::Category | SummaryDimension::Group | SummaryDimension::Source => {
@@ -800,8 +565,6 @@ impl TransactionRepository for SqliteStore {
             })
             .map_err(backend)?;
 
-        // Currencies are validated after the query so a corrupt row is
-        // reported as corrupt rather than as a backend failure.
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(backend)?
             .into_iter()
@@ -838,15 +601,12 @@ impl TransactionRepository for SqliteStore {
     ) -> Result<usize, RepositoryError> {
         let connection = self.lock()?;
         if !rule.is_condition() {
-            // Nothing outranks a rule naming one description, so the plain
-            // statement is the whole of it.
             return connection
                 .prepare_cached(RECATEGORIZE)
                 .map_err(backend)?
                 .execute(params![rule.category(), rule.key()])
                 .map_err(backend);
         }
-        // The literals among them are answered by [`A_NAMED_DESCRIPTION`].
         let stricter = outranking
             .iter()
             .filter(|above| above.is_condition())
@@ -870,9 +630,6 @@ impl TransactionRepository for SqliteStore {
     ) -> Result<RuleMatches, RepositoryError> {
         let connection = self.lock()?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        // The parameters are the ones `recategorize` passes, in the same
-        // order, with the row limit last: one list, so the preview cannot be
-        // asking a differently-shaped question.
         let stricter: Vec<&str> = if rule.is_condition() {
             outranking
                 .iter()
@@ -1002,9 +759,6 @@ impl TransactionRepository for SqliteStore {
         transaction: &Transaction,
     ) -> Result<bool, RepositoryError> {
         let mut connection = self.lock()?;
-        // One SQLite transaction: an edit is a delete and an insert, and a
-        // ledger that lost the old row without gaining the new one would be
-        // worse than one that refused the edit.
         let batch = connection.transaction().map_err(backend)?;
         let removed = batch
             .execute(DELETE_TRANSACTION, params![previous.to_hex()])
@@ -1014,9 +768,6 @@ impl TransactionRepository for SqliteStore {
             insert(&mut statement, transaction)?
         };
         if written == 0 {
-            // `INSERT OR IGNORE` passed over a row that is already there, so
-            // the edit would have merged two transactions into one. Dropping
-            // the batch unwritten puts the old row back.
             return Err(RepositoryError::Backend(
                 "another transaction is already stored with those details".to_owned(),
             ));
@@ -1093,8 +844,6 @@ impl CategoryGroupRepository for SqliteStore {
             return Ok(0);
         }
         let connection = self.lock()?;
-        // Renamed onto a group that exists, the two become one, and the
-        // spelling already stored is the one that stays.
         let named: Option<String> = connection
             .prepare_cached("SELECT group_name FROM category_groups WHERE group_key = ?1 LIMIT 1")
             .map_err(backend)?
@@ -1119,8 +868,6 @@ impl CategoryGroupRepository for SqliteStore {
             return Ok(0);
         }
         let connection = self.lock()?;
-        // `OR REPLACE` because a merge can bring two categories onto one key,
-        // and the primary key is what holds "one category, one group".
         let moved = connection
             .prepare_cached(REGROUP)
             .map_err(backend)?
@@ -1186,8 +933,6 @@ impl BudgetRepository for SqliteStore {
         if from_key == to_key {
             return Ok(0);
         }
-        // Read, merge, write, in one transaction: a merge adds two plans
-        // together and must not be able to lose one halfway through.
         let mut connection = self.lock()?;
         let moving = read_budgets_of(&connection, &from_key)?;
         if moving.is_empty() {
@@ -1272,7 +1017,6 @@ impl BudgetRepository for SqliteStore {
     }
 }
 
-/// Every budget filed under one group key.
 fn read_budgets_of(connection: &Connection, key: &str) -> Result<Vec<Budget>, RepositoryError> {
     let mut statement = connection
         .prepare_cached(SELECT_BUDGETS_OF)
@@ -1328,8 +1072,6 @@ impl ExchangeRateRepository for SqliteStore {
     fn save_rates(&self, table: &RateTable) -> Result<usize, RepositoryError> {
         let mut connection = self.lock()?;
         let day = rate::format_day(table.on());
-        // One transaction for the whole table: a reading is one fact about one
-        // morning, and half of it stored would be a day nobody could trust.
         let written = connection.transaction().map_err(backend)?;
         let mut stored = 0;
         {
@@ -1379,8 +1121,6 @@ impl ExchangeRateRepository for SqliteStore {
             return Ok(None);
         };
         let day = rate::parse_day(&day).map_err(corrupt)?;
-        // The statement matches the pair in either order, so which way round
-        // the stored rate runs is read back from the row rather than assumed.
         let (held_base, held_quote) = if stored_base == base.as_str() {
             (base, quote)
         } else {
@@ -1423,8 +1163,6 @@ impl CategoryVocabularyRepository for SqliteStore {
 
     fn approve(&self, category: &Category) -> Result<(), RepositoryError> {
         let mut connection = self.lock()?;
-        // The category and the alias that makes it answer to its own name are
-        // one decision, so they are written together.
         let batch = connection.transaction().map_err(backend)?;
         let key = category.key();
         batch
@@ -1456,9 +1194,6 @@ impl CategoryVocabularyRepository for SqliteStore {
 
     fn rename(&self, from: &Category, to: &Category) -> Result<(), RepositoryError> {
         let mut connection = self.lock()?;
-        // Moving the labels, dropping the old category and keeping its name
-        // resolving are one decision: half of it would leave labels pointing
-        // at a category that no longer exists, or a category with no labels.
         let batch = connection.transaction().map_err(backend)?;
         let (source, target) = (from.key(), to.key());
         batch
@@ -1483,8 +1218,6 @@ impl CategoryVocabularyRepository for SqliteStore {
                 .execute(params![source, from.name(), target])
                 .map_err(backend)?;
         }
-        // The new name answers for itself, whatever it answered to before:
-        // this is what claims a name back from a merge it was folded into.
         batch
             .prepare_cached(UPSERT_ALIAS)
             .map_err(backend)?
@@ -1554,7 +1287,6 @@ impl CategoryRuleRepository for SqliteStore {
 
     fn remove(&self, description: &str, matching: Matching) -> Result<bool, RepositoryError> {
         let condition = matches!(matching, Matching::Condition);
-        // A condition is stored as written; only a description is folded.
         let key = if condition {
             description.trim().to_owned()
         } else {
@@ -1579,27 +1311,14 @@ impl CategoryRuleRepository for SqliteStore {
     }
 }
 
-/// A [`SummaryRow`] whose currency is still raw text, as SQLite returns it.
 struct RawSummaryRow {
-    /// Value of the grouping dimension.
     group: String,
-    /// Currency code as stored.
     currency: String,
-    /// Sum of positive amounts.
     income_minor: i64,
-    /// Magnitude of the sum of negative amounts.
     expense_minor: i64,
-    /// Rows in the group.
     count: u64,
 }
 
-/// Build the shared `WHERE` clause of listings and summaries.
-///
-/// Returns the clause (empty when unfiltered) and its bind values in order.
-/// `column IN (?, ?, …)` for `count` values, or nothing when there are none.
-///
-/// An empty list is not an impossible filter: it is no filter at all, which is
-/// what "any" means on every one of these.
 fn any_of(column: &str, count: usize) -> Option<String> {
     (count > 0).then(|| {
         let holes = vec!["?"; count].join(", ");
@@ -1643,9 +1362,6 @@ fn filter_clause(query: &TransactionQuery) -> (String, Vec<Value>) {
         .map(|text| label_key(text))
         .filter(|key| !key.is_empty())
     {
-        // An uncategorised row carries no category, so no exclusion names it;
-        // without the null check SQL would drop it, `NOT IN` being unknown
-        // rather than true.
         clauses.push(format!("(category IS NULL OR {LABEL_KEY}(category) <> ?)"));
         values.push(Value::Text(excluded));
     }
@@ -1655,23 +1371,15 @@ fn filter_clause(query: &TransactionQuery) -> (String, Vec<Value>) {
         .map(|text| label_key(text))
         .filter(|key| !key.is_empty())
     {
-        // Folded on both sides, so `переводы` finds `Переводы`; every clause
-        // has to hold, which is what makes the list read as "none of these".
         clauses.push(format!("{LABEL_KEY}(description) NOT LIKE '%' || ? || '%'"));
         values.push(Value::Text(excluded));
     }
     if !query.categories.is_empty() {
-        // Folded on both sides, so a filter picked from the page's list finds
-        // every spelling of it that a bank ever wrote.
         let holes = vec![format!("{LABEL_KEY}(?)"); query.categories.len()].join(", ");
         clauses.push(format!("{LABEL_KEY}(category) IN ({holes})"));
         values.extend(query.categories.iter().cloned().map(Value::Text));
     }
     if !query.groups.is_empty() {
-        // Membership rather than a name on the row: the group lives in
-        // `category_groups`, so this asks whether the row's category is in
-        // one of the named groups. A row with no category matches no
-        // membership and is left out, which is what asking for a group means.
         let holes = vec![format!("{LABEL_KEY}(?)"); query.groups.len()].join(", ");
         clauses.push(format!(
             "EXISTS (SELECT 1 FROM category_groups
@@ -1699,31 +1407,12 @@ fn filter_clause(query: &TransactionQuery) -> (String, Vec<Value>) {
     (format!(" WHERE {}", clauses.join(" AND ")), values)
 }
 
-/// Rebuild a domain transaction from a stored row.
-///
-/// The fingerprint is recomputed by the builder rather than read back: it is a
-/// pure function of the columns it hashes, so a round trip cannot change it.
-///
-/// # Errors
-///
-/// Returns [`RepositoryError::Corrupt`] if a column holds a value the domain
-/// rejects, and [`RepositoryError::Backend`] if a column cannot be read.
-/// Bind one transaction onto a prepared [`INSERT`] and run it.
-///
-/// Shared by storing a batch and by putting an edited row back, so the two can
-/// never drift apart over which columns a transaction is made of.
-///
-/// # Errors
-///
-/// Returns [`RepositoryError::Backend`] if SQLite rejects the write.
 fn insert(
     statement: &mut rusqlite::CachedStatement<'_>,
     transaction: &Transaction,
 ) -> Result<usize, RepositoryError> {
     let amount = transaction.amount();
     let original = transaction.original_amount();
-    // Bound here so the `&str` below borrows a local rather than a temporary
-    // that would not outlive the argument list.
     let currency = amount.currency();
     let original_currency = original.map(Money::currency);
     statement
@@ -1794,15 +1483,6 @@ fn transaction_from_row(row: &Row<'_>) -> Result<Transaction, RepositoryError> {
     .build())
 }
 
-/// Register [`LABEL_KEY`], exposing the domain's label folding to SQL.
-///
-/// This is what makes `--category супермаркеты` find `Супермаркеты` and a
-/// category rule match a description whose spacing changed between exports:
-/// the same function decides label identity in Rust and in the database.
-///
-/// # Errors
-///
-/// Returns [`RepositoryError::Backend`] if the function cannot be registered.
 fn register_label_key(connection: &Connection) -> Result<(), RepositoryError> {
     connection
         .create_scalar_function(
@@ -1817,19 +1497,7 @@ fn register_label_key(connection: &Connection) -> Result<(), RepositoryError> {
         .map_err(backend)
 }
 
-/// Register [`CONDITION`], so a rule's sentence selects rows inside SQLite.
-///
-/// The condition is read once and cached against the argument, so a statement
-/// that scans a table parses the sentence once rather than once per row. The
-/// row's fields arrive in the order [`RECATEGORIZE_CONDITION`] passes them;
-/// what the language may ask about is decided in [`bms_domain::Facts`], and
-/// this is the only place the two have to agree.
-///
-/// # Errors
-///
-/// Returns [`RepositoryError::Backend`] if the function cannot be registered.
 fn register_condition(connection: &Connection) -> Result<(), RepositoryError> {
-    /// Fields of a row, plus the condition itself.
     const ARGUMENTS: i32 = 10;
 
     connection
@@ -1852,8 +1520,6 @@ fn register_condition(connection: &Connection) -> Result<(), RepositoryError> {
                 let city: Option<String> = context.get(7)?;
                 let mcc: Option<u16> = context.get(8)?;
 
-                // A currency the domain cannot read is a corrupt row, and a
-                // corrupt row matches nothing rather than stopping the update.
                 let Ok(currency) = Currency::new(&currency) else {
                     return Ok(false);
                 };
@@ -1873,7 +1539,6 @@ fn register_condition(connection: &Connection) -> Result<(), RepositoryError> {
         .map_err(backend)
 }
 
-/// The matching a stored rule was written with.
 const fn matching(is_condition: bool) -> Matching {
     if is_condition {
         Matching::Condition
@@ -1882,16 +1547,6 @@ const fn matching(is_condition: bool) -> Matching {
     }
 }
 
-/// Bring the database up to the newest schema version.
-///
-/// Each migration runs in its own transaction and bumps `user_version`, so an
-/// interrupted upgrade leaves a consistent database that resumes where it
-/// stopped.
-///
-/// # Errors
-///
-/// Returns [`RepositoryError::Backend`] if a migration fails, or if the file
-/// was written by a build with more migrations than this one has.
 fn migrate(connection: &Connection) -> Result<(), RepositoryError> {
     let applied: i64 = connection
         .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -1914,12 +1569,10 @@ fn migrate(connection: &Connection) -> Result<(), RepositoryError> {
     Ok(())
 }
 
-/// Wrap a SQLite failure.
 fn backend(error: impl std::fmt::Display) -> RepositoryError {
     RepositoryError::Backend(error.to_string())
 }
 
-/// Wrap a domain rejection of stored data.
 fn corrupt(error: impl std::fmt::Display) -> RepositoryError {
     RepositoryError::Corrupt(error.to_string())
 }
@@ -1928,7 +1581,6 @@ fn corrupt(error: impl std::fmt::Display) -> RepositoryError {
 mod tests {
     use super::*;
 
-    /// The version a freshly prepared database reports.
     fn version(store: &SqliteStore) -> i64 {
         store
             .lock()
@@ -1942,7 +1594,6 @@ mod tests {
         let store = SqliteStore::in_memory().expect("in-memory database opens");
 
         assert_eq!(version(&store), MIGRATIONS.len() as i64);
-        // Both tables exist, so every migration ran.
         let connection = store.lock().expect("the lock is held by nobody");
         connection
             .query_row("SELECT count(*) FROM category_rules", [], |row| {
@@ -1991,10 +1642,7 @@ mod tests {
 
     #[test]
     fn an_older_database_is_upgraded_in_place() {
-        // A database as the first release wrote it.
         let connection = Connection::open_in_memory().expect("in-memory database opens");
-        // Migrations call into the domain's label folding, which the store
-        // registers before it migrates.
         register_label_key(&connection).expect("the function registers");
         connection
             .execute_batch(&format!(
@@ -2013,7 +1661,6 @@ mod tests {
 
         migrate(&connection).expect("the upgrade applies");
 
-        // The row survives, with an empty operation type.
         let (description, operation_type): (String, Option<String>) = connection
             .query_row(
                 "SELECT description, operation_type FROM transactions",
@@ -2023,8 +1670,6 @@ mod tests {
             .expect("the row is still readable");
         assert_eq!(description, "MARKETPAY*FRESH");
         assert_eq!(operation_type, None);
-        // The bank's label on that row is left alone: deciding what it means
-        // is exactly what a review is for.
         assert_eq!(
             connection
                 .query_row("SELECT count(*) FROM categories", [], |row| row
@@ -2036,7 +1681,6 @@ mod tests {
 
     #[test]
     fn a_row_from_a_bank_nobody_parses_was_written_by_hand() {
-        // A database as the release before the flag wrote it.
         let connection = Connection::open_in_memory().expect("in-memory database opens");
         register_label_key(&connection).expect("the function registers");
         let before: String = MIGRATIONS[..5].concat();
@@ -2065,16 +1709,12 @@ mod tests {
                 )
                 .expect("the row is still readable")
         };
-        // `bms import` refuses a bank it cannot read, so nothing but a person
-        // can have written the second row.
         assert!(!flagged("abc"), "a parsed bank's row is the bank's record");
         assert!(flagged("def"), "and this one can only have been typed");
     }
 
     #[test]
     fn rules_written_before_patterns_existed_stay_descriptions() {
-        // A database as the third release wrote it: rules with no notion of
-        // how they match.
         let connection = Connection::open_in_memory().expect("in-memory database opens");
         register_label_key(&connection).expect("the function registers");
         connection
@@ -2105,8 +1745,6 @@ mod tests {
 
     #[test]
     fn a_rule_that_was_a_bare_pattern_becomes_the_condition_it_meant() {
-        // A database as the release before conditions wrote it: a pattern is
-        // a regular expression and nothing else.
         let connection = Connection::open_in_memory().expect("in-memory database opens");
         register_label_key(&connection).expect("the function registers");
         let before: String = MIGRATIONS[..6].concat();
@@ -2137,8 +1775,6 @@ mod tests {
             .collect::<Result<_, _>>()
             .expect("readable");
 
-        // Ordered by category: Кафе, Продукты, Такси.
-        // The pattern now says what it always meant, and its key with it.
         assert_eq!(
             rules[2],
             (
@@ -2147,16 +1783,12 @@ mod tests {
                 true
             )
         );
-        // A pattern holding a quote of its own is escaped on the way in, so
-        // the reader gets the expression back exactly as it was.
         assert_eq!(rules[0].0, r#"description like "Кафе \"Пушкин\"""#);
-        // A plain description is left alone.
         assert_eq!(
             rules[1],
             ("Магазин 21".to_owned(), "магазин 21".to_owned(), false)
         );
 
-        // And every rewritten rule reads, which is the point of rewriting.
         for (written, _, is_condition) in &rules {
             if *is_condition {
                 Condition::parse(written).unwrap_or_else(|error| panic!("`{written}`: {error}"));
@@ -2166,8 +1798,6 @@ mod tests {
 
     #[test]
     fn rules_from_the_previous_release_seed_the_vocabulary() {
-        // A database as the second release wrote it, holding a rule the owner
-        // answered at import time.
         let connection = Connection::open_in_memory().expect("in-memory database opens");
         register_label_key(&connection).expect("the function registers");
         connection
@@ -2185,8 +1815,6 @@ mod tests {
 
         migrate(&connection).expect("the upgrade applies");
 
-        // A category the owner typed is approved as it stands, and answers to
-        // its own name.
         let (name, label): (String, String) = connection
             .query_row(
                 "SELECT categories.name, aliases.label

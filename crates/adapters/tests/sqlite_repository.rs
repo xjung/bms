@@ -1,5 +1,3 @@
-//! Tests for the SQLite store: transactions and the category map.
-
 use bms_adapters::SqliteStore;
 use bms_app::{
     BackupRepository, BudgetRepository, CategoryGroupRepository, CategoryRuleRepository,
@@ -13,12 +11,10 @@ use bms_domain::{
 use time::PrimitiveDateTime;
 use time::macros::{date, datetime};
 
-/// Currency helper for fixtures.
 fn currency(code: &str) -> Currency {
     Currency::new(code).expect("fixture currency is valid")
 }
 
-/// A minimal transaction with the given timestamp, amount and category.
 fn transaction(
     occurred_at: PrimitiveDateTime,
     minor_units: i64,
@@ -35,22 +31,18 @@ fn transaction(
     .build()
 }
 
-/// An approved category for fixtures.
 fn category(name: &str) -> Category {
     Category::new(name).expect("fixture category is valid")
 }
 
-/// A category alias for fixtures.
 fn alias(label: &str, name: &str) -> CategoryAlias {
     CategoryAlias::new(label, name).expect("fixture alias is valid")
 }
 
-/// A category rule for fixtures.
 fn rule(description: &str, category: &str) -> CategoryRule {
     CategoryRule::new(description, category).expect("fixture rule is valid")
 }
 
-/// A transaction with the given description and category.
 fn described(
     occurred_at: PrimitiveDateTime,
     description: &str,
@@ -66,7 +58,6 @@ fn described(
     .build()
 }
 
-/// A repository pre-loaded with a small mixed-currency history.
 fn populated() -> SqliteStore {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
     let transactions = [
@@ -221,8 +212,6 @@ fn filters_by_category_ignoring_cyrillic_case() {
     assert_eq!(rows.len(), 2);
 }
 
-/// Filtering by group asks about a membership, not about a word on the row,
-/// which is what makes one chip stand for every category in the group.
 #[test]
 fn filters_by_group_through_the_memberships() {
     let repository = populated();
@@ -241,7 +230,6 @@ fn filters_by_group_through_the_memberships() {
         .expect("listing works");
     assert_eq!(home.len(), 2, "both supermarket rows, and nothing else");
 
-    // Two groups read as "any of these", like every other list in a filter.
     let either = repository
         .list(&TransactionQuery {
             groups: vec!["Дом".to_owned(), "Доход".to_owned()],
@@ -250,8 +238,6 @@ fn filters_by_group_through_the_memberships() {
         .expect("listing works");
     assert_eq!(either.len(), 3);
 
-    // A category in no group is in no group: asking for one leaves it out,
-    // the same way asking for a category leaves out the uncategorised.
     let unknown = repository
         .list(&TransactionQuery {
             groups: vec!["Нет такой".to_owned()],
@@ -261,8 +247,6 @@ fn filters_by_group_through_the_memberships() {
     assert!(unknown.is_empty());
 }
 
-/// The filter has to narrow a summary as well as a listing, or the report
-/// would answer a different question from the ledger beside it.
 #[test]
 fn a_group_filter_narrows_a_summary_too() {
     let repository = populated();
@@ -285,14 +269,9 @@ fn a_group_filter_narrows_a_summary_too() {
     assert_eq!(rows[0].expense_minor, 150_000);
 }
 
-/// The preview and the update are two statements built from one set of
-/// fragments, and this is the assertion that keeps them that way: whatever
-/// the preview promises, applying the rule has to do.
 #[test]
 fn a_preview_promises_exactly_what_recategorising_does() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
-    // A condition's `amount` is written the way money is, so `> 20000` is
-    // twenty thousand: 2 000 000 minor units.
     let rows = [
         transaction(datetime!(2026-09-11 10:00:00), -2_500_000, "VND", "Такси"),
         transaction(datetime!(2026-09-12 10:00:00), -500_000, "VND", "Еда"),
@@ -324,7 +303,6 @@ fn a_preview_promises_exactly_what_recategorising_does() {
         "one is the stricter rule's, one is already in the category"
     );
     assert_eq!(preview.rows.len(), 3, "every match is listed");
-    // Newest first, as the ledger reads.
     assert_eq!(
         preview.rows[0].transaction.occurred_at(),
         datetime!(2026-09-13 10:00:00)
@@ -343,8 +321,6 @@ fn a_preview_promises_exactly_what_recategorising_does() {
     assert_eq!(updated, preview.moving, "the promise and the deed agree");
 }
 
-/// A rule naming one description has nothing above it, so the only questions
-/// left are the category the row already has and the pin.
 #[test]
 fn a_preview_of_a_literal_rule_counts_the_rows_it_names() {
     let repository = populated();
@@ -365,8 +341,6 @@ fn a_preview_of_a_literal_rule_counts_the_rows_it_names() {
     );
 }
 
-/// A pinned row answers to nobody, and the preview has to say so rather than
-/// counting it among the rows that would move.
 #[test]
 fn a_preview_leaves_a_pinned_row_where_it_is() {
     let repository = populated();
@@ -390,8 +364,6 @@ fn a_preview_leaves_a_pinned_row_where_it_is() {
     assert_eq!(repository.recategorize(&rule, &[]).expect("applicable"), 0);
 }
 
-/// The limit bounds the table, never the counts: a sentence catching
-/// thousands still has to report how many.
 #[test]
 fn a_previews_limit_does_not_change_what_it_counts() {
     let repository = populated();
@@ -421,8 +393,6 @@ fn several_values_in_one_filter_read_as_any_of_them() {
         "two categories, and every spelling of them"
     );
 
-    // The lists are combined with "and": any of these categories, in any of
-    // these currencies.
     let narrowed = repository
         .list(&TransactionQuery {
             categories: vec!["супермаркеты".to_owned(), "Безналичная оплата".to_owned()],
@@ -434,7 +404,6 @@ fn several_values_in_one_filter_read_as_any_of_them() {
     assert_eq!(narrowed.len(), 1);
     assert_eq!(narrowed[0].amount().currency(), currency("EUR"));
 
-    // An empty list is no filter at all, not an impossible one.
     assert_eq!(
         repository
             .list(&TransactionQuery::default())
@@ -455,9 +424,6 @@ fn summarises_by_category_keeping_currencies_apart() {
         })
         .expect("summary works");
 
-    // One currency at a time, and within it the largest expense first: the
-    // euro rows come before the rouble ones, and nothing is ever compared
-    // across the two.
     let codes: Vec<&str> = rows.iter().map(|row| row.currency.as_str()).collect();
     assert_eq!(codes, ["EUR", "RUB", "RUB"]);
     assert_eq!(rows[0].group, "Безналичная оплата");
@@ -476,9 +442,6 @@ fn summarises_by_category_keeping_currencies_apart() {
     assert_eq!(salary.net_minor(), 3_500_000);
 }
 
-/// The report by group has to resolve the same membership the Budget page
-/// plans against, through the same folded key the rest of the schema compares
-/// labels with — and must not lose the rows that belong to no group.
 #[test]
 fn summarises_by_group_putting_everything_ungrouped_in_one_bucket() {
     let repository = populated();
@@ -496,8 +459,6 @@ fn summarises_by_group_putting_everything_ungrouped_in_one_bucket() {
         })
         .expect("summary works");
 
-    // Still one currency at a time: grouping changes what a row is, never
-    // the rule that currencies are not added together.
     let codes: Vec<&str> = rows.iter().map(|row| row.currency.as_str()).collect();
     assert_eq!(codes, ["EUR", "RUB", "RUB"]);
 
@@ -522,8 +483,6 @@ fn summarises_by_group_putting_everything_ungrouped_in_one_bucket() {
     assert_eq!(income.income_minor, 3_500_000);
 }
 
-/// The membership is stored folded, so a group named in another case still
-/// catches its category — the same promise `label_key` makes everywhere else.
 #[test]
 fn a_report_by_group_matches_a_category_however_it_is_cased() {
     let repository = populated();
@@ -569,7 +528,6 @@ fn summarises_by_month_and_source() {
             group_by: SummaryDimension::Source,
         })
         .expect("summary works");
-    // Currencies first, so the lone euro row leads whatever it was spent on.
     let labels: Vec<&str> = sources.iter().map(|row| row.group.as_str()).collect();
     assert_eq!(labels, ["demo", "sample"]);
     assert_eq!(sources[0].currency.as_str(), "EUR");
@@ -625,7 +583,6 @@ fn reports_how_much_each_label_is_used() {
 
     let usage = repository.category_usage().expect("usage is readable");
 
-    // One entry per spelling, most used first, nulls excluded.
     let labels: Vec<(&str, u64)> = usage
         .iter()
         .map(|entry| (entry.label.as_str(), entry.transactions))
@@ -648,7 +605,6 @@ fn approving_a_category_records_its_own_label() {
     repository
         .approve(&products)
         .expect("a category is approvable");
-    // Approving twice is not an error, and keeps the first spelling.
     repository
         .approve(&category("ПРОДУКТЫ"))
         .expect("approving again is harmless");
@@ -672,7 +628,6 @@ fn aliases_point_labels_at_approved_categories() {
     repository
         .save_alias(&alias("Супермаркеты", "Продукты"))
         .expect("storable");
-    // Deciding again about the same label moves it.
     repository
         .save_alias(&alias("супермаркеты", "Кафе"))
         .expect("storable");
@@ -705,7 +660,6 @@ fn relabelling_rewrites_every_spelling_of_a_label() {
             "Евроопт",
             Some("супермаркеты"),
         ),
-        // Already carries the target category.
         described(datetime!(2026-07-21 11:20:00), "Соседи", Some("Продукты")),
         described(datetime!(2026-08-11 18:45:00), "Ольга П.", Some("Переводы")),
     ];
@@ -747,13 +701,11 @@ fn stores_reads_and_forgets_category_rules() {
 
     repository.save(&visas).expect("a rule is storable");
     repository.save(&cafe).expect("a rule is storable");
-    // Ordered by description, in SQLite's byte order: Latin before Cyrillic.
     assert_eq!(
         repository.all().expect("rules are readable"),
         vec![visas.clone(), cafe.clone()]
     );
 
-    // Saving the same description again replaces the rule rather than adding.
     repository
         .save(&rule("marketpay*fresh", "Путешествия"))
         .expect("a rule is replaceable");
@@ -788,9 +740,7 @@ fn recategorizing_matches_descriptions_by_their_key() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
     let transactions = [
         described(datetime!(2026-07-19 10:15:00), "MARKETPAY*FRESH", None),
-        // Same merchant, re-spelled by a later export.
         described(datetime!(2026-07-20 11:20:00), "marketpay*fresh", None),
-        // Already carries the category the rule assigns.
         described(
             datetime!(2026-07-21 11:20:00),
             "MARKETPAY*FRESH",
@@ -830,8 +780,6 @@ fn recategorizing_matches_descriptions_by_their_key() {
 fn renaming_a_category_moves_its_labels_and_keeps_the_old_name_resolving() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
     repository.approve(&category("В долг")).expect("approvable");
-    // The name that is wanted, folded into the unwanted one by an earlier
-    // merge: it is an alias, not a category of its own.
     repository
         .save_alias(&alias("Долг", "В долг"))
         .expect("storable");
@@ -991,7 +939,6 @@ fn rules_follow_the_category_they_assign() {
     assert_eq!(updated, 1, "only the rules naming that category move");
     let stored = repository.all().expect("readable");
     let categories: Vec<&str> = stored.iter().map(CategoryRule::category).collect();
-    // Ordered by description: Latin before Cyrillic.
     assert_eq!(categories, ["Подписки", "Долг"]);
     assert_eq!(
         repository
@@ -1016,7 +963,6 @@ fn stores_and_matches_rules_written_as_conditions() {
 
     let stored = repository.all().expect("rules are readable");
     assert_eq!(stored, vec![literal, taxi.clone()], "descriptions first");
-    // Saving the same condition again replaces it rather than adding a second.
     repository
         .save(&CategoryRule::condition(written, "Аренда").expect("reads"))
         .expect("a condition is replaceable");
@@ -1042,7 +988,6 @@ fn recategorizing_by_condition_matches_inside_the_database() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
     let transactions = [
         described(datetime!(2026-07-19 10:15:00), "Uber* TRIP-4821", None),
-        // The same merchant in another case, and one already categorised.
         described(datetime!(2026-07-20 11:20:00), "UBER* TRIP-1096", None),
         described(
             datetime!(2026-07-21 11:20:00),
@@ -1057,8 +1002,6 @@ fn recategorizing_by_condition_matches_inside_the_database() {
 
     let updated = repository
         .recategorize(
-            // `like` describes the whole description, so a merchant with a
-            // reference after it needs the `.*` saying so.
             &CategoryRule::condition(r#"description like "Uber\*.*""#, "Такси").expect("reads"),
             &[],
         )
@@ -1079,8 +1022,6 @@ fn recategorizing_by_condition_matches_inside_the_database() {
 #[test]
 fn a_condition_sees_every_field_of_a_stored_row() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
-    // A ride and a tip, charged in dong and settled in euro, plus income in
-    // the account's own currency.
     let ride = Transaction::builder(
         Source::demo(),
         datetime!(2026-09-11 9:30:00),
@@ -1110,8 +1051,6 @@ fn a_condition_sees_every_field_of_a_stored_row() {
         .save_all(&[ride.clone(), tip.clone(), wages.clone()])
         .expect("the batch is storable");
 
-    // The amount the merchant charged, in the currency they charged it in —
-    // which inside SQLite means the original columns, not the account ones.
     let updated = repository
         .recategorize(
             &CategoryRule::condition(
@@ -1132,8 +1071,6 @@ fn a_condition_sees_every_field_of_a_stored_row() {
         .expect("updatable");
     assert_eq!(updated, 1, "the ride");
 
-    // Fields that are not the description answer too, and `direction` tells
-    // the sign of a row whose amount is a magnitude.
     let updated = repository
         .recategorize(
             &CategoryRule::condition("direction = income and bank = sample", "Доход")
@@ -1155,8 +1092,6 @@ fn a_condition_sees_every_field_of_a_stored_row() {
     assert_eq!(category(ride.fingerprint()).as_deref(), Some("Такси"));
     assert_eq!(category(wages.fingerprint()).as_deref(), Some("Доход"));
 
-    // A row the condition cannot be true of is left exactly as it was: the
-    // mcc nobody set here matches nothing, not everything.
     let untouched = repository
         .recategorize(
             &CategoryRule::condition("mcc = 5411", "Продукты").expect("reads"),
@@ -1166,7 +1101,6 @@ fn a_condition_sees_every_field_of_a_stored_row() {
     assert_eq!(untouched, 0);
 }
 
-/// A Uber payment of `minor` dong, charged against a euro account.
 fn uber_payment(occurred_at: PrimitiveDateTime, description: &str, minor: i64) -> Transaction {
     Transaction::builder(
         Source::demo(),
@@ -1207,13 +1141,10 @@ fn a_rule_a_stricter_one_outranks_leaves_that_rule_its_transactions() {
         .save_all(&transactions)
         .expect("the batch is storable");
 
-    // A rule naming one of them in full, which outranks every condition, and
-    // which the statement finds through the table rather than the argument.
     let named = rule("Uber* EATS-2210", "Подарки");
     repository.save(&named).expect("a description is storable");
     repository.recategorize(&named, &[]).expect("updatable");
 
-    // A stricter condition, applied while nothing outranked it.
     let fare = CategoryRule::condition(
         r#"description like "Uber\*.*" and amount > 200000"#,
         "Доставка еды",
@@ -1226,7 +1157,6 @@ fn a_rule_a_stricter_one_outranks_leaves_that_rule_its_transactions() {
         "the only payment above the bound"
     );
 
-    // And now the fallback, which both of those outrank.
     let fallback =
         CategoryRule::condition(r#"description like "Uber\*.*""#, "Такси").expect("reads");
     repository.save(&fallback).expect("a condition is storable");
@@ -1294,7 +1224,6 @@ fn filters_by_currency_and_leaves_out_named_descriptions() {
         exclude_descriptions: vec![
             "между своими счетами".to_owned(),
             "перевод".to_owned(),
-            // A blank entry must not exclude everything.
             "  ".to_owned(),
         ],
         ..TransactionQuery::default()
@@ -1307,7 +1236,6 @@ fn filters_by_currency_and_leaves_out_named_descriptions() {
         "newest first, with case and spelling folded on both sides"
     );
 
-    // The same filter narrows a summary.
     let summary = repository
         .summarize(&SummaryQuery {
             filter: spending,
@@ -1335,7 +1263,6 @@ fn a_pinned_row_is_the_rules_exception_but_follows_a_rename() {
             .expect("a stored row is pinnable")
     );
 
-    // A rule about that description moves everything except the pinned row.
     let updated = repository
         .recategorize(&rule("Ольга П.", "Долг"), &[])
         .expect("updatable");
@@ -1348,8 +1275,6 @@ fn a_pinned_row_is_the_rules_exception_but_follows_a_rename() {
     assert_eq!(stored[1].category(), Some("Долг"));
     assert!(!stored[1].is_pinned());
 
-    // Renaming the category it holds still moves it: that is the same
-    // category under another name, not a new decision about the row.
     let moved = repository
         .relabel(&alias("Услуги", "Сервисы"))
         .expect("relabelling works");
@@ -1360,7 +1285,6 @@ fn a_pinned_row_is_the_rules_exception_but_follows_a_rename() {
     assert_eq!(stored[0].category(), Some("Сервисы"));
     assert!(stored[0].is_pinned(), "still the row's own decision");
 
-    // Released, it is the rules' again.
     assert!(
         repository
             .release_category(service)
@@ -1379,8 +1303,6 @@ fn a_pinned_row_is_the_rules_exception_but_follows_a_rename() {
     );
 }
 
-/// The rules' write onto one row: it lands on the row they have decided, and
-/// a pinned row is no more theirs here than `recategorize` lets it be.
 #[test]
 fn set_category_writes_one_row_and_leaves_a_pinned_row_alone() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
@@ -1440,8 +1362,6 @@ fn a_row_written_by_hand_is_found_replaced_and_removed() {
         .save_all(&[imported.clone(), by_hand.clone()])
         .expect("the batch is storable");
 
-    // Both flags survive the round trip, which is what tells the page which
-    // rows it may offer to change.
     let found = repository
         .find(by_hand.fingerprint())
         .expect("readable")
@@ -1455,7 +1375,6 @@ fn a_row_written_by_hand_is_found_replaced_and_removed() {
             .is_manual()
     );
 
-    // A correction is a new identity in the old row's place.
     let corrected = Transaction::builder(
         Source::new("наличные").expect("a filled name"),
         datetime!(2026-10-03 0:00:00),
@@ -1483,8 +1402,6 @@ fn a_row_written_by_hand_is_found_replaced_and_removed() {
             .is_none()
     );
 
-    // A correction onto a row that already exists is refused, and refusing it
-    // leaves the row it was asked to replace exactly where it was.
     let collision = repository
         .replace(corrected.fingerprint(), &imported)
         .expect_err("that identity belongs to the imported row");
@@ -1520,7 +1437,6 @@ fn a_category_can_be_left_out_of_a_listing() {
     let transactions = [
         described(datetime!(2026-07-19 10:15:00), "Магазин 21", Some("Продукты")),
         described(datetime!(2026-07-20 11:20:00), "Ольга П.", Some("Переводы")),
-        // An uncategorised row carries no category, so no exclusion names it.
         described(datetime!(2026-07-21 11:20:00), "MARKETPAY", None),
     ];
     repository
@@ -1557,7 +1473,6 @@ fn a_setting_is_stored_read_back_and_forgotten() {
         repository.setting("report_currency").expect("readable"),
         Some("EUR".to_owned())
     );
-    // Setting it again replaces it rather than failing on the key.
     repository
         .set_setting("report_currency", Some("RUB"))
         .expect("storable");
@@ -1585,7 +1500,6 @@ fn rates_are_stored_by_day_and_found_from_either_direction() {
 
     assert_eq!(repository.save_rates(&table).expect("storable"), 2);
 
-    // Asked for in the direction it was stored.
     let (rate, day) = repository
         .rate_near(eur, vnd, date!(2026 - 09 - 30))
         .expect("readable")
@@ -1594,8 +1508,6 @@ fn rates_are_stored_by_day_and_found_from_either_direction() {
     assert_eq!(rate.base(), eur);
     assert!((rate.units() - 29_389.64).abs() < 1e-9);
 
-    // And in the other, which is the same rate read backwards: the row says
-    // which way round it runs, so the conversion still goes the right way.
     let (backwards, _) = repository
         .rate_near(vnd, eur, date!(2026 - 09 - 30))
         .expect("readable")
@@ -1606,7 +1518,6 @@ fn rates_are_stored_by_day_and_found_from_either_direction() {
         Some(Money::from_minor_units(-851, eur))
     );
 
-    // A pair nothing covers is nothing, not a guess.
     assert_eq!(
         repository
             .rate_near(eur, currency("GBP"), date!(2026 - 09 - 30))
@@ -1630,29 +1541,24 @@ fn the_nearest_day_answers_and_a_tie_goes_to_the_earlier_one() {
         repository.save_rates(&table).expect("storable");
     }
 
-    // Exactly on a stored day.
     let (_, exact) = repository
         .rate_near(eur, vnd, date!(2026 - 09 - 30))
         .expect("readable")
         .expect("stored");
     assert_eq!(exact, date!(2026 - 09 - 30));
 
-    // Between two, nearer the later one.
     let (_, nearer) = repository
         .rate_near(eur, vnd, date!(2026 - 10 - 08))
         .expect("readable")
         .expect("stored");
     assert_eq!(nearer, date!(2026 - 10 - 10));
 
-    // Exactly between 30 September and 10 October: the earlier wins, being
-    // the rate that existed at the time rather than one from after the fact.
     let (_, tie) = repository
         .rate_near(eur, vnd, date!(2026 - 10 - 05))
         .expect("readable")
         .expect("stored");
     assert_eq!(tie, date!(2026 - 09 - 30));
 
-    // Reading a day again corrects it rather than storing a second opinion.
     let mut again = RateTable::new(date!(2026 - 09 - 30), eur);
     again.insert(vnd, 29_111.0).expect("a positive rate");
     repository.save_rates(&again).expect("storable");
@@ -1685,7 +1591,6 @@ fn a_budget_is_stored_by_month_and_group() {
     assert_eq!(planned[0].amount().minor_units(), 1_800_000);
     assert_eq!(planned[0].amount().currency(), rub);
 
-    // Planning the same month and group again changes the plan.
     repository
         .set_budget(&plan(march, "еда вне дома", 1_000_000))
         .expect("storable");
@@ -1727,8 +1632,6 @@ fn a_budget_keeps_the_currency_it_was_planned_in() {
         )
         .expect("storable");
 
-    // Reading it back says roubles however the accounts are read now: a plan
-    // is a decision somebody made, not a figure to be restated.
     let planned = repository.budgets(march).expect("readable");
     assert_eq!(planned[0].amount().currency(), currency("RUB"));
 }
@@ -1768,7 +1671,6 @@ fn a_category_belongs_to_one_group_and_follows_its_rename() {
         .assign(&member("Еда вне дома", "Рестораны"))
         .expect("storable");
 
-    // Assigning it again moves it rather than putting it in both.
     repository
         .assign(&member("Развлечения", "кафе"))
         .expect("storable");
@@ -1776,7 +1678,6 @@ fn a_category_belongs_to_one_group_and_follows_its_rename() {
     assert_eq!(grouping.len(), 2);
     assert_eq!(grouping.group_of("Кафе"), Some("Развлечения"));
 
-    // A renamed category keeps its place in whatever group it was in.
     assert_eq!(
         repository
             .regroup(&alias("Рестораны", "Рестораны и бары"))
@@ -1807,8 +1708,6 @@ fn merging_two_categories_leaves_one_membership() {
         .regroup(&alias("Кофейни", "Кафе"))
         .expect("movable");
 
-    // The primary key is what holds "one category, one group", so a merge
-    // cannot leave two rows claiming the same category.
     let grouping = Grouping::new(repository.groups().expect("readable"));
     assert_eq!(grouping.len(), 1);
     assert_eq!(grouping.group_of("Кафе"), Some("Еда вне дома"));
@@ -1828,7 +1727,6 @@ fn renaming_a_group_carries_its_plans_and_adds_them_on_a_merge() {
     repository
         .set_budget(&plan(march, "Еда вне дома", 1_500_000))
         .expect("storable");
-    // April has the old name only, so there is nothing to add it to.
     repository
         .set_budget(&plan(march.next(), "Кафе и бары", 800_000))
         .expect("storable");
@@ -1880,7 +1778,6 @@ fn two_budgets_in_two_currencies_are_not_merged_behind_a_rate() {
         .expect_err("these cannot be added");
 
     assert!(error.to_string().contains("two currencies"), "{error}");
-    // And nothing moved: the transaction rolled back, so both plans stand.
     assert_eq!(repository.budgets(march).expect("readable").len(), 2);
 }
 #[test]
@@ -1888,12 +1785,9 @@ fn the_currency_setting_is_carried_over_under_its_new_name() {
     let path = std::env::temp_dir().join(format!("bms-v8-{}.sqlite", std::process::id()));
     let _ = std::fs::remove_file(&path);
     {
-        // A database as version 8 left it: the setting under its old key.
         let store = SqliteStore::open(&path).expect("a database");
         store.set_setting("main_currency", None).expect("storable");
         let connection = rusqlite::Connection::open(&path).expect("openable");
-        // Wound back to what v8 really looked like: the setting under its old
-        // key and no budgets table at all, so migration 9 has work to do.
         connection
             .execute_batch(
                 "DROP TABLE budgets;
@@ -1928,7 +1822,6 @@ fn a_backup_is_a_database_of_its_own() {
 
     repository.backup(&path).expect("the copy is writable");
 
-    // Openable on its own, holding what the original held.
     let copy = SqliteStore::open(&path).expect("the copy is a database");
     assert_eq!(
         copy.list(&TransactionQuery::default())
@@ -1936,7 +1829,6 @@ fn a_backup_is_a_database_of_its_own() {
             .len(),
         4
     );
-    // A second backup of the same name is refused rather than overwriting one.
     let error = repository
         .backup(&path)
         .expect_err("a backup never replaces a backup");

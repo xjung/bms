@@ -19,19 +19,10 @@ use bms_app::{RateSource, RateSourceError};
 use bms_domain::{Currency, RateTable, rate};
 use time::Date;
 
-/// The host rates are read from.
 const SITE: &str = "cdn.jsdelivr.net";
 
-/// How long to wait for the whole exchange before giving up.
-///
-/// A person pressed a button and is watching; a request still hoping after
-/// this long has failed in every way that matters.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Largest answer worth reading.
-///
-/// The real file is about eight kilobytes. This is not a tuning knob but a
-/// refusal to read an unbounded body into memory because a URL said so.
 const LIMIT: u64 = 2 * 1024 * 1024;
 
 /// Rates as currency-api publishes them.
@@ -45,13 +36,6 @@ impl CurrencyApi {
         Self
     }
 
-    /// Where one day's rates for one base currency live.
-    ///
-    /// The day is the package version, which is how this dataset publishes
-    /// history and what makes a past day askable at all. `v1` after it is the
-    /// layout [`parse`] reads, named rather than left to float, so that a
-    /// later shape of the file cannot change what this program thinks it is
-    /// looking at.
     fn url(base: Currency, on: Date) -> String {
         format!(
             "https://{SITE}/npm/@fawazahmed0/currency-api@{day}/v1/currencies/{base}.json",
@@ -94,8 +78,6 @@ impl RateSource for CurrencyApi {
                 .limit(LIMIT)
                 .read_to_string()
                 .map_err(|error| unreachable(error.to_string()))?,
-            // A day the dataset has no file for answers 404, and that is a
-            // fact about the day rather than a failure of the network.
             Err(ureq::Error::StatusCode(404)) => {
                 return Err(RateSourceError::NoSuchDay {
                     site: SITE.to_owned(),
@@ -108,18 +90,6 @@ impl RateSource for CurrencyApi {
     }
 }
 
-/// Read the answer into a table, keeping only the currencies asked for.
-///
-/// The file is `{"date": "…", "<base>": {"<quote>": <units>, …}}` and holds
-/// several hundred quotes — every currency, and crypto and metals besides —
-/// almost none of which any one person holds. Only `quotes` are kept, so a
-/// day's reading is two or three rows rather than three hundred. A currency
-/// the file does not mention is simply absent from the table: the day is
-/// still a day, and the report will say which currency it could not cover.
-///
-/// The date the file names is preferred over the date that was asked for.
-/// They are normally the same; when the dataset has rolled a day forward, the
-/// stored rates should say which day they are really from.
 fn parse(body: &str, base: Currency, quotes: &[Currency], on: Date) -> Result<RateTable, String> {
     let document: serde_json::Value =
         serde_json::from_str(body).map_err(|error| error.to_string())?;
@@ -141,8 +111,6 @@ fn parse(body: &str, base: Currency, quotes: &[Currency], on: Date) -> Result<Ra
         else {
             continue;
         };
-        // A rate of zero is how the dataset says it has no number for
-        // something, and a table is better one row short than one lie long.
         let _ = table.insert(*quote, units);
     }
     Ok(table)
@@ -154,12 +122,10 @@ mod tests {
 
     use super::*;
 
-    /// A currency for fixtures.
     fn currency(code: &str) -> Currency {
         Currency::new(code).expect("fixture currency is valid")
     }
 
-    /// An answer shaped like the real one, including the parts to skip.
     const ANSWER: &str = r#"{
         "date": "2026-09-30",
         "eur": {
@@ -174,7 +140,6 @@ mod tests {
         }
     }"#;
 
-    /// The currencies this database actually holds.
     fn wanted() -> Vec<Currency> {
         vec![currency("RUB"), currency("VND")]
     }
@@ -191,8 +156,6 @@ mod tests {
             .find(|rate| rate.quote() == currency("VND"))
             .expect("the dong was asked for");
         assert!((vnd.units() - 29_389.648_638_64).abs() < 1e-9);
-        // The dollar, bitcoin, silver and the rest of the file are in the
-        // answer and nobody wanted them, so they are not stored.
         assert_eq!(table.len(), 2, "the rouble and the dong, and nothing else");
         assert!(table.rates().all(|rate| rate.quote() != currency("USD")));
     }
@@ -203,10 +166,6 @@ mod tests {
         let table =
             parse(ANSWER, currency("EUR"), &asked, date!(2026 - 09 - 30)).expect("readable");
 
-        // The pound is not in this answer, and the Zimbabwe dollar is in it as
-        // a zero, which is how the dataset says it has no number. Neither is
-        // an error: the day still has a rouble in it, and a report will name
-        // whichever currency it could not cover.
         assert_eq!(table.len(), 1);
         assert_eq!(
             table.rates().next().expect("the rouble").quote(),
@@ -254,8 +213,6 @@ mod tests {
             )
             .is_err()
         );
-        // A file with the base in it but nothing wanted inside is a day with
-        // no rates, not a failure: the site answered, it simply had none.
         let empty = parse(
             r#"{"eur":{}}"#,
             currency("EUR"),

@@ -14,7 +14,6 @@ use bms_app::{ReaderError, StatementReader};
 /// Statements that arrived in one request, by the name the browser gave them.
 #[derive(Debug, Default)]
 pub struct UploadedStatements {
-    /// File name to contents.
     files: HashMap<PathBuf, Vec<u8>>,
 }
 

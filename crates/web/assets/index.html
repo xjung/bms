@@ -5,31 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <title data-i18n="title">bms — budget</title>
-    <!--
-      Before the first line is drawn, and the only script on the page that is
-      not in app.js. The theme is remembered in the browser's own storage, and
-      app.js is deferred to the end: a page that waits for it has already been
-      painted once in the wrong colours by then, which is a white flash in
-      front of a ledger somebody set to dark.
-    -->
     <script>
       try {
         var chosen = localStorage.getItem("bms-theme");
         if (chosen === "dark" || chosen === "light") {
           document.documentElement.setAttribute("data-theme", chosen);
-          // Not decoration: this is what decides the colour of the scrollbar
-          // and of every control the browser draws itself.
           document.documentElement.style.colorScheme = chosen;
         }
       } catch (error) {
-        /* Storage a browser will not open. The system theme is still a theme. */
       }
     </script>
-    <!--
-      All three come from this program, not from the internet: a ledger has no
-      business saying when it was opened, and none being unreadable offline.
-      See assets/vendor/LICENSES.md for what the first two are and whose.
-    -->
     <link rel="stylesheet" href="/pico.css" />
     <link rel="stylesheet" href="/fonts.css" />
     <link rel="stylesheet" href="/app.css" />
@@ -82,8 +67,6 @@
       </div>
     </header>
 
-    <!-- Reading the rates is the one thing bms sends anywhere, so the form
-         says where to and what, and pressing its button is the agreement. -->
     <dialog id="rates-dialog" class="dialog" aria-labelledby="rates-title">
       <form id="rates-form">
         <h2 id="rates-title" data-i18n="rates.title">Load exchange rates</h2>
@@ -146,8 +129,6 @@
             placeholder="EUR"
           />
         </div>
-        <!-- Which groups are money arriving rather than money leaving. The
-             profit chart needs the two told apart; nothing else does. -->
         <div class="field">
           <label for="pick-income-groups">
             <span data-i18n="settings.incomeGroups">Income groups</span>
@@ -292,9 +273,6 @@
           </div>
         </div>
         <div class="dialog-actions">
-          <!-- Only ever shown for a row somebody typed: a row from a statement
-               is the bank's record of it, and the next import would write it
-               back anyway. -->
           <button type="button" id="entry-delete" class="danger" hidden data-i18n="entry.delete">
             Delete
           </button>
@@ -310,9 +288,6 @@
       <form id="filters" class="filters" aria-label="Filters">
         <div class="field">
           <label for="period" data-i18n="filter.period">Period</label>
-          <!-- The bounds themselves, so the form still carries them and Reset
-               still clears them; the button above is only how they are read
-               and picked. -->
           <input type="hidden" id="from" name="from" />
           <input type="hidden" id="to" name="to" />
           <button type="button" id="period" class="period-box"></button>
@@ -333,8 +308,6 @@
           </div>
           <ul class="chips" id="chips-category" aria-label="Chosen categories"></ul>
         </div>
-        <!-- One chip here stands for every category in the group, which is
-             the point of having groups at all. -->
         <div class="field">
           <label for="pick-group" data-i18n="filter.group">Group</label>
           <div class="picker">
@@ -436,11 +409,6 @@
           </div>
         </fieldset>
 
-        <!-- No Apply: everything you click takes effect at once, and what you
-             type takes effect on Enter or when you leave the box. Reset is the
-             only thing left to press, so it sits out of the way in the corner.
-             Not id="reset": a form exposes its controls by id, and one called
-             that would hide `form.reset()` behind the button itself. -->
         <button type="button" id="clear-filters" class="filters-reset" data-i18n="reset">
           Reset
         </button>
@@ -534,10 +502,6 @@
           </table>
         </div>
 
-        <!-- The one table that crosses currencies, and therefore the one
-             table in the report that is not a record of anything. Everything
-             about it is built to say so: its own heading, a dashed border,
-             and a ≈ on every figure. The exact tables above are untouched. -->
         <section id="report-converted" class="converted" hidden aria-labelledby="converted-head">
           <div class="view-head view-head--section">
             <h2 class="section" id="converted-head">
@@ -571,10 +535,6 @@
         </section>
       </section>
 
-      <!-- The budget: one month at a time, because a month is the unit people
-           plan in. The plan is typed on the left and what happened is drawn
-           beside it; the figures are kept in the currency they were typed in,
-           so changing the main currency converts nothing. -->
       <section id="view-budget" class="view" hidden aria-label="Budget">
         <div class="view-head">
           <h1 data-i18n="nav.budget">Budget</h1>
@@ -603,10 +563,6 @@
 
           <div class="budget-chart" id="budget-chart"></div>
 
-          <!-- Categories the plan ignores: a transfer between your own
-               accounts is spending to the ledger and noise to a budget. Kept
-               in the database beside the main currency, so it is the same
-               wherever the page is opened. -->
           <div class="field budget-exclude">
             <label for="pick-budget-exclude">
               <span data-i18n="budget.exclude">Leave out</span>
@@ -628,9 +584,6 @@
             <ul class="chips" id="chips-budget-exclude" aria-label="Excluded categories"></ul>
           </div>
 
-          <!-- What the month is expected to bring in: one figure, not one
-               per group. Which groups the money actually arrives through is
-               a setting, so this is the only thing to type. -->
           <form id="income-form" class="inline-form">
             <div class="field">
               <label for="budget-income">
@@ -693,16 +646,10 @@
             </table>
           </div>
 
-          <!-- Profit: what came in less what went out, month by month, with
-               the plan beside it. The groups counted as income are a setting,
-               because a group is either where money arrives or where it goes
-               and counting one on both sides would inflate every figure. -->
           <section id="budget-profit" aria-labelledby="profit-head">
             <div class="view-head view-head--section">
               <h2 class="section" id="profit-head" data-i18n="profit.title">Profit</h2>
               <div class="group-by">
-                <!-- Its own word: "1 months" is not a thing anybody writes,
-                     and English has no plural rule the markup can apply. -->
                 <button type="button" class="chip" data-span="1" aria-pressed="false">
                   1&nbsp;<span data-i18n="profit.month">month</span>
                 </button>
@@ -885,8 +832,6 @@
             <div class="field field--actions">
               <button type="submit" data-i18n="rules.save">Save rule</button>
             </div>
-            <!-- Tests what is typed above rather than a box of its own, so
-                 the thing tried is the thing that would be saved. -->
             <div class="field field--actions">
               <button
                 type="button"
@@ -899,8 +844,6 @@
             </div>
           </form>
 
-          <!-- What saving would do. Dashed, like every other figure in bms
-               that is worked out rather than recorded. -->
           <section id="rule-preview" class="preview" hidden aria-labelledby="preview-head">
             <div class="view-head view-head--section">
               <h2 class="section" id="preview-head" data-i18n="rules.preview">
@@ -948,9 +891,6 @@
           </div>
         </div>
 
-        <!-- Groups are what the budget is made of: a plan is set on a group,
-             never on a single category. They live here because what belongs
-             with what is a question about categories. -->
         <div id="panel-groups" class="panel" hidden>
           <div class="view-head view-head--section">
             <h2 class="section" data-i18n="nav.groups">Groups</h2>
@@ -963,9 +903,6 @@
             category, take it off its group with the &times; and pick it again.
           </p>
           <form id="group-form" class="inline-form">
-            <!-- Several categories at once: a group is almost never one
-                 category, and adding them one submit at a time was the chore
-                 that made grouping not worth doing. -->
             <div class="field field--wide">
               <label for="pick-group-categories">
                 <span data-i18n="groups.categories">Categories</span>
@@ -1016,9 +953,6 @@
         </div>
       </section>
 
-      <!-- Everything the forms used to explain in grey paragraphs, as short
-           questions a reader would actually ask. Each answer is two or three
-           sentences: the page is the manual, this is the footnotes. -->
       <section id="view-about" class="view" hidden aria-label="About">
         <div class="view-head">
           <h1 data-i18n="nav.about">About</h1>
@@ -1443,10 +1377,6 @@
       </section>
     </main>
 
-    <!-- The period, picked as one thing rather than as two dates. Presets for
-         the periods people actually ask for, a two-month calendar for the rest:
-         first click sets the start, second the end. In the top layer, like the
-         category editor, so the filter panel cannot clip it. -->
     <div id="period-pop" class="period-pop" popover="auto" aria-label="Period">
       <div class="period-presets" id="period-presets"></div>
       <div class="period-calendar">
@@ -1459,10 +1389,6 @@
       </div>
     </div>
 
-    <!-- The category editor floats above the table rather than inside a cell:
-         editing in place would widen the column and shift every row under it.
-         `popover` puts it in the top layer, where the scrolling table cannot
-         clip it, and closes it on a click outside or on Escape. -->
     <form id="category-editor" class="editor-pop" popover="auto" aria-label="Category">
       <p class="editor-row"><span id="editor-description"></span></p>
       <input
