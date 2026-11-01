@@ -36,7 +36,20 @@ const INDEX: &str = include_str!("../assets/index.html");
 
 const STYLES: &str = include_str!("../assets/app.css");
 
-const SCRIPT: &str = include_str!("../assets/app.js");
+const SCRIPTS: [(&str, &str); 12] = [
+    ("main.js", include_str!("../assets/js/main.js")),
+    ("i18n.js", include_str!("../assets/js/i18n.js")),
+    ("state.js", include_str!("../assets/js/state.js")),
+    ("dom.js", include_str!("../assets/js/dom.js")),
+    ("server.js", include_str!("../assets/js/server.js")),
+    ("theme.js", include_str!("../assets/js/theme.js")),
+    ("period.js", include_str!("../assets/js/period.js")),
+    ("fields.js", include_str!("../assets/js/fields.js")),
+    ("ledger.js", include_str!("../assets/js/ledger.js")),
+    ("report.js", include_str!("../assets/js/report.js")),
+    ("budget.js", include_str!("../assets/js/budget.js")),
+    ("categories.js", include_str!("../assets/js/categories.js")),
+];
 
 const PICO: &str = include_str!("../assets/vendor/pico.min.css");
 
@@ -106,7 +119,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/app.css", get(styles))
-        .route("/app.js", get(script))
+        .route("/js/{file}", get(script))
         .route("/pico.css", get(pico))
         .route("/fonts.css", get(fonts))
         .route("/fonts/{file}", get(face))
@@ -176,8 +189,11 @@ async fn styles() -> impl IntoResponse {
     asset("text/css; charset=utf-8", STYLES)
 }
 
-async fn script() -> impl IntoResponse {
-    asset("text/javascript; charset=utf-8", SCRIPT)
+async fn script(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
+    let Some((_, body)) = SCRIPTS.iter().find(|(name, _)| *name == file) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    asset("text/javascript; charset=utf-8", body).into_response()
 }
 
 async fn pico() -> impl IntoResponse {
@@ -571,12 +587,20 @@ mod tests {
         assert!(!page.contains("//fonts.googleapis.com"), "{page}");
         assert!(!page.contains("//fonts.gstatic.com"), "{page}");
         assert!(!page.contains("//cdn.jsdelivr.net"), "{page}");
-        for reference in ["/pico.css", "/fonts.css", "/app.css", "/app.js"] {
+        for reference in ["/pico.css", "/fonts.css", "/app.css", "/js/main.js"] {
             assert!(
                 page.contains(reference),
                 "the page must ask for {reference}"
             );
         }
+
+        for (name, _) in SCRIPTS {
+            let (status, module) = call(router.clone(), get(&format!("/js/{name}"))).await;
+            assert_eq!(status, StatusCode::OK, "{name}: {module}");
+        }
+
+        let (status, _) = call(router.clone(), get("/js/not-here.js")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
 
         let (status, pico) = call(router.clone(), get("/pico.css")).await;
         assert_eq!(status, StatusCode::OK);
