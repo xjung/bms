@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use bms_app::{SummaryDimension, TransactionQuery};
-use bms_domain::{Currency, Source, TransactionKind, datetime};
+use bms_domain::{Currency, Month, Source, TransactionKind, datetime};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use time::macros::format_description;
 use time::{Date, PrimitiveDateTime, Time};
@@ -58,6 +58,13 @@ pub enum Command {
     Rules(RulesCommand),
     /// Copy the database to `bms_YYYYMMDD_HHMM.sqlite`.
     Backup(BackupArgs),
+    /// Show a month's budget: the plan against what it cost.
+    Budget(BudgetArgs),
+    /// Profit month by month, planned beside actual.
+    Profit(ProfitArgs),
+    /// Read and keep the exchange rates reports convert with.
+    #[command(subcommand)]
+    Rates(RatesCommand),
 }
 
 /// Arguments of `bms backup`.
@@ -66,6 +73,43 @@ pub struct BackupArgs {
     /// Directory to write the copy into; the database's own by default.
     #[arg(long, value_name = "DIR")]
     pub into: Option<PathBuf>,
+}
+
+/// Arguments of `bms budget`.
+#[derive(Debug, Args)]
+pub struct BudgetArgs {
+    /// The month to read, as `YYYY-MM`; the current one by default.
+    #[arg(value_name = "MONTH", value_parser = parse_month)]
+    pub month: Option<Month>,
+}
+
+/// Arguments of `bms profit`.
+#[derive(Debug, Args)]
+pub struct ProfitArgs {
+    /// The first month of the series, as `YYYY-MM`; the current one by
+    /// default.
+    #[arg(long, value_name = "MONTH", value_parser = parse_month)]
+    pub from: Option<Month>,
+
+    /// How many months the series covers; at most 60.
+    #[arg(long, default_value_t = 12, value_name = "N")]
+    pub months: u32,
+}
+
+/// Operations on exchange rates.
+#[derive(Debug, Subcommand)]
+pub enum RatesCommand {
+    /// Read the rates covering a period and keep them: one reading a week,
+    /// plus the period's last day.
+    Load {
+        /// First day of the period, e.g. `2026-09-01` or `01.09.2026`.
+        #[arg(long, value_name = "DATE", value_parser = parse_day)]
+        from: Date,
+
+        /// Last day of the period, inclusive.
+        #[arg(long, value_name = "DATE", value_parser = parse_day)]
+        to: Date,
+    },
 }
 
 /// Operations on the approved category vocabulary.
@@ -276,6 +320,20 @@ fn parse_currency(text: &str) -> Result<Currency, String> {
     Currency::new(text).map_err(|error| error.to_string())
 }
 
+fn parse_month(text: &str) -> Result<Month, String> {
+    Month::parse(text).map_err(|error| error.to_string())
+}
+
+fn parse_day(text: &str) -> Result<Date, String> {
+    let text = text.trim();
+    Date::parse(text, ISO_DATE)
+        .or_else(|_| Date::parse(text, DOTTED_DATE))
+        .or_else(|_| Date::parse(text, SLASHED_DATE))
+        .map_err(|_| {
+            format!("`{text}` is not a date; expected `YYYY-MM-DD`, `DD.MM.YYYY` or `DD/MM/YYYY`")
+        })
+}
+
 fn parse_start(text: &str) -> Result<PrimitiveDateTime, String> {
     parse_bound(text, Time::MIDNIGHT)
 }
@@ -306,7 +364,7 @@ fn parse_bound(text: &str, default_time: Time) -> Result<PrimitiveDateTime, Stri
 #[cfg(test)]
 mod tests {
     use clap::CommandFactory;
-    use time::macros::datetime;
+    use time::macros::{date, datetime};
 
     use super::*;
 
@@ -484,5 +542,93 @@ mod tests {
         };
         assert_eq!(args.files.len(), 2);
         assert_eq!(args.source, Source::sample());
+    }
+
+    #[test]
+    fn budget_reads_a_month_or_defaults_to_the_current_one() {
+        let cli = Cli::try_parse_from(["bms", "budget"]).expect("valid");
+        let Command::Budget(args) = cli.command else {
+            panic!("expected the budget command")
+        };
+        assert_eq!(args.month, None);
+
+        let cli = Cli::try_parse_from(["bms", "budget", "2026-03"]).expect("valid");
+        let Command::Budget(args) = cli.command else {
+            panic!("expected the budget command")
+        };
+        assert_eq!(args.month, Some(Month::parse("2026-03").expect("a month")));
+
+        assert!(Cli::try_parse_from(["bms", "budget", "March"]).is_err());
+        assert!(Cli::try_parse_from(["bms", "budget", "2026-03-01"]).is_err());
+    }
+
+    #[test]
+    fn profit_covers_a_run_of_months_from_a_month() {
+        let cli = Cli::try_parse_from(["bms", "profit"]).expect("valid");
+        let Command::Profit(args) = cli.command else {
+            panic!("expected the profit command")
+        };
+        assert_eq!(args.months, 12, "the run the page's chart opens with");
+        assert_eq!(args.from, None);
+
+        let cli = Cli::try_parse_from(["bms", "profit", "--from", "2026-01", "--months", "6"])
+            .expect("valid");
+        let Command::Profit(args) = cli.command else {
+            panic!("expected the profit command")
+        };
+        assert_eq!(args.from, Some(Month::parse("2026-01").expect("a month")));
+        assert_eq!(args.months, 6);
+
+        assert!(Cli::try_parse_from(["bms", "profit", "--from", "January"]).is_err());
+        assert!(Cli::try_parse_from(["bms", "profit", "--months", "many"]).is_err());
+    }
+
+    #[test]
+    fn rate_loadings_need_a_whole_period() {
+        let cli = Cli::try_parse_from([
+            "bms",
+            "rates",
+            "load",
+            "--from",
+            "2026-09-01",
+            "--to",
+            "2026-09-30",
+        ])
+        .expect("valid");
+        let Command::Rates(RatesCommand::Load { from, to }) = cli.command else {
+            panic!("expected the rates command")
+        };
+        assert_eq!((from, to), (date!(2026 - 09 - 01), date!(2026 - 09 - 30)));
+
+        let cli = Cli::try_parse_from([
+            "bms",
+            "rates",
+            "load",
+            "--from",
+            "01.09.2026",
+            "--to",
+            "30/09/2026",
+        ])
+        .expect("valid");
+        let Command::Rates(RatesCommand::Load { from, to }) = cli.command else {
+            panic!("expected the rates command")
+        };
+        assert_eq!((from, to), (date!(2026 - 09 - 01), date!(2026 - 09 - 30)));
+
+        assert!(Cli::try_parse_from(["bms", "rates"]).is_err());
+        assert!(Cli::try_parse_from(["bms", "rates", "load", "--from", "2026-09-01"]).is_err());
+        assert!(Cli::try_parse_from(["bms", "rates", "load", "--to", "2026-09-30"]).is_err());
+        assert!(
+            Cli::try_parse_from([
+                "bms",
+                "rates",
+                "load",
+                "--from",
+                "Sept",
+                "--to",
+                "2026-09-30"
+            ])
+            .is_err()
+        );
     }
 }

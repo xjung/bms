@@ -24,6 +24,11 @@ cargo build --release
 ./target/release/bms summary --group-by group                  # by what the budget plans
 ./target/release/bms summary --group-by month
 
+# The budget the web page plans, from the terminal
+./target/release/bms budget 2026-10                  # this month by default
+./target/release/bms profit --months 12 --from 2026-01
+./target/release/bms rates load --from 2026-01-01 --to 2026-10-31   # the page's button
+
 # Categories: the approved vocabulary
 ./target/release/bms categories list
 ./target/release/bms categories rename Супермаркеты Продукты   # a label, or a category
@@ -65,9 +70,9 @@ transactions identical in those fields collapse into one.
 
 Nine tables: `transactions`, `category_rules`, `categories`,
 `category_aliases`, `exchange_rates`, `category_groups`, `budgets`,
-`monthly_income`, `settings`. The schema migrates in place on open, each step
-in its own transaction, counted by `PRAGMA user_version`; a database written
-by a newer build is refused rather than corrupted.
+`monthly_income`, `settings`. A new database is created in one step at
+`PRAGMA user_version = 1`; a file claiming any other version is refused with
+instructions rather than upgraded.
 
 ## Categories and rules
 

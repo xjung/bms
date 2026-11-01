@@ -13,8 +13,7 @@ pub mod ports;
 pub mod query;
 pub mod rates;
 pub mod review;
-#[cfg(test)]
-pub(crate) mod testing;
+pub mod testing;
 
 pub use budget::{
     BUDGET_EXCLUDE, BudgetLine, BudgetMonth, BudgetsError, GroupEntry, INCOME_GROUPS, ManageBudget,

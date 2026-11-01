@@ -12,26 +12,30 @@ mod progress;
 use std::path::Path;
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use bms_adapters::{
-    WorkbookXlsxParser, CardCsvParser, FileStatementReader, SheetXlsxParser, SqliteStore,
-    WalletCsvParser,
+    WorkbookXlsxParser, CardCsvParser, CurrencyApi, FileStatementReader, SheetXlsxParser,
+    SqliteStore, WalletCsvParser,
 };
 use bms_app::{
-    BackupDatabase, CategorizeTransactions, ImportStatements, ManageRules, ParserRegistry,
-    QueryTransactions, ReviewCategories, SummaryQuery, TransactionRepository,
+    ApproximateTotal, BackupDatabase, BudgetRepository, BudgetsError, CategorizeTransactions,
+    ImportStatements, LoadRates, ManageRules, ParserRegistry, QueryTransactions, ReadBudget,
+    ReviewCategories, SummaryDimension, SummaryQuery, TransactionQuery, TransactionRepository,
 };
-use bms_domain::Matching;
+use bms_domain::{Currency, Matching, Month};
 use clap::Parser;
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
 use tracing_subscriber::EnvFilter;
 
 use crate::cli::{
-    BackupArgs, CategoriesCommand, Cli, Command, ImportArgs, ListArgs, RulesCommand, SummaryArgs,
+    BackupArgs, BudgetArgs, CategoriesCommand, Cli, Command, ImportArgs, ListArgs, ProfitArgs,
+    RatesCommand, RulesCommand, SummaryArgs,
 };
 use crate::progress::TerminalProgress;
 
 const DEFAULT_LOG: &str = "info";
+
+const MOST_MONTHS: u32 = 60;
 
 fn main() -> ExitCode {
     init_tracing();
@@ -51,12 +55,17 @@ fn run() -> Result<bool> {
         .with_context(|| format!("opening database `{}`", cli.db.display()))?;
 
     match cli.command {
-        Command::Import(args) => import(&store, args),
+        Command::Import(args) => store.transactionally(|tx| import(tx, args)),
         Command::List(args) => list(&store, args).map(|()| true),
         Command::Summary(args) => summary(&store, args).map(|()| true),
-        Command::Categories(command) => categories(&store, command).map(|()| true),
-        Command::Rules(command) => rules(&store, command).map(|()| true),
+        Command::Categories(command) => {
+            store.transactionally(|tx| categories(tx, command).map(|()| true))
+        }
+        Command::Rules(command) => store.transactionally(|tx| rules(tx, command).map(|()| true)),
         Command::Backup(args) => backup(&store, &cli.db, args).map(|()| true),
+        Command::Budget(args) => budget(&store, args).map(|()| true),
+        Command::Profit(args) => profit(&store, args).map(|()| true),
+        Command::Rates(command) => rates(&store, command).map(|()| true),
     }
 }
 
@@ -99,6 +108,69 @@ fn summary(repository: &dyn TransactionRepository, args: SummaryArgs) -> Result<
         .context("summarising transactions")?;
     output::print_summary(&report);
     Ok(())
+}
+
+fn budget(store: &SqliteStore, args: BudgetArgs) -> Result<()> {
+    let month = args.month.unwrap_or_else(|| Month::of(today()));
+    let currency = ApproximateTotal::chosen(store)
+        .context("reading the chosen currency")?
+        .ok_or(BudgetsError::NoCurrency)
+        .context("reading the month's budget")?;
+    let reported = ReadBudget::new(store, store, store, store, store)
+        .of(month, currency)
+        .context("reading the month's budget")?;
+    let expected = store
+        .income(month)
+        .context("reading what the month was expected to bring in")?;
+    output::print_budget(&reported, expected);
+    Ok(())
+}
+
+fn profit(store: &SqliteStore, args: ProfitArgs) -> Result<()> {
+    let first = args.from.unwrap_or_else(|| Month::of(today()));
+    let months = args.months.clamp(1, MOST_MONTHS);
+    let mut last = first;
+    for _ in 1..months {
+        last = last.next();
+    }
+    let currency = ApproximateTotal::chosen(store)
+        .context("reading the chosen currency")?
+        .ok_or(BudgetsError::NoCurrency)
+        .context("reading the profit series")?;
+    let report = ReadBudget::new(store, store, store, store, store)
+        .profit(first, last, currency)
+        .context("reading the profit series")?;
+    output::print_profit(&report);
+    Ok(())
+}
+
+fn rates(store: &SqliteStore, command: RatesCommand) -> Result<()> {
+    let RatesCommand::Load { from, to } = command;
+    let Some(base) = ApproximateTotal::chosen(store).context("reading the chosen currency")? else {
+        return Err(anyhow!(
+            "choose a main currency first; rates are read against it"
+        ));
+    };
+    let quotes = rate_currencies(store, base)?;
+    let load = LoadRates::new(&CurrencyApi::new(), store)
+        .run(base, &quotes, from, to)
+        .context("reading the rates")?;
+    output::print_rate_load(&load);
+    Ok(())
+}
+
+fn rate_currencies(store: &SqliteStore, base: Currency) -> Result<Vec<Currency>> {
+    let report = QueryTransactions::new(store)
+        .summarize(&SummaryQuery {
+            filter: TransactionQuery::default(),
+            group_by: SummaryDimension::Source,
+        })
+        .context("reading the currencies in store")?;
+    let mut quotes: Vec<Currency> = report.totals.iter().map(|row| row.currency).collect();
+    if !quotes.contains(&base) {
+        quotes.push(base);
+    }
+    Ok(quotes)
 }
 
 fn categories(store: &SqliteStore, command: CategoriesCommand) -> Result<()> {
@@ -174,6 +246,12 @@ const fn matching(condition: bool) -> Matching {
     } else {
         Matching::Literal
     }
+}
+
+fn today() -> Date {
+    OffsetDateTime::now_local()
+        .unwrap_or_else(|_| OffsetDateTime::now_utc())
+        .date()
 }
 
 fn init_tracing() {

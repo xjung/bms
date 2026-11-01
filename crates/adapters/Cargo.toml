@@ -12,20 +12,10 @@ bms-app.workspace = true
 bms-domain.workspace = true
 csv = "1"
 encoding_rs = "0.8"
-# `functions` registers a Rust `to_lowercase` so category filters fold
-# Cyrillic case, which SQLite's own ASCII-only `lower()` cannot.
-# The BankS export is a spreadsheet. Pure Rust, so it cross-compiles to
-# Windows with everything else; `dates` is left off because BankS writes its
-# timestamps as text rather than as Excel serial numbers.
 calamine = "0.36"
 rusqlite = { version = "0.37", features = ["bundled", "functions"] }
-# Exchange rates arrive as JSON over HTTPS. `ureq` is blocking, which is what
-# every caller here already is: the web crate hands this work to
-# `spawn_blocking` along with the database work. Its defaults are what suits a
-# program shipped as one file — `rustls` over `ring`, and Mozilla's root
-# certificates compiled in rather than read from whatever store the operating
-# system keeps, so the Windows build needs nothing beside it.
 ureq = "3"
+parking_lot = "0.12"
 serde_json = "1"
 thiserror.workspace = true
 time.workspace = true

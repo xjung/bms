@@ -22,9 +22,6 @@ bms-adapters = { path = "crates/adapters" }
 
 regex = "1"
 thiserror = "2"
-# `local-offset` so a backup can be named for the hour a person took it; the
-# web crate reads the zone before it starts any thread, which is the only way
-# `time` will answer.
 time = { version = "0.3", default-features = false, features = [
     "std",
     "macros",

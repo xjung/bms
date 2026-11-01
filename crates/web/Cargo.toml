@@ -22,13 +22,10 @@ bms-domain.workspace = true
 anyhow = "1"
 axum = { version = "0.8", features = ["multipart"] }
 clap = { version = "4", features = ["derive", "env"] }
-# The export is written with the same quoting rules the BankT parser reads.
 csv = "1"
 serde = { version = "1", features = ["derive"] }
 thiserror.workspace = true
 time.workspace = true
-# `rt-multi-thread` because every request hands its database work to
-# `spawn_blocking`: rusqlite is synchronous and must never run on the reactor.
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
 tower-http = { version = "0.6", features = ["compression-full", "timeout", "trace"] }
 tracing = "0.1"

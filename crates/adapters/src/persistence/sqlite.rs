@@ -5,8 +5,8 @@
 //! Timestamps are stored in the canonical `YYYY-MM-DD HH:MM:SS` form, which
 //! sorts and ranges correctly as text and lets `substr` group by month.
 
+use parking_lot::ReentrantMutex;
 use std::path::Path;
-use std::sync::Mutex;
 
 use bms_app::{
     BackupRepository, BudgetRepository, CategoryGroupRepository, CategoryRuleRepository,
@@ -24,10 +24,7 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use time::Date;
 
-const MIGRATIONS: [&str; 11] = [
-    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
-    SCHEMA_V9, SCHEMA_V10, SCHEMA_V11,
-];
+const SCHEMA_VERSION: i64 = 1;
 
 const PRAGMAS: &str = "\
 PRAGMA journal_mode = WAL;
@@ -35,7 +32,7 @@ PRAGMA synchronous = NORMAL;
 PRAGMA foreign_keys = ON;
 PRAGMA busy_timeout = 5000;";
 
-const SCHEMA_V1: &str = "\
+const SCHEMA: &str = "\
 CREATE TABLE transactions (
     id                    INTEGER PRIMARY KEY,
     fingerprint           TEXT    NOT NULL UNIQUE,
@@ -53,22 +50,22 @@ CREATE TABLE transactions (
     mcc                   INTEGER,
     city                  TEXT,
     include_in_analytics  INTEGER NOT NULL CHECK (include_in_analytics IN (0, 1)),
-    imported_at           TEXT    NOT NULL
+    imported_at           TEXT    NOT NULL,
+    operation_type        TEXT,
+    pinned                INTEGER NOT NULL DEFAULT 0,
+    manual                INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE INDEX idx_transactions_occurred_at ON transactions (occurred_at);
 CREATE INDEX idx_transactions_source ON transactions (source);
-CREATE INDEX idx_transactions_category ON transactions (category);";
-
-const SCHEMA_V2: &str = "\
-ALTER TABLE transactions ADD COLUMN operation_type TEXT;
+CREATE INDEX idx_transactions_category ON transactions (category);
 CREATE TABLE category_rules (
-    description_key TEXT NOT NULL PRIMARY KEY,
-    description     TEXT NOT NULL,
-    category        TEXT NOT NULL,
-    updated_at      TEXT NOT NULL
-) STRICT;";
-
-const SCHEMA_V3: &str = "\
+    description_key TEXT    NOT NULL,
+    description     TEXT    NOT NULL,
+    category        TEXT    NOT NULL,
+    is_pattern      INTEGER NOT NULL,
+    updated_at      TEXT    NOT NULL,
+    PRIMARY KEY (is_pattern, description_key)
+) STRICT;
 CREATE TABLE categories (
     name_key   TEXT NOT NULL PRIMARY KEY,
     name       TEXT NOT NULL,
@@ -81,41 +78,6 @@ CREATE TABLE category_aliases (
     decided_at TEXT NOT NULL
 ) STRICT;
 CREATE INDEX idx_category_aliases_name ON category_aliases (name_key);
-INSERT OR IGNORE INTO categories (name_key, name, created_at)
-SELECT rust_label_key(category), category, datetime('now') FROM category_rules;
-INSERT OR IGNORE INTO category_aliases (label_key, label, name_key, decided_at)
-SELECT name_key, name, name_key, datetime('now') FROM categories;";
-
-const SCHEMA_V4: &str = "\
-CREATE TABLE category_rules_v4 (
-    description_key TEXT    NOT NULL,
-    description     TEXT    NOT NULL,
-    category        TEXT    NOT NULL,
-    is_pattern      INTEGER NOT NULL,
-    updated_at      TEXT    NOT NULL,
-    PRIMARY KEY (is_pattern, description_key)
-) STRICT;
-INSERT INTO category_rules_v4 (description_key, description, category, is_pattern, updated_at)
-SELECT description_key, description, category, 0, updated_at FROM category_rules;
-DROP TABLE category_rules;
-ALTER TABLE category_rules_v4 RENAME TO category_rules;";
-
-const SCHEMA_V5: &str = "\
-ALTER TABLE transactions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;";
-
-const SCHEMA_V6: &str = "\
-ALTER TABLE transactions ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;
-UPDATE transactions SET manual = 1 WHERE source NOT IN ('sample', 'demo');";
-
-const SCHEMA_V7: &str = r#"
-UPDATE category_rules
-SET description = 'description like "' || replace(description, '"', '\"') || '"',
-    description_key =
-        'description like "' || replace(description_key, '"', '\"') || '"',
-    updated_at = datetime('now')
-WHERE is_pattern = 1;"#;
-
-const SCHEMA_V8: &str = "\
 CREATE TABLE settings (
     key        TEXT PRIMARY KEY,
     value      TEXT NOT NULL,
@@ -129,22 +91,7 @@ CREATE TABLE exchange_rates (
     read_at    TEXT NOT NULL,
     PRIMARY KEY (on_day, base, quote)
 );
-CREATE INDEX exchange_rates_pair ON exchange_rates (base, quote, on_day);";
-
-const SCHEMA_V9: &str = "\
-CREATE TABLE budgets (
-    month        TEXT NOT NULL,
-    category_key TEXT NOT NULL,
-    category     TEXT NOT NULL,
-    amount_minor INTEGER NOT NULL,
-    currency     TEXT NOT NULL,
-    updated_at   TEXT NOT NULL,
-    PRIMARY KEY (month, category_key)
-);
-UPDATE settings SET key = 'main_currency' WHERE key = 'report_currency';";
-
-const SCHEMA_V10: &str = "\
-DROP TABLE IF EXISTS budgets;
+CREATE INDEX exchange_rates_pair ON exchange_rates (base, quote, on_day);
 CREATE TABLE budgets (
     month        TEXT NOT NULL,
     group_key    TEXT NOT NULL,
@@ -161,9 +108,7 @@ CREATE TABLE category_groups (
     group_name   TEXT NOT NULL,
     updated_at   TEXT NOT NULL
 );
-CREATE INDEX category_groups_group ON category_groups (group_key);";
-
-const SCHEMA_V11: &str = "\
+CREATE INDEX category_groups_group ON category_groups (group_key);
 CREATE TABLE monthly_income (
     month        TEXT PRIMARY KEY,
     amount_minor INTEGER NOT NULL,
@@ -439,11 +384,12 @@ WHERE rust_label_key(category) = ?2 AND category <> ?1";
 /// not `Sync`, and because both reads and writes need exclusive access while a
 /// statement or transaction is in flight.
 pub struct SqliteStore {
-    connection: Mutex<Connection>,
+    connection: ReentrantMutex<Connection>,
 }
 
 impl SqliteStore {
-    /// Open (creating if needed) the database at `path` and migrate it.
+    /// Open (creating if needed) the database at `path`, writing the whole
+    /// schema into an empty file.
     ///
     /// # Errors
     ///
@@ -471,32 +417,100 @@ impl SqliteStore {
         register_condition(&connection)?;
         migrate(&connection)?;
         Ok(Self {
-            connection: Mutex::new(connection),
+            connection: ReentrantMutex::new(connection),
         })
     }
 
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, RepositoryError> {
-        self.connection
-            .lock()
-            .map_err(|_| RepositoryError::Backend("database lock is poisoned".to_owned()))
+    fn lock(&self) -> parking_lot::ReentrantMutexGuard<'_, Connection> {
+        self.connection.lock()
+    }
+
+    /// Run `work` as one transaction against this store's connection.
+    ///
+    /// A use case that writes in several statements — releasing a row,
+    /// re-deciding the history after a rule changes — is one decision, and
+    /// this makes it one write: everything the closure stores lands together
+    /// or not at all. The guard is held for the closure's length and the
+    /// mutex is reentrant, so `work` — which receives the store itself —
+    /// calls any port method freely, and every statement lands in the one
+    /// transaction; other threads wait until it commits. Reading and rate
+    /// loading stay on the per-method path on purpose: a long rates load
+    /// must not hold the connection.
+    ///
+    /// # Errors
+    ///
+    /// Returns whatever `work` returns; if the transaction cannot be begun or
+    /// committed, that failure is returned instead, as `E`.
+    pub fn transactionally<T, E: From<RepositoryError>>(
+        &self,
+        work: impl FnOnce(&Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let connection = self.lock();
+        connection
+            .execute_batch("BEGIN IMMEDIATE")
+            .map_err(backend)
+            .map_err(E::from)?;
+        match work(self) {
+            Ok(value) => {
+                connection
+                    .execute_batch("COMMIT")
+                    .map_err(backend)
+                    .map_err(E::from)?;
+                Ok(value)
+            }
+            Err(error) => {
+                let _ = connection.execute_batch("ROLLBACK");
+                Err(error)
+            }
+        }
+    }
+}
+
+/// Run `work` inside a savepoint: a nested transaction that behaves as one on
+/// its own and as part of the caller's transaction when there is one.
+///
+/// # Errors
+///
+/// Returns whatever `work` returns; a failure to establish or release the
+/// savepoint is returned instead, and when `work` fails the savepoint is
+/// rolled back and `work`'s error returned.
+fn savepoint<T>(
+    connection: &Connection,
+    work: impl FnOnce(&Connection) -> Result<T, RepositoryError>,
+) -> Result<T, RepositoryError> {
+    connection
+        .execute_batch("SAVEPOINT bms_point")
+        .map_err(backend)?;
+    match work(connection) {
+        Ok(value) => {
+            connection
+                .execute_batch("RELEASE SAVEPOINT bms_point")
+                .map_err(backend)?;
+            Ok(value)
+        }
+        Err(error) => {
+            let _ = connection.execute_batch("ROLLBACK TO SAVEPOINT bms_point");
+            let _ = connection.execute_batch("RELEASE SAVEPOINT bms_point");
+            Err(error)
+        }
     }
 }
 
 impl TransactionRepository for SqliteStore {
     fn save_all(&self, transactions: &[Transaction]) -> Result<SaveOutcome, RepositoryError> {
-        let mut connection = self.lock()?;
-        let batch = connection.transaction().map_err(backend)?;
-        let mut inserted = 0;
-        {
-            let mut statement = batch.prepare_cached(INSERT).map_err(backend)?;
-            for transaction in transactions {
-                inserted += insert(&mut statement, transaction)?;
+        let connection = self.lock();
+        savepoint(&connection, |connection| {
+            let mut inserted = 0;
+            {
+                let mut statement = connection.prepare_cached(INSERT).map_err(backend)?;
+                for transaction in transactions {
+                    inserted += insert(&mut statement, transaction)?;
+                }
             }
-        }
-        batch.commit().map_err(backend)?;
-        Ok(SaveOutcome {
-            inserted,
-            duplicates: transactions.len() - inserted,
+            Ok(SaveOutcome {
+                inserted,
+                duplicates: transactions.len() - inserted,
+            })
         })
     }
 
@@ -508,7 +522,7 @@ impl TransactionRepository for SqliteStore {
             values.push(Value::Integer(limit as i64));
         }
 
-        let connection = self.lock()?;
+        let connection = self.lock();
         let mut statement = connection.prepare(&sql).map_err(backend)?;
         let rows = statement
             .query_map(params_from_iter(values), |row| {
@@ -551,7 +565,7 @@ impl TransactionRepository for SqliteStore {
              ORDER BY {order}"
         );
 
-        let connection = self.lock()?;
+        let connection = self.lock();
         let mut statement = connection.prepare(&sql).map_err(backend)?;
         let rows = statement
             .query_map(params_from_iter(values), |row| {
@@ -581,7 +595,7 @@ impl TransactionRepository for SqliteStore {
     }
 
     fn category_usage(&self) -> Result<Vec<CategoryUsage>, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let mut statement = connection.prepare(SELECT_CATEGORY_USAGE).map_err(backend)?;
         let rows = statement
             .query_map([], |row| {
@@ -599,7 +613,7 @@ impl TransactionRepository for SqliteStore {
         rule: &CategoryRule,
         outranking: &[CategoryRule],
     ) -> Result<usize, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         if !rule.is_condition() {
             return connection
                 .prepare_cached(RECATEGORIZE)
@@ -628,7 +642,7 @@ impl TransactionRepository for SqliteStore {
         outranking: &[CategoryRule],
         limit: usize,
     ) -> Result<RuleMatches, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let stricter: Vec<&str> = if rule.is_condition() {
             outranking
@@ -693,7 +707,7 @@ impl TransactionRepository for SqliteStore {
     }
 
     fn relabel(&self, alias: &CategoryAlias) -> Result<usize, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         connection
             .prepare_cached(RELABEL)
             .map_err(backend)?
@@ -706,7 +720,7 @@ impl TransactionRepository for SqliteStore {
         fingerprint: &Fingerprint,
         category: &str,
     ) -> Result<bool, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let changed = connection
             .prepare_cached(PIN_CATEGORY)
             .map_err(backend)?
@@ -716,7 +730,7 @@ impl TransactionRepository for SqliteStore {
     }
 
     fn release_category(&self, fingerprint: &Fingerprint) -> Result<bool, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let changed = connection
             .prepare_cached(RELEASE_CATEGORY)
             .map_err(backend)?
@@ -730,7 +744,7 @@ impl TransactionRepository for SqliteStore {
         fingerprint: &Fingerprint,
         category: &str,
     ) -> Result<bool, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let changed = connection
             .prepare_cached(SET_CATEGORY)
             .map_err(backend)?
@@ -740,7 +754,7 @@ impl TransactionRepository for SqliteStore {
     }
 
     fn find(&self, fingerprint: &Fingerprint) -> Result<Option<Transaction>, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let mut statement = connection
             .prepare_cached(&format!("{SELECT} WHERE fingerprint = ?1"))
             .map_err(backend)?;
@@ -758,26 +772,26 @@ impl TransactionRepository for SqliteStore {
         previous: &Fingerprint,
         transaction: &Transaction,
     ) -> Result<bool, RepositoryError> {
-        let mut connection = self.lock()?;
-        let batch = connection.transaction().map_err(backend)?;
-        let removed = batch
-            .execute(DELETE_TRANSACTION, params![previous.to_hex()])
-            .map_err(backend)?;
-        let written = {
-            let mut statement = batch.prepare_cached(INSERT).map_err(backend)?;
-            insert(&mut statement, transaction)?
-        };
-        if written == 0 {
-            return Err(RepositoryError::Backend(
-                "another transaction is already stored with those details".to_owned(),
-            ));
-        }
-        batch.commit().map_err(backend)?;
-        Ok(removed > 0)
+        let connection = self.lock();
+        savepoint(&connection, |connection| {
+            let removed = connection
+                .execute(DELETE_TRANSACTION, params![previous.to_hex()])
+                .map_err(backend)?;
+            let written = {
+                let mut statement = connection.prepare_cached(INSERT).map_err(backend)?;
+                insert(&mut statement, transaction)?
+            };
+            if written == 0 {
+                return Err(RepositoryError::Backend(
+                    "another transaction is already stored with those details".to_owned(),
+                ));
+            }
+            Ok(removed > 0)
+        })
     }
 
     fn remove_transaction(&self, fingerprint: &Fingerprint) -> Result<bool, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let removed = connection
             .prepare_cached(DELETE_TRANSACTION)
             .map_err(backend)?
@@ -789,7 +803,7 @@ impl TransactionRepository for SqliteStore {
 
 impl BackupRepository for SqliteStore {
     fn backup(&self, path: &Path) -> Result<(), RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         connection
             .execute(BACKUP, params![path.to_string_lossy()])
             .map_err(backend)?;
@@ -799,7 +813,7 @@ impl BackupRepository for SqliteStore {
 
 impl CategoryGroupRepository for SqliteStore {
     fn groups(&self) -> Result<Vec<CategoryGroup>, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let mut statement = connection.prepare_cached(SELECT_GROUPS).map_err(backend)?;
         let rows = statement
             .query_map([], |row| {
@@ -814,7 +828,7 @@ impl CategoryGroupRepository for SqliteStore {
     }
 
     fn assign(&self, member: &CategoryGroup) -> Result<(), RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         connection
             .prepare_cached(UPSERT_GROUP)
             .map_err(backend)?
@@ -829,7 +843,7 @@ impl CategoryGroupRepository for SqliteStore {
     }
 
     fn unassign(&self, category: &str) -> Result<bool, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let removed = connection
             .prepare_cached(DELETE_GROUP)
             .map_err(backend)?
@@ -843,7 +857,7 @@ impl CategoryGroupRepository for SqliteStore {
         if from_key == to_key {
             return Ok(0);
         }
-        let connection = self.lock()?;
+        let connection = self.lock();
         let named: Option<String> = connection
             .prepare_cached("SELECT group_name FROM category_groups WHERE group_key = ?1 LIMIT 1")
             .map_err(backend)?
@@ -867,7 +881,7 @@ impl CategoryGroupRepository for SqliteStore {
         if from == to {
             return Ok(0);
         }
-        let connection = self.lock()?;
+        let connection = self.lock();
         let moved = connection
             .prepare_cached(REGROUP)
             .map_err(backend)?
@@ -879,7 +893,7 @@ impl CategoryGroupRepository for SqliteStore {
 
 impl BudgetRepository for SqliteStore {
     fn budgets(&self, month: Month) -> Result<Vec<Budget>, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let mut statement = connection.prepare_cached(SELECT_BUDGETS).map_err(backend)?;
         let planned = statement
             .query_map(params![month.to_string()], |row| {
@@ -903,7 +917,7 @@ impl BudgetRepository for SqliteStore {
     }
 
     fn set_budget(&self, budget: &Budget) -> Result<(), RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         connection
             .prepare_cached(UPSERT_BUDGET)
             .map_err(backend)?
@@ -919,7 +933,7 @@ impl BudgetRepository for SqliteStore {
     }
 
     fn remove_budget(&self, month: Month, group: &str) -> Result<bool, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let removed = connection
             .prepare_cached(DELETE_BUDGET)
             .map_err(backend)?
@@ -933,7 +947,7 @@ impl BudgetRepository for SqliteStore {
         if from_key == to_key {
             return Ok(0);
         }
-        let mut connection = self.lock()?;
+        let connection = self.lock();
         let moving = read_budgets_of(&connection, &from_key)?;
         if moving.is_empty() {
             return Ok(0);
@@ -942,42 +956,43 @@ impl BudgetRepository for SqliteStore {
         let named = existing
             .first()
             .map_or_else(|| to.trim().to_owned(), |budget| budget.group().to_owned());
-        let written = connection.transaction().map_err(backend)?;
-        {
-            let mut delete = written.prepare_cached(DELETE_BUDGET).map_err(backend)?;
-            let mut upsert = written.prepare_cached(UPSERT_BUDGET).map_err(backend)?;
-            for budget in &moving {
-                let under = budget.under(&named);
-                let merged = match existing.iter().find(|kept| kept.month() == under.month()) {
-                    Some(kept) => kept.plus(&under).ok_or_else(|| {
-                        RepositoryError::Corrupt(format!(
-                            "budgets for {} are planned in two currencies, \
-                             which cannot be added without a rate",
-                            under.month()
-                        ))
-                    })?,
-                    None => under,
-                };
-                delete
-                    .execute(params![budget.month().to_string(), from_key])
-                    .map_err(backend)?;
-                upsert
-                    .execute(params![
-                        merged.month().to_string(),
-                        merged.key(),
-                        merged.group(),
-                        merged.amount().minor_units(),
-                        merged.amount().currency().as_str()
-                    ])
-                    .map_err(backend)?;
+        savepoint(&connection, |connection| {
+            {
+                let mut delete = connection.prepare_cached(DELETE_BUDGET).map_err(backend)?;
+                let mut upsert = connection.prepare_cached(UPSERT_BUDGET).map_err(backend)?;
+                for budget in &moving {
+                    let under = budget.under(&named);
+                    let merged = match existing.iter().find(|kept| kept.month() == under.month()) {
+                        Some(kept) => kept.plus(&under).ok_or_else(|| {
+                            RepositoryError::Corrupt(format!(
+                                "budgets for {} are planned in two currencies, \
+                                 which cannot be added without a rate",
+                                under.month()
+                            ))
+                        })?,
+                        None => under,
+                    };
+                    delete
+                        .execute(params![budget.month().to_string(), from_key])
+                        .map_err(backend)?;
+                    upsert
+                        .execute(params![
+                            merged.month().to_string(),
+                            merged.key(),
+                            merged.group(),
+                            merged.amount().minor_units(),
+                            merged.amount().currency().as_str()
+                        ])
+                        .map_err(backend)?;
+                }
             }
-        }
-        written.commit().map_err(backend)?;
+            Ok(())
+        })?;
         Ok(moving.len())
     }
 
     fn income(&self, month: Month) -> Result<Option<Money>, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let found = connection
             .prepare_cached(SELECT_INCOME)
             .map_err(backend)?
@@ -995,7 +1010,7 @@ impl BudgetRepository for SqliteStore {
     }
 
     fn set_income(&self, month: Month, amount: Option<Money>) -> Result<(), RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         match amount {
             Some(amount) => connection
                 .prepare_cached(UPSERT_INCOME)
@@ -1043,7 +1058,7 @@ fn read_budgets_of(connection: &Connection, key: &str) -> Result<Vec<Budget>, Re
 }
 impl SettingsRepository for SqliteStore {
     fn setting(&self, key: &str) -> Result<Option<String>, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         connection
             .prepare_cached(SELECT_SETTING)
             .map_err(backend)?
@@ -1053,7 +1068,7 @@ impl SettingsRepository for SqliteStore {
     }
 
     fn set_setting(&self, key: &str, value: Option<&str>) -> Result<(), RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let statement = match value {
             Some(_) => UPSERT_SETTING,
             None => DELETE_SETTING,
@@ -1070,25 +1085,25 @@ impl SettingsRepository for SqliteStore {
 
 impl ExchangeRateRepository for SqliteStore {
     fn save_rates(&self, table: &RateTable) -> Result<usize, RepositoryError> {
-        let mut connection = self.lock()?;
+        let connection = self.lock();
         let day = rate::format_day(table.on());
-        let written = connection.transaction().map_err(backend)?;
-        let mut stored = 0;
-        {
-            let mut statement = written.prepare_cached(UPSERT_RATE).map_err(backend)?;
-            for rate in table.rates() {
-                stored += statement
-                    .execute(params![
-                        day,
-                        rate.base().as_str(),
-                        rate.quote().as_str(),
-                        rate.units()
-                    ])
-                    .map_err(backend)?;
+        savepoint(&connection, |connection| {
+            let mut stored = 0;
+            {
+                let mut statement = connection.prepare_cached(UPSERT_RATE).map_err(backend)?;
+                for rate in table.rates() {
+                    stored += statement
+                        .execute(params![
+                            day,
+                            rate.base().as_str(),
+                            rate.quote().as_str(),
+                            rate.units()
+                        ])
+                        .map_err(backend)?;
+                }
             }
-        }
-        written.commit().map_err(backend)?;
-        Ok(stored)
+            Ok(stored)
+        })
     }
 
     fn rate_near(
@@ -1097,7 +1112,7 @@ impl ExchangeRateRepository for SqliteStore {
         quote: Currency,
         on: Date,
     ) -> Result<Option<(ExchangeRate, Date)>, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let nearest = connection
             .prepare_cached(SELECT_RATE_NEAR)
             .map_err(backend)?
@@ -1133,7 +1148,7 @@ impl ExchangeRateRepository for SqliteStore {
 
 impl CategoryVocabularyRepository for SqliteStore {
     fn categories(&self) -> Result<Vec<Category>, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let mut statement = connection.prepare(SELECT_VOCABULARY).map_err(backend)?;
         let names = statement
             .query_map([], |row| row.get::<_, String>(0))
@@ -1147,7 +1162,7 @@ impl CategoryVocabularyRepository for SqliteStore {
     }
 
     fn aliases(&self) -> Result<Vec<CategoryAlias>, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let mut statement = connection.prepare(SELECT_ALIASES).map_err(backend)?;
         let rows = statement
             .query_map([], |row| {
@@ -1162,24 +1177,25 @@ impl CategoryVocabularyRepository for SqliteStore {
     }
 
     fn approve(&self, category: &Category) -> Result<(), RepositoryError> {
-        let mut connection = self.lock()?;
-        let batch = connection.transaction().map_err(backend)?;
-        let key = category.key();
-        batch
-            .prepare_cached(UPSERT_CATEGORY)
-            .map_err(backend)?
-            .execute(params![key, category.name()])
-            .map_err(backend)?;
-        batch
-            .prepare_cached(INSERT_IDENTITY_ALIAS)
-            .map_err(backend)?
-            .execute(params![key, category.name()])
-            .map_err(backend)?;
-        batch.commit().map_err(backend)
+        let connection = self.lock();
+        savepoint(&connection, |connection| {
+            let key = category.key();
+            connection
+                .prepare_cached(UPSERT_CATEGORY)
+                .map_err(backend)?
+                .execute(params![key, category.name()])
+                .map_err(backend)?;
+            connection
+                .prepare_cached(INSERT_IDENTITY_ALIAS)
+                .map_err(backend)?
+                .execute(params![key, category.name()])
+                .map_err(backend)?;
+            Ok(())
+        })
     }
 
     fn save_alias(&self, alias: &CategoryAlias) -> Result<(), RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         connection
             .prepare_cached(UPSERT_ALIAS)
             .map_err(backend)?
@@ -1193,41 +1209,42 @@ impl CategoryVocabularyRepository for SqliteStore {
     }
 
     fn rename(&self, from: &Category, to: &Category) -> Result<(), RepositoryError> {
-        let mut connection = self.lock()?;
-        let batch = connection.transaction().map_err(backend)?;
-        let (source, target) = (from.key(), to.key());
-        batch
-            .prepare_cached(UPSERT_CATEGORY_NAME)
-            .map_err(backend)?
-            .execute(params![target, to.name()])
-            .map_err(backend)?;
-        if source != target {
-            batch
-                .prepare_cached(MOVE_ALIASES)
+        let connection = self.lock();
+        savepoint(&connection, |connection| {
+            let (source, target) = (from.key(), to.key());
+            connection
+                .prepare_cached(UPSERT_CATEGORY_NAME)
                 .map_err(backend)?
-                .execute(params![target, source])
+                .execute(params![target, to.name()])
                 .map_err(backend)?;
-            batch
-                .prepare_cached(DELETE_CATEGORY)
-                .map_err(backend)?
-                .execute(params![source])
-                .map_err(backend)?;
-            batch
+            if source != target {
+                connection
+                    .prepare_cached(MOVE_ALIASES)
+                    .map_err(backend)?
+                    .execute(params![target, source])
+                    .map_err(backend)?;
+                connection
+                    .prepare_cached(DELETE_CATEGORY)
+                    .map_err(backend)?
+                    .execute(params![source])
+                    .map_err(backend)?;
+                connection
+                    .prepare_cached(UPSERT_ALIAS)
+                    .map_err(backend)?
+                    .execute(params![source, from.name(), target])
+                    .map_err(backend)?;
+            }
+            connection
                 .prepare_cached(UPSERT_ALIAS)
                 .map_err(backend)?
-                .execute(params![source, from.name(), target])
+                .execute(params![target, to.name(), target])
                 .map_err(backend)?;
-        }
-        batch
-            .prepare_cached(UPSERT_ALIAS)
-            .map_err(backend)?
-            .execute(params![target, to.name(), target])
-            .map_err(backend)?;
-        batch.commit().map_err(backend)
+            Ok(())
+        })
     }
 
     fn remove_category(&self, category: &Category) -> Result<bool, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let removed = connection
             .prepare_cached(DELETE_CATEGORY)
             .map_err(backend)?
@@ -1237,7 +1254,7 @@ impl CategoryVocabularyRepository for SqliteStore {
     }
 
     fn remove_alias(&self, label: &str) -> Result<bool, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let removed = connection
             .prepare_cached(DELETE_ALIAS)
             .map_err(backend)?
@@ -1249,7 +1266,7 @@ impl CategoryVocabularyRepository for SqliteStore {
 
 impl CategoryRuleRepository for SqliteStore {
     fn all(&self) -> Result<Vec<CategoryRule>, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         let mut statement = connection.prepare(SELECT_RULES).map_err(backend)?;
         let rows = statement
             .query_map([], |row| {
@@ -1271,7 +1288,7 @@ impl CategoryRuleRepository for SqliteStore {
     }
 
     fn save(&self, rule: &CategoryRule) -> Result<(), RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         connection
             .prepare_cached(UPSERT_RULE)
             .map_err(backend)?
@@ -1292,7 +1309,7 @@ impl CategoryRuleRepository for SqliteStore {
         } else {
             label_key(description)
         };
-        let connection = self.lock()?;
+        let connection = self.lock();
         let removed = connection
             .prepare_cached(DELETE_RULE)
             .map_err(backend)?
@@ -1302,7 +1319,7 @@ impl CategoryRuleRepository for SqliteStore {
     }
 
     fn reassign(&self, alias: &CategoryAlias) -> Result<usize, RepositoryError> {
-        let connection = self.lock()?;
+        let connection = self.lock();
         connection
             .prepare_cached(RELABEL_RULES)
             .map_err(backend)?
@@ -1548,25 +1565,22 @@ const fn matching(is_condition: bool) -> Matching {
 }
 
 fn migrate(connection: &Connection) -> Result<(), RepositoryError> {
-    let applied: i64 = connection
+    let found: i64 = connection
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(backend)?;
-    let applied = usize::try_from(applied).map_err(backend)?;
-    if applied > MIGRATIONS.len() {
-        return Err(RepositoryError::Backend(format!(
-            "database schema version {applied} is newer than supported version {}",
-            MIGRATIONS.len()
-        )));
-    }
-    for (index, migration) in MIGRATIONS.iter().enumerate().skip(applied) {
-        connection
+    match found {
+        0 => connection
             .execute_batch(&format!(
-                "BEGIN; {migration} PRAGMA user_version = {}; COMMIT;",
-                index + 1
+                "BEGIN; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))
-            .map_err(backend)?;
+            .map_err(backend),
+        SCHEMA_VERSION => Ok(()),
+        newer => Err(RepositoryError::Backend(format!(
+            "database schema version {newer} is newer than this build supports: \
+             it knows only schema version {SCHEMA_VERSION} and has no migrations; \
+             move the old database file aside and start a new database"
+        ))),
     }
-    Ok(())
 }
 
 fn backend(error: impl std::fmt::Display) -> RepositoryError {
@@ -1581,252 +1595,182 @@ fn corrupt(error: impl std::fmt::Display) -> RepositoryError {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_failing_closure_leaves_nothing_written() {
+        let store = SqliteStore::in_memory().expect("in-memory database opens");
+        let alias = bms_domain::CategoryAlias::new("Кафе", "Еда").expect("a filled alias");
+        {
+            use bms_app::CategoryVocabularyRepository;
+            store
+                .approve(&bms_domain::Category::new("Еда").expect("a filled category"))
+                .expect("the category is approvable");
+        }
+
+        let broken: Result<(), RepositoryError> = store.transactionally(|store| {
+            use bms_app::CategoryVocabularyRepository;
+            store.save_alias(&alias)?;
+            Err(RepositoryError::Backend(
+                "half the work, then a failure".to_owned(),
+            ))
+        });
+
+        assert!(broken.is_err());
+        assert!(
+            store
+                .aliases()
+                .expect("readable")
+                .iter()
+                .all(|kept| kept.label() != "Кафе"),
+            "the alias did not land"
+        );
+    }
+
+    #[test]
+    fn a_committing_closure_lands_whole() {
+        let store = SqliteStore::in_memory().expect("in-memory database opens");
+        let alias = bms_domain::CategoryAlias::new("Кафе", "Еда").expect("a filled alias");
+
+        store
+            .transactionally::<_, RepositoryError>(|store| {
+                use bms_app::CategoryVocabularyRepository;
+                store.approve(&bms_domain::Category::new("Еда").expect("a filled category"))?;
+                store.save_alias(&alias)
+            })
+            .expect("the work commits");
+
+        assert!(
+            store
+                .aliases()
+                .expect("readable")
+                .iter()
+                .any(|kept| kept.label() == "Кафе")
+        );
+    }
+
     fn version(store: &SqliteStore) -> i64 {
         store
             .lock()
-            .expect("the lock is held by nobody")
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("the pragma is readable")
     }
 
     #[test]
-    fn a_new_database_is_migrated_to_the_newest_version() {
+    fn a_fresh_database_is_created_at_version_one_with_every_table_and_index() {
         let store = SqliteStore::in_memory().expect("in-memory database opens");
 
-        assert_eq!(version(&store), MIGRATIONS.len() as i64);
-        let connection = store.lock().expect("the lock is held by nobody");
-        connection
-            .query_row("SELECT count(*) FROM category_rules", [], |row| {
-                row.get::<_, i64>(0)
-            })
-            .expect("the rules table exists");
-        connection
-            .query_row(
-                "SELECT operation_type FROM transactions LIMIT 1",
-                [],
-                |row| row.get::<_, Option<String>>(0),
-            )
-            .or_else(|error| match error {
-                rusqlite::Error::QueryReturnedNoRows => Ok(None),
-                other => Err(other),
-            })
-            .expect("the operation type column exists");
+        assert_eq!(version(&store), SCHEMA_VERSION);
+        let connection = store.lock();
+        let names = |kind: &str| -> Vec<String> {
+            let mut statement = connection
+                .prepare(&format!(
+                    "SELECT name FROM sqlite_schema
+                     WHERE type = '{kind}' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                ))
+                .expect("the schema is readable");
+            statement
+                .query_map([], |row| row.get(0))
+                .expect("the names are listed")
+                .collect::<Result<_, _>>()
+                .expect("the names are listed")
+        };
+
+        assert_eq!(
+            names("table"),
+            [
+                "budgets",
+                "categories",
+                "category_aliases",
+                "category_groups",
+                "category_rules",
+                "exchange_rates",
+                "monthly_income",
+                "settings",
+                "transactions",
+            ]
+        );
+        assert_eq!(
+            names("index"),
+            [
+                "category_groups_group",
+                "exchange_rates_pair",
+                "idx_category_aliases_name",
+                "idx_transactions_category",
+                "idx_transactions_occurred_at",
+                "idx_transactions_source",
+            ]
+        );
     }
 
     #[test]
-    fn migrating_again_changes_nothing() {
+    fn a_fresh_database_keeps_the_added_transaction_columns_after_imported_at() {
         let store = SqliteStore::in_memory().expect("in-memory database opens");
-        let connection = store.lock().expect("the lock is held by nobody");
+        let connection = store.lock();
 
-        migrate(&connection).expect("a migrated database needs no work");
+        let mut statement = connection
+            .prepare("PRAGMA table_info(transactions)")
+            .expect("the table exists");
+        let columns: Vec<String> = statement
+            .query_map([], |row| row.get(1))
+            .expect("the columns are listed")
+            .collect::<Result<_, _>>()
+            .expect("the columns are listed");
+
+        assert_eq!(
+            columns,
+            [
+                "id",
+                "fingerprint",
+                "source",
+                "account",
+                "card",
+                "occurred_at",
+                "booked_at",
+                "amount_minor",
+                "currency",
+                "original_amount_minor",
+                "original_currency",
+                "description",
+                "category",
+                "mcc",
+                "city",
+                "include_in_analytics",
+                "imported_at",
+                "operation_type",
+                "pinned",
+                "manual",
+            ]
+        );
+    }
+
+    #[test]
+    fn preparing_an_up_to_date_database_again_changes_nothing() {
+        let store = SqliteStore::in_memory().expect("in-memory database opens");
+        let connection = store.lock();
+
+        migrate(&connection).expect("an up-to-date database needs no work");
 
         assert_eq!(
             connection
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-                .expect("readable"),
-            MIGRATIONS.len() as i64
+                .expect("the pragma is readable"),
+            SCHEMA_VERSION
         );
     }
 
     #[test]
-    fn a_database_from_a_newer_build_is_refused() {
+    fn a_database_claiming_version_two_is_refused() {
         let connection = Connection::open_in_memory().expect("in-memory database opens");
         connection
-            .execute_batch("PRAGMA user_version = 99;")
+            .execute_batch("PRAGMA user_version = 2;")
             .expect("the pragma is writable");
 
-        let error = migrate(&connection).expect_err("a newer schema cannot be understood");
+        let error = migrate(&connection).expect_err("an unknown schema cannot be opened");
 
-        assert!(error.to_string().contains("newer than supported"));
-    }
-
-    #[test]
-    fn an_older_database_is_upgraded_in_place() {
-        let connection = Connection::open_in_memory().expect("in-memory database opens");
-        register_label_key(&connection).expect("the function registers");
-        connection
-            .execute_batch(&format!(
-                "BEGIN; {SCHEMA_V1} PRAGMA user_version = 1; COMMIT;"
-            ))
-            .expect("the original schema applies");
-        connection
-            .execute_batch(
-                "INSERT INTO transactions (
-                     fingerprint, source, occurred_at, amount_minor, currency, description,
-                     category, include_in_analytics, imported_at
-                 ) VALUES ('abc', 'demo', '2026-07-19 00:18:36', -2000, 'EUR',
-                           'MARKETPAY*FRESH', 'Безналичная оплата', 1, '2026-07-20 10:00:00');",
-            )
-            .expect("a v1 row inserts");
-
-        migrate(&connection).expect("the upgrade applies");
-
-        let (description, operation_type): (String, Option<String>) = connection
-            .query_row(
-                "SELECT description, operation_type FROM transactions",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .expect("the row is still readable");
-        assert_eq!(description, "MARKETPAY*FRESH");
-        assert_eq!(operation_type, None);
-        assert_eq!(
-            connection
-                .query_row("SELECT count(*) FROM categories", [], |row| row
-                    .get::<_, i64>(0))
-                .expect("the vocabulary table exists"),
-            0
-        );
-    }
-
-    #[test]
-    fn a_row_from_a_bank_nobody_parses_was_written_by_hand() {
-        let connection = Connection::open_in_memory().expect("in-memory database opens");
-        register_label_key(&connection).expect("the function registers");
-        let before: String = MIGRATIONS[..5].concat();
-        connection
-            .execute_batch(&format!("BEGIN; {before} PRAGMA user_version = 5; COMMIT;"))
-            .expect("the previous schema applies");
-        connection
-            .execute_batch(
-                "INSERT INTO transactions (
-                     fingerprint, source, occurred_at, amount_minor, currency, description,
-                     include_in_analytics, imported_at
-                 ) VALUES
-                     ('abc', 'demo', '2026-07-19 00:18:36', -2000, 'EUR', 'MARKETPAY', 1, 'now'),
-                     ('def', 'наличные', '2026-10-03 00:00:00', -1250, 'EUR', 'Рынок', 1, 'now');",
-            )
-            .expect("both rows insert");
-
-        migrate(&connection).expect("the upgrade applies");
-
-        let flagged = |fingerprint: &str| -> bool {
-            connection
-                .query_row(
-                    "SELECT manual FROM transactions WHERE fingerprint = ?1",
-                    params![fingerprint],
-                    |row| row.get::<_, bool>(0),
-                )
-                .expect("the row is still readable")
-        };
-        assert!(!flagged("abc"), "a parsed bank's row is the bank's record");
-        assert!(flagged("def"), "and this one can only have been typed");
-    }
-
-    #[test]
-    fn rules_written_before_patterns_existed_stay_descriptions() {
-        let connection = Connection::open_in_memory().expect("in-memory database opens");
-        register_label_key(&connection).expect("the function registers");
-        connection
-            .execute_batch(&format!(
-                "BEGIN; {SCHEMA_V1} {SCHEMA_V2} {SCHEMA_V3} PRAGMA user_version = 3; COMMIT;"
-            ))
-            .expect("the first three schemas apply");
-        connection
-            .execute_batch(
-                "INSERT INTO category_rules (description_key, description, category, updated_at)
-                 VALUES ('uber* trip-4821', 'Uber* TRIP-4821', 'Такси',
-                         '2026-07-20 10:00:00');",
-            )
-            .expect("a v3 rule inserts");
-
-        migrate(&connection).expect("the upgrade applies");
-
-        let (description, is_pattern): (String, bool) = connection
-            .query_row(
-                "SELECT description, is_pattern FROM category_rules",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .expect("the rule survives the rebuild");
-        assert_eq!(description, "Uber* TRIP-4821");
-        assert!(!is_pattern, "every rule written until now named a merchant");
-    }
-
-    #[test]
-    fn a_rule_that_was_a_bare_pattern_becomes_the_condition_it_meant() {
-        let connection = Connection::open_in_memory().expect("in-memory database opens");
-        register_label_key(&connection).expect("the function registers");
-        let before: String = MIGRATIONS[..6].concat();
-        connection
-            .execute_batch(&format!("BEGIN; {before} PRAGMA user_version = 6; COMMIT;"))
-            .expect("the previous schemas apply");
-        connection
-            .execute_batch(
-                r#"INSERT INTO category_rules
-                       (description_key, description, category, is_pattern, updated_at)
-                   VALUES ('Uber\*.*', 'Uber\*.*', 'Такси', 1, 'then'),
-                          ('Кафе "Пушкин"', 'Кафе "Пушкин"', 'Кафе', 1, 'then'),
-                          ('магазин 21', 'Магазин 21', 'Продукты', 0, 'then');"#,
-            )
-            .expect("three v6 rules insert");
-
-        migrate(&connection).expect("the upgrade applies");
-
-        let mut statement = connection
-            .prepare(
-                "SELECT description, description_key, is_pattern FROM category_rules
-                      ORDER BY category",
-            )
-            .expect("readable");
-        let rules: Vec<(String, String, bool)> = statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-            .expect("readable")
-            .collect::<Result<_, _>>()
-            .expect("readable");
-
-        assert_eq!(
-            rules[2],
-            (
-                r#"description like "Uber\*.*""#.to_owned(),
-                r#"description like "Uber\*.*""#.to_owned(),
-                true
-            )
-        );
-        assert_eq!(rules[0].0, r#"description like "Кафе \"Пушкин\"""#);
-        assert_eq!(
-            rules[1],
-            ("Магазин 21".to_owned(), "магазин 21".to_owned(), false)
-        );
-
-        for (written, _, is_condition) in &rules {
-            if *is_condition {
-                Condition::parse(written).unwrap_or_else(|error| panic!("`{written}`: {error}"));
-            }
-        }
-    }
-
-    #[test]
-    fn rules_from_the_previous_release_seed_the_vocabulary() {
-        let connection = Connection::open_in_memory().expect("in-memory database opens");
-        register_label_key(&connection).expect("the function registers");
-        connection
-            .execute_batch(&format!(
-                "BEGIN; {SCHEMA_V1} {SCHEMA_V2} PRAGMA user_version = 2; COMMIT;"
-            ))
-            .expect("the first two schemas apply");
-        connection
-            .execute_batch(
-                "INSERT INTO category_rules (description_key, description, category, updated_at)
-                 VALUES ('marketpay*fresh', 'MARKETPAY*FRESH', 'Путешествия',
-                         '2026-07-20 10:00:00');",
-            )
-            .expect("a v2 rule inserts");
-
-        migrate(&connection).expect("the upgrade applies");
-
-        let (name, label): (String, String) = connection
-            .query_row(
-                "SELECT categories.name, aliases.label
-                 FROM categories
-                 JOIN category_aliases AS aliases ON aliases.name_key = categories.name_key",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .expect("the vocabulary was seeded from the rules");
-        assert_eq!(
-            (name.as_str(), label.as_str()),
-            ("Путешествия", "Путешествия")
+        let message = error.to_string();
+        assert!(message.contains("schema version 2"), "{message}");
+        assert!(
+            message.contains("move the old database file aside"),
+            "{message}"
         );
     }
 }

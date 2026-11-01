@@ -494,6 +494,10 @@ pub struct FakeRates {
 impl FakeRates {
     /// How many rates are held.
     #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     pub fn len(&self) -> usize {
         lock(&self.held).len()
     }

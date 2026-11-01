@@ -12,7 +12,7 @@ use thiserror::Error;
 
 use crate::ports::{
     CategoryRuleRepository, CategoryVocabularyRepository, RepositoryError, RuleMatch,
-    TransactionRepository,
+    TransactionQuery, TransactionRepository,
 };
 
 /// Failure while categorising.
@@ -318,17 +318,38 @@ impl<'a> ManageRules<'a> {
         Ok(true)
     }
 
+    /// Decide the category of every stored row the rules cover, again, the
+    /// way an import decides a fresh row.
+    ///
+    /// One walk of the rows through the [`RuleMap`], writing only what
+    /// changes — not one pass per rule. The passes used to be per rule, and
+    /// that had a hole a parity test found on its first day: a condition may
+    /// read the `category` field, and an earlier pass rewrites that field, so
+    /// the protection a stricter rule's rows relied on could evaporate
+    /// mid-sequence and a weaker rule won. Deciding each row once, from the
+    /// category it carries when the walk starts, makes the rewritten history
+    /// and a fresh import of it the same thing by construction.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CategorizationError`] if the rules cannot be read or the
+    /// history cannot be walked or written.
     fn redecide(&self) -> Result<usize, CategorizationError> {
-        let rules = self.rules.all()?;
-        let map = RuleMap::new(rules.clone());
+        let map = RuleMap::new(self.rules.all()?);
+        let rows = self.transactions.list(&TransactionQuery::default())?;
         let mut updated = 0;
-        for rule in rules.iter().filter(|rule| !rule.is_condition()) {
-            updated += self.transactions.recategorize(rule, &[])?;
-        }
-        for rule in rules.iter().filter(|rule| rule.is_condition()) {
-            updated += self
-                .transactions
-                .recategorize(rule, &map.outranking(rule))?;
+        for row in &rows {
+            if row.is_pinned() {
+                continue;
+            }
+            if let Some(category) = map
+                .category_for(&Facts::of(row))
+                .filter(|category| row.category() != Some(*category))
+            {
+                self.transactions
+                    .set_category(row.fingerprint(), category)?;
+                updated += 1;
+            }
         }
         Ok(updated)
     }

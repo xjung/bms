@@ -1780,39 +1780,6 @@ fn two_budgets_in_two_currencies_are_not_merged_behind_a_rate() {
     assert!(error.to_string().contains("two currencies"), "{error}");
     assert_eq!(repository.budgets(march).expect("readable").len(), 2);
 }
-#[test]
-fn the_currency_setting_is_carried_over_under_its_new_name() {
-    let path = std::env::temp_dir().join(format!("bms-v8-{}.sqlite", std::process::id()));
-    let _ = std::fs::remove_file(&path);
-    {
-        let store = SqliteStore::open(&path).expect("a database");
-        store.set_setting("main_currency", None).expect("storable");
-        let connection = rusqlite::Connection::open(&path).expect("openable");
-        connection
-            .execute_batch(
-                "DROP TABLE budgets;
-                 DROP TABLE category_groups;
-                 DROP TABLE monthly_income;
-                 DELETE FROM settings;
-                 INSERT INTO settings (key, value, updated_at)
-                 VALUES ('report_currency', 'EUR', datetime('now'));
-                 PRAGMA user_version = 8;",
-            )
-            .expect("the old shape is writable");
-    }
-
-    let store = SqliteStore::open(&path).expect("it migrates on open");
-
-    assert_eq!(
-        store.setting("main_currency").expect("readable"),
-        Some("EUR".to_owned()),
-        "the choice survives the rename of the key"
-    );
-    assert_eq!(store.setting("report_currency").expect("readable"), None);
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
-    }
-}
 
 #[test]
 fn a_backup_is_a_database_of_its_own() {

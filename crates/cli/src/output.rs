@@ -4,10 +4,10 @@
 //! diagnostics go to standard error through `tracing`.
 
 use bms_app::{
-    CategoryOutcome, ImportReport, LabelGroup, Removal, Renaming, RuleChange, SummaryReport,
-    SummaryRow, VocabularyReport,
+    BudgetLine, BudgetMonth, CategoryOutcome, ImportReport, LabelGroup, ProfitReport, RateLoad,
+    Removal, Renaming, RuleChange, SummaryReport, SummaryRow, VocabularyReport,
 };
-use bms_domain::{CategoryRule, Money, Transaction};
+use bms_domain::{CategoryRule, Currency, Money, Transaction};
 
 const GUTTER: &str = "  ";
 
@@ -104,6 +104,146 @@ fn summary_table(report: &SummaryReport) -> String {
     rows.extend(report.totals.iter().map(summary_cells));
 
     table(&headers, &rows, &alignment)
+}
+
+/// Print a month's budget: each group's plan against what it cost.
+///
+/// `over` is how far past the plan the spending went, negative with that much
+/// of it left; a plan typed in another currency keeps the figure as it was
+/// typed, beside the one it is compared in.
+pub fn print_budget(month: &BudgetMonth, expected: Option<Money>) {
+    if !month.lines.is_empty() {
+        print!("{}", budget_table(month));
+    }
+    println!("planned {}, spent {}", month.planned, month.spent);
+    let expected = expected
+        .map(|money| format!(" ({} expected)", money))
+        .unwrap_or_default();
+    println!("income groups brought in {}{expected}", month.income);
+    println!("categories in no group cost {}", month.ungrouped);
+    if let Some(on) = month.on {
+        println!("converted at the rates of {on}");
+    }
+}
+
+fn budget_table(month: &BudgetMonth) -> String {
+    let as_typed = month.lines.iter().any(|line| {
+        line.planned
+            .is_some_and(|plan| plan.currency() != month.currency)
+    });
+    let with_missing = month.lines.iter().any(|line| !line.missing.is_empty());
+
+    let mut headers = vec!["GROUP", "PLANNED", "SPENT", "OVER"];
+    let mut alignment = vec![Align::Left, Align::Right, Align::Right, Align::Right];
+    if as_typed {
+        headers.push("AS TYPED");
+        alignment.push(Align::Right);
+    }
+    if with_missing {
+        headers.push("MISSING");
+        alignment.push(Align::Left);
+    }
+
+    let rows: Vec<Vec<String>> = month
+        .lines
+        .iter()
+        .map(|line| {
+            let mut cells = vec![
+                line.group.clone(),
+                bare(line.planned_converted),
+                format!("{:#}", line.spent),
+                over(line),
+            ];
+            if as_typed {
+                cells.push(
+                    line.planned
+                        .map_or_else(|| RULE.to_owned(), |plan| plan.to_string()),
+                );
+            }
+            if with_missing {
+                cells.push(codes(&line.missing));
+            }
+            cells
+        })
+        .collect();
+    table(&headers, &rows, &alignment)
+}
+
+/// Print the profit series a month at a time, planned beside actual.
+///
+/// A month nobody planned shows a gap rather than a zero, which on a chart
+/// would read as a prediction of breaking even.
+pub fn print_profit(report: &ProfitReport) {
+    print!("{}", profit_table(report));
+    println!(
+        "planned {} in, {} out, {} left",
+        report.planned_income, report.planned_spend, report.planned_profit
+    );
+    println!(
+        "actual {} in, {} out, {} left",
+        report.actual_income, report.actual_spend, report.actual_profit
+    );
+    if report.converted {
+        println!("converted at the nearest stored rates");
+    }
+}
+
+fn profit_table(report: &ProfitReport) -> String {
+    let rows: Vec<Vec<String>> = report
+        .points
+        .iter()
+        .map(|point| {
+            vec![
+                point.month.to_string(),
+                point
+                    .planned
+                    .then_some(format!("{:#}", point.planned_profit))
+                    .unwrap_or_else(|| RULE.to_owned()),
+                format!("{:#}", point.actual_profit),
+            ]
+        })
+        .collect();
+    table(
+        &["MONTH", "PLANNED", "ACTUAL"],
+        &rows,
+        &[Align::Left, Align::Right, Align::Right],
+    )
+}
+
+/// Report what one reading of the rates brought back.
+pub fn print_rate_load(load: &RateLoad) {
+    println!(
+        "stored {} rate(s) over {} day(s), {} to {}, against {}",
+        load.stored, load.days, load.from, load.to, load.base
+    );
+    if load.skipped > 0 {
+        println!("{} day(s) the site had nothing for", load.skipped);
+    }
+}
+
+fn bare(money: Option<Money>) -> String {
+    money.map_or_else(|| RULE.to_owned(), |money| format!("{money:#}"))
+}
+
+fn over(line: &BudgetLine) -> String {
+    line.planned_converted.map_or_else(
+        || RULE.to_owned(),
+        |planned| {
+            let over = Money::from_minor_units(
+                line.spent.minor_units() - planned.minor_units(),
+                line.spent.currency(),
+            );
+            format!("{over:#}")
+        },
+    )
+}
+
+fn codes(currencies: &[Currency]) -> String {
+    currencies
+        .iter()
+        .map(Currency::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// Report what an import did, and warn about anything it could not use.
@@ -401,8 +541,9 @@ fn pad(cell: &str, width: usize, alignment: Align) -> String {
 
 #[cfg(test)]
 mod tests {
+    use bms_app::ProfitPoint;
     use bms_app::SummaryDimension;
-    use bms_domain::{Currency, Source, Transaction};
+    use bms_domain::{Currency, Month, Source, Transaction};
     use time::macros::datetime;
 
     use super::*;
@@ -506,6 +647,155 @@ mod tests {
         assert!(lines[2].starts_with("-----"));
         assert!(lines[3].starts_with("total"));
         assert!(lines[3].contains("-600.00"));
+    }
+
+    #[test]
+    fn a_budget_line_shows_how_far_past_the_plan_it_went() {
+        let rub = currency("RUB");
+        let month = BudgetMonth {
+            month: Month::parse("2026-03").expect("a month"),
+            currency: rub,
+            lines: vec![BudgetLine {
+                group: "Еда вне дома".to_owned(),
+                planned: Some(Money::from_minor_units(1_000_000, rub)),
+                planned_converted: Some(Money::from_minor_units(1_000_000, rub)),
+                spent: Money::from_minor_units(1_410_000, rub),
+                missing: Vec::new(),
+            }],
+            planned: Money::from_minor_units(1_000_000, rub),
+            spent: Money::from_minor_units(1_410_000, rub),
+            income: Money::from_minor_units(9_000_000, rub),
+            ungrouped: Money::from_minor_units(300_000, rub),
+            on: None,
+            converted: false,
+        };
+
+        let rendered = budget_table(&month);
+        let lines: Vec<&str> = rendered.lines().collect();
+
+        assert!(lines[0].starts_with("GROUP"));
+        assert!(
+            lines[1].contains("Еда вне дома"),
+            "a group name of several words stays one cell"
+        );
+        let figures: Vec<&str> = lines[1].split_whitespace().collect();
+        assert_eq!(
+            &figures[figures.len() - 3..],
+            &["10000.00", "14100.00", "4100.00"][..],
+            "planned, spent, and past the plan by that much"
+        );
+        assert!(
+            !rendered.contains("AS TYPED"),
+            "the plan was typed in the main currency"
+        );
+        assert!(!rendered.contains("MISSING"));
+
+        print_budget(&month, Some(Money::from_minor_units(8_000_000, rub)));
+    }
+
+    #[test]
+    fn a_plan_typed_in_another_currency_keeps_its_figure_and_gaps_are_named() {
+        let eur = currency("EUR");
+        let rub = currency("RUB");
+        let month = BudgetMonth {
+            month: Month::parse("2026-03").expect("a month"),
+            currency: eur,
+            lines: vec![
+                BudgetLine {
+                    group: "Еда вне дома".to_owned(),
+                    planned: Some(Money::from_minor_units(1_000_000, rub)),
+                    planned_converted: Some(Money::from_minor_units(10_000, eur)),
+                    spent: Money::from_minor_units(9_000, eur),
+                    missing: Vec::new(),
+                },
+                BudgetLine {
+                    group: "Дорога".to_owned(),
+                    planned: Some(Money::from_minor_units(2_000_000, rub)),
+                    planned_converted: None,
+                    spent: Money::from_minor_units(0, eur),
+                    missing: vec![currency("VND")],
+                },
+            ],
+            planned: Money::from_minor_units(10_000, eur),
+            spent: Money::from_minor_units(9_000, eur),
+            income: Money::from_minor_units(0, eur),
+            ungrouped: Money::from_minor_units(0, eur),
+            on: Some(datetime!(2026-03-31 0:00:00).date()),
+            converted: true,
+        };
+
+        let rendered = budget_table(&month);
+        assert!(rendered.contains("AS TYPED"));
+        assert!(rendered.contains("MISSING"));
+
+        let food = rendered
+            .lines()
+            .find(|line| line.starts_with("Еда"))
+            .expect("the planned line");
+        assert!(food.contains("-10.00"), "a tenth of the plan left");
+        assert!(food.contains("10000.00 RUB"), "the figure as it was typed");
+
+        let road = rendered
+            .lines()
+            .find(|line| line.starts_with("Дорога"))
+            .expect("the line no rate covers");
+        assert_eq!(
+            road.split_whitespace().collect::<Vec<_>>(),
+            ["Дорога", "-", "0.00", "-", "20000.00", "RUB", "VND"],
+            "no comparable plan, and the dong is named as missing"
+        );
+    }
+
+    #[test]
+    fn a_month_nobody_planned_leaves_a_gap_in_the_profit_series() {
+        let rub = currency("RUB");
+        let zero = Money::from_minor_units(0, rub);
+        let report = ProfitReport {
+            currency: rub,
+            points: vec![
+                ProfitPoint {
+                    month: Month::parse("2026-03").expect("a month"),
+                    planned_income: Money::from_minor_units(10_000_000, rub),
+                    planned_spend: Money::from_minor_units(6_000_000, rub),
+                    planned_profit: Money::from_minor_units(4_000_000, rub),
+                    planned: true,
+                    actual_income: Money::from_minor_units(9_000_000, rub),
+                    actual_spend: Money::from_minor_units(6_500_000, rub),
+                    actual_profit: Money::from_minor_units(2_500_000, rub),
+                },
+                ProfitPoint {
+                    month: Month::parse("2026-04").expect("a month"),
+                    planned_income: zero,
+                    planned_spend: zero,
+                    planned_profit: zero,
+                    planned: false,
+                    actual_income: zero,
+                    actual_spend: Money::from_minor_units(1_000, rub),
+                    actual_profit: Money::from_minor_units(-1_000, rub),
+                },
+            ],
+            planned_income: Money::from_minor_units(10_000_000, rub),
+            planned_spend: Money::from_minor_units(6_000_000, rub),
+            planned_profit: Money::from_minor_units(4_000_000, rub),
+            actual_income: Money::from_minor_units(9_000_000, rub),
+            actual_spend: Money::from_minor_units(6_501_000, rub),
+            actual_profit: Money::from_minor_units(2_499_000, rub),
+            converted: false,
+        };
+
+        let rendered = profit_table(&report);
+        let april = rendered
+            .lines()
+            .find(|line| line.starts_with("2026-04"))
+            .expect("the unplanned month");
+
+        assert_eq!(
+            april.split_whitespace().collect::<Vec<_>>(),
+            ["2026-04", "-", "-10.00"],
+            "a gap, not a prediction of breaking even"
+        );
+
+        print_profit(&report);
     }
 
     #[test]

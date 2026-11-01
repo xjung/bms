@@ -268,6 +268,7 @@ dependencies = [
  "calamine",
  "csv",
  "encoding_rs",
+ "parking_lot",
  "rusqlite",
  "serde_json",
  "thiserror 2.0.20",

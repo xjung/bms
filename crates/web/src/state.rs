@@ -61,4 +61,27 @@ impl AppState {
         let store = Arc::clone(&self.store);
         tokio::task::spawn_blocking(move || work(&store)).await?
     }
+
+    /// Run `work` against the store on a blocking thread, as one transaction.
+    ///
+    /// A use case that writes in several statements — releasing a row, or
+    /// re-deciding the history after a rule changes — is one decision, and
+    /// this makes it one write: everything the closure stores lands together
+    /// or not at all. Reading stays on [`Self::query`], and so does loading
+    /// rates, whose days are stored one at a time on purpose while the
+    /// requests to the rate site happen between them.
+    ///
+    /// # Errors
+    ///
+    /// Returns whatever `work` returns, [`AppError::Task`] if the thread
+    /// carrying it panicked, and [`AppError::Repository`] if the transaction
+    /// itself cannot be begun or committed.
+    pub async fn transact<T, F>(&self, work: F) -> Result<T, AppError>
+    where
+        F: FnOnce(&SqliteStore) -> Result<T, AppError> + Send + 'static,
+        T: Send + 'static,
+    {
+        let store = Arc::clone(&self.store);
+        tokio::task::spawn_blocking(move || store.transactionally(|tx| work(tx))).await?
+    }
 }
