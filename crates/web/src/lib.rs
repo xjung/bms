@@ -36,6 +36,8 @@ const INDEX: &str = include_str!("../assets/index.html");
 
 const STYLES: &str = include_str!("../assets/app.css");
 
+const ICON: &str = include_str!("../assets/bms.svg");
+
 const SCRIPTS: [(&str, &str); 12] = [
     ("main.js", include_str!("../assets/js/main.js")),
     ("i18n.js", include_str!("../assets/js/i18n.js")),
@@ -119,6 +121,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/app.css", get(styles))
+        .route("/bms.svg", get(icon))
         .route("/js/{file}", get(script))
         .route("/pico.css", get(pico))
         .route("/fonts.css", get(fonts))
@@ -187,6 +190,10 @@ async fn index() -> impl IntoResponse {
 
 async fn styles() -> impl IntoResponse {
     asset("text/css; charset=utf-8", STYLES)
+}
+
+async fn icon() -> impl IntoResponse {
+    asset("image/svg+xml", ICON)
 }
 
 async fn script(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
@@ -587,7 +594,13 @@ mod tests {
         assert!(!page.contains("//fonts.googleapis.com"), "{page}");
         assert!(!page.contains("//fonts.gstatic.com"), "{page}");
         assert!(!page.contains("//cdn.jsdelivr.net"), "{page}");
-        for reference in ["/pico.css", "/fonts.css", "/app.css", "/js/main.js"] {
+        for reference in [
+            "/pico.css",
+            "/fonts.css",
+            "/app.css",
+            "/js/main.js",
+            "/bms.svg",
+        ] {
             assert!(
                 page.contains(reference),
                 "the page must ask for {reference}"
@@ -601,6 +614,10 @@ mod tests {
 
         let (status, _) = call(router.clone(), get("/js/not-here.js")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, icon) = call(router.clone(), get("/bms.svg")).await;
+        assert_eq!(status, StatusCode::OK, "{icon}");
+        assert!(icon.contains("viewBox=\"0 0 256 256\""), "{icon}");
 
         let (status, pico) = call(router.clone(), get("/pico.css")).await;
         assert_eq!(status, StatusCode::OK);

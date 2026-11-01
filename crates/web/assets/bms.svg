@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- The page's own colours: ink for the ground, its cream for the letter,
+       and the accent for the dot that ends the wordmark `bms.` -->
+  <rect width="256" height="256" rx="56" fill="#1c1a17"/>
+  <g transform="translate(-16 0)">
+    <rect x="72" y="46" width="23" height="162" rx="11.5" fill="#ece7df"/>
+    <circle cx="124" cy="152" r="37" fill="none" stroke="#ece7df" stroke-width="23"/>
+    <circle cx="196" cy="190" r="16" fill="#f0c05a"/>
+  </g>
+</svg>
