@@ -1048,46 +1048,34 @@
         </div>
         <div class="faq">
           <details>
-            <summary data-i18n="faq.what">What does this program do?</summary>
-            <p data-i18n="faq.whatA">
-              It keeps your bank statements in one file on this computer, sorts
-              them into categories you choose, and adds them up. Nothing is sent
-              anywhere.
+            <summary data-i18n="faq.categories">
+              Categories, labels and groups
+            </summary>
+            <p data-i18n="faq.categoriesA">
+              A <strong>category</strong> is your word for a kind of
+              spending: the bank puts its own <strong>label</strong> on a
+              row, and a category is what you decide that label counts as.
+              Renaming one takes its transactions with it,
+              and renaming it to a category you already have merges the two.
+              Labels you have not decided about yet wait for review: say what
+              one counts as, and the answer is remembered, so the next
+              statement carrying it arrives decided.
+            </p>
+            <p data-i18n="faq.categoriesB">
+              A <strong>group</strong> is a few categories planned together,
+              and the only thing the Budget page plans. A category belongs to
+              one group at a time; renaming a group onto one that already
+              exists merges the two.
             </p>
           </details>
           <details>
-            <summary data-i18n="faq.in">How do transactions get in?</summary>
-            <p data-i18n="faq.inA">
-              Import a statement your bank exported, or add a row by hand for
-              what no statement carries — cash, say. Importing the same file
-              twice is safe: a transaction already stored is not stored again.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.category">What is a category?</summary>
-            <p data-i18n="faq.categoryA">
-              Your word for a kind of spending. Banks put their own labels on
-              rows; a category is what you decide those labels mean. Renaming
-              one takes its transactions with it, and renaming it to a category
-              you already have merges the two.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.rule">What is a rule?</summary>
-            <p data-i18n="faq.ruleA">
-              A rule says what one description means: every transaction with
-              that description goes to the category you chose, the ones already
-              stored and the ones imported later. Changing a category in the
-              ledger writes one.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.condition">What is a condition?</summary>
+            <summary data-i18n="faq.condition">Conditions</summary>
             <p data-i18n="faq.conditionA">
-              A rule for many operations at once: a sentence, which the rule
-              applies to every operation the sentence is true of. A ride-hailing
-              app spells every ride differently and charges a fare and a tip
-              through the same name, so
+              A <strong>condition</strong> is a rule for many operations at
+              once: a sentence, which the rule applies to every operation
+              the sentence is true of. A ride-hailing app spells every ride
+              differently and charges a fare and a tip through the same
+              name, so
               <code>description like "Uber\*.*" and amount &gt; 200000</code>
               is the fares, and
               <code>description like "Uber\*.*" and amount in (5000, 10000,
@@ -1107,6 +1095,34 @@
               is direction, either income or expense. A field an operation has
               not got matches nothing — a row with no city is neither inside nor
               outside a condition about cities.
+            </p>
+            <h3 class="faq-sub" data-i18n="faq.strict">
+              When two conditions fit
+            </h3>
+            <p data-i18n="faq.strictA">
+              The stricter one decides, so a short sentence is the fallback
+              under the long ones without being told to be. Strictness is
+              how much each comparison narrows things down: naming one value
+              is strictest, then naming a few, then a shape, then an
+              open-ended range like <code>amount &gt; 200000</code>, and
+              ruling values out with <code>!=</code> narrows least of all.
+            </p>
+            <p data-i18n="faq.strictB">
+              Comparisons joined by <em>and</em> add up, so a sentence with more
+              of them usually wins; a sentence joined by <em>or</em> counts as
+              its loosest half, because an operation only has to satisfy one
+              side. So for a payment of 210000, a rule saying
+              <code>amount in (50000, 210000)</code> beats one saying
+              <code>amount &gt; 200000</code> — the one that knows the figure is
+              the one that meant it. A rule written for one description beats
+              every condition, however strict.
+            </p>
+            <p data-i18n="faq.strictC">
+              The order you wrote the rules in makes no difference. A fallback
+              added last does not swallow the stricter rules' operations, and
+              the number each rule reports is what that one change moved, so two
+              ways round to the same set of rules can count differently on the
+              way and still end up identical.
             </p>
             <h3 class="faq-sub" data-i18n="faq.pattern">
               Writing a pattern for "like"
@@ -1206,260 +1222,20 @@
             </p>
           </details>
           <details>
-            <summary data-i18n="faq.try">Can I try a rule before saving it?</summary>
-            <p data-i18n="faq.tryA">
-              <em>Test</em>, beside <em>Save rule</em>, shows what saving
-              would do without doing any of it. Nothing is written: no rule,
-              no category, no transaction touched. A sentence that does not
-              read is refused there, naming the word it stopped at, which is
-              the same refusal saving would give.
-            </p>
-            <p data-i18n="faq.tryB">
-              It reports two numbers, and the gap between them is the point.
-              A rule can be true of a hundred rows and move three, because a
-              stricter rule's rows stay that rule's, a row changed by hand
-              answers to nobody, and a row already in the category has
-              nowhere to go. Those rows are still listed, greyed, saying
-              <em>stays as it is</em> — so "my rule catches nothing" and "my
-              rule is right but something else got there first" do not look
-              alike. The number it promises is the number saving reports.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.strict">
-              What if two conditions both fit?
-            </summary>
-            <p data-i18n="faq.strictA">
-              The stricter one decides, so a short sentence is the fallback
-              under the long ones without being told to be. Strictness is how
-              much each comparison narrows things down: naming one value is
-              strictest, then naming a few, then a shape, then an open-ended
-              range like <code>amount &gt; 200000</code>, and ruling values out
-              with <code>!=</code> narrows least of all.
-            </p>
-            <p data-i18n="faq.strictB">
-              Comparisons joined by <em>and</em> add up, so a sentence with more
-              of them usually wins; a sentence joined by <em>or</em> counts as
-              its loosest half, because an operation only has to satisfy one
-              side. So for a payment of 210000, a rule saying
-              <code>amount in (50000, 210000)</code> beats one saying
-              <code>amount &gt; 200000</code> — the one that knows the figure is
-              the one that meant it. A rule written for one description beats
-              every condition, however strict.
-            </p>
-            <p data-i18n="faq.strictC">
-              The order you wrote the rules in makes no difference. A fallback
-              added last does not swallow the stricter rules' operations, and
-              the number each rule reports is what that one change moved, so two
-              ways round to the same set of rules can count differently on the
-              way and still end up identical.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.many">Why did changing one row change many?</summary>
-            <p data-i18n="faq.manyA">
-              Because a category belongs to a merchant, not to a row. When one
-              row really is different — the same friend, money returned once and
-              paid for a service the next time — choose <em>for this row
-              only</em> in the editor. No rule touches it again.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.waiting">What are labels waiting for review?</summary>
-            <p data-i18n="faq.waitingA">
-              Labels the banks put on rows that you have not decided about yet.
-              Click one to put it in the rename box above, and say what it
-              counts as; the answer is remembered, so the next statement
-              carrying that label arrives decided.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.frozen">Why can't I change a row from a statement?</summary>
-            <p data-i18n="faq.frozenA">
-              It is the bank's record of what happened. If it were changed,
-              importing that statement again would not recognise it and would
-              add the original back as a second row. Its category you can always
-              change; a row you added by hand can be corrected or removed
-              outright.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.transfers">How do I keep transfers out of a report?</summary>
-            <p data-i18n="faq.transfersA">
-              Put the category, or a word from the description, under
-              <em>Leave out</em>. That is what keeps a report about spending
-              from being a report about money moved between your own accounts.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.filters">Are my filters remembered?</summary>
-            <p data-i18n="faq.filtersA">
-              Yes, in this browser, so the page opens where you left it. Reset
-              clears them. They apply to the ledger and the report alike.
-            </p>
-            <p data-i18n="faq.filtersB">
-              <em>Group</em> is the one filter that does not ask about
-              anything written on the row: it asks whether the row's category
-              is in one of the groups you picked, so one chip stands for every
-              category in the group. A row whose category is in no group is
-              left out of it, the way an uncategorised row is left out by a
-              category filter.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.currencies">Why is there a figure per currency?</summary>
-            <p data-i18n="faq.currenciesA">
-              Because each one is exact. Adding them needs a rate, and a rate
-              is a fact about a day that this program only knows if you have
-              loaded it. So the per-currency figures are the record, and the
-              one total beside them is an estimate, marked with
-              <code>≈</code>.
-            </p>
-            <p data-i18n="faq.currenciesB">
-              To get that total, choose a currency in Settings and press
-              <em>Load rates</em>. The figure is converted at the rates of the
-              last day of the period you are looking at; if no rates were
-              loaded for that day, the nearest day that was is used and its
-              date appears in brackets beside the heading. A currency no rate
-              covers is named under the figure rather than quietly left out of
-              it.
-            </p>
-            <p data-i18n="faq.currenciesC">
-              The same rates build the one table at the foot of every report,
-              <em>All of it in</em> your main currency. It is the report again
-              with each row's currencies added together, which is the one
-              thing the exact tables cannot do — a category bought in euros
-              and in dong is two rows there, and nothing can rank them against
-              each other. It is derived, so it is fenced off: its own dashed
-              border, a <code>≈</code> on every figure, and any row short of a
-              currency saying so beside its name. The exact tables above it
-              never change.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.budget">How does the budget work?</summary>
+            <summary data-i18n="faq.budget">Budget</summary>
             <p data-i18n="faq.budgetA">
-              A plan is made on a <em>group</em>, never on a single category.
-              Nobody budgets cafés and restaurants and deliveries apart; they
-              budget eating out. Put the categories together under Categories
-              &rarr; Groups, then pick a month here and plan what each group
-              should cost. You need not plan every group — one you leave out
-              simply has no line to stay under — and whatever belongs to no
-              group at all is totalled on its own, because money going
-              somewhere you never meant to plan for is worth seeing.
-            </p>
-            <p data-i18n="faq.budgetC">
-              What a group cost is its spending less whatever came back:
-              10 000 on dinners and 1 000 returned by a friend is 9 000. A
-              group that took in more than it spent costs less than nothing,
-              and its figure is negative — so a plan may be negative too, for
-              a group you expect to be <em>paid</em> through. Its bar then
-              turns green when you are paid more than you planned on, and red
-              when you are paid less. Categories that are only noise to a plan
-              — a transfer between your own accounts, say — go in
-              <em>Leave out</em>, which is kept in the database beside the
-              main currency rather than in this browser.
+              The <strong>budget</strong> is a plan set on a <em>group</em>
+              of categories, never on a single one: put the categories
+              together under Categories &rarr; Groups first, then pick a
+              month and plan what each group should cost. You need not plan
+              every group, and whatever belongs to no group at all is
+              totalled on its own.
             </p>
             <p data-i18n="faq.budgetB">
-              A plan is kept in the currency you typed it in. Changing the
-              main currency in Settings converts nothing and loses nothing:
-              last March still says what you decided last March, and the
-              Budget page converts it to compare, marking the figure with
-              <code>≈</code> as the report does. Comparing against spending in
-              another currency needs rates loaded, and the page says which
-              day's it used.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.profit">How is profit worked out?</summary>
-            <p data-i18n="faq.profitA">
-              What came in, less what went out, month by month. Type what you
-              expect a month to bring in beside its plan, and name the groups
-              money actually <em>arrives</em> through in Settings — a salary,
-              a client, a flatmate's half of the rent. Those groups are the
-              income side; every other group is the spending side.
-            </p>
-            <p data-i18n="faq.profitD">
-              Naming a group as income also takes it out of the budget
-              itself: it stops being a row in the month's table, a plan on it
-              counts for nothing, and what it brought in shows as
-              <em>Came in</em> instead. A group money arrives through is not
-              a thing to budget a cost for.
-            </p>
-            <p data-i18n="faq.profitB">
-              The split matters more than it looks. A group's figure here is
-              already spending less income, so a salary group costs less than
-              nothing; counting it as income <em>and</em> as spending would
-              add it once and subtract it again as a negative, and the profit
-              would come out half as much again as it is — a wrong number
-              that looks perfectly reasonable. So a group is on one side of
-              the subtraction or the other, never both.
-            </p>
-            <p data-i18n="faq.profitC">
-              A month you planned nothing for is a gap in the planned line,
-              not a dot at zero: nobody predicted breaking even, they simply
-              did not predict. What happened that month is drawn either way.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.group">What is a group?</summary>
-            <p data-i18n="faq.groupA">
-              A few categories planned together, and the only thing the Budget
-              page plans. A category belongs to one group at a time, which is
-              why the form offers only the categories that are in no group
-              yet; to move one, take it off its group with the &times; beside
-              it and pick it again. Renaming a group onto one that already
-              exists merges the two — the categories join, and what was
-              planned for each month is added together, because the spending
-              is being added together too.
-            </p>
-            <p data-i18n="faq.groupB">
-              Groups live under Categories because what belongs with what is a
-              question about categories. Renaming or merging a category on
-              that page keeps it in its group; forgetting one takes it out.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.rates">What does Load rates read?</summary>
-            <p data-i18n="faq.ratesA">
-              One reading a week across the period you give it, and one more
-              on that period's last day, which is the day a report of it
-              converts at. A month is five readings and a year is fifty-three
-              — reading every day would be hundreds of requests to a free
-              service for a figure that is an estimate either way, and between
-              two readings a report is only a few days off its own date.
-            </p>
-            <p data-i18n="faq.ratesB">
-              Only the currencies you tick are kept, so a day is two or three
-              rates rather than the two hundred the site publishes. Reading a
-              period twice is safe: a day read again is corrected, not stored
-              twice. A day the site has nothing for — one still in the future,
-              say — is counted and passed over.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.online">Does anything leave my computer?</summary>
-            <p data-i18n="faq.onlineA">
-              Only when you press <em>Load rates</em>, and then only a currency
-              code and a date. That is the one request bms makes to the
-              internet; it asks before making it and names the site. Nothing is
-              on a timer, no amount or description is ever sent, and the rest
-              of the program never opens a connection at all.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.backup">What does Backup DB do?</summary>
-            <p data-i18n="faq.backupA">
-              Writes a copy of the whole database beside it, named for the
-              minute it was taken. It never overwrites an existing copy.
-            </p>
-          </details>
-          <details>
-            <summary data-i18n="faq.export">What does Export give me?</summary>
-            <p data-i18n="faq.exportA">
-              The rows the current filters select, as a CSV a spreadsheet
-              opens — semicolons between columns, so a comma-decimal locale
-              reads it without being argued with.
+              What a group cost is its spending less whatever came back:
+              10 000 on dinners and 1 000 returned by a friend is 9 000.
+              Categories that are only noise to a plan — a transfer between
+              your own accounts, say — go in <em>Leave out</em>.
             </p>
           </details>
         </div>
