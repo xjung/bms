@@ -2,7 +2,7 @@ import { $, element, fill, hideFloating, moneyCell, showFloating } from "./dom.j
 import { t } from "./i18n.js";
 import { api, guard, say, send } from "./server.js";
 import { state } from "./state.js";
-import { filterQuery } from "./fields.js";
+import { choiceField, filterQuery } from "./fields.js";
 import { LOADERS, refreshMeta } from "./main.js";
 
 /* ---------- the category of a row ---------- */
@@ -110,6 +110,7 @@ function saveCategory(pin) {
 }
 
 function initEditor() {
+  choiceField("editor-input", "known-categories");
   const form = $("category-editor");
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -245,6 +246,10 @@ const named = (row) => ({
 });
 
 function initEntry() {
+  choiceField("entry-source", "known-sources");
+  choiceField("entry-currency", "known-currencies");
+  choiceField("entry-category", "known-categories");
+
   $("backup").addEventListener("click", () =>
     guard(async () => {
       const written = await send("/api/backup", {});

@@ -1,8 +1,8 @@
-import { $, element, emptyRow, fill, moneyCell, offerOptions } from "./dom.js";
+import { $, element, emptyRow, fill, moneyCell } from "./dom.js";
 import { t } from "./i18n.js";
 import { api, guard, say, send } from "./server.js";
 import { fields } from "./state.js";
-import { chip, pickerField } from "./fields.js";
+import { chip, choiceField, offerOptions, pickerField } from "./fields.js";
 import { refreshMeta } from "./main.js";
 
 /* ---------- groups of categories ---------- */
@@ -86,6 +86,7 @@ async function loadGroups() {
 
 function initGroups() {
   fields.groupCategories = pickerField("group-categories", "groups.pick", "Кафе, Рестораны…", () => {});
+  choiceField("group-name", "known-groups");
 
   $("group-form").addEventListener("submit", (event) => {
     event.preventDefault();

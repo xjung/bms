@@ -1,11 +1,20 @@
 /* ---------- bms — the page ---------- */
-import { $, element, hideFloating, offerOptions } from "./dom.js";
+import { $, element, hideFloating } from "./dom.js";
 import { t, translate } from "./i18n.js";
 import { initTheme } from "./theme.js";
 import { api, guard, say, send } from "./server.js";
 import { fields, picked, state } from "./state.js";
 import { PERIOD_FIELDS, isoDay, period, setPeriod } from "./period.js";
-import { applyFilters, filterQuery, forgetFilters, initFilters, loadFilters, pickerField } from "./fields.js";
+import {
+  applyFilters,
+  choiceField,
+  filterQuery,
+  forgetFilters,
+  initFilters,
+  loadFilters,
+  offerOptions,
+  pickerField,
+} from "./fields.js";
 import { initEditor, initEntry, loadTransactions } from "./ledger.js";
 import { loadReport } from "./report.js";
 import { initBudget, loadBudget } from "./budget.js";
@@ -54,6 +63,13 @@ function importReport(report) {
 }
 
 function initImportExport() {
+  choiceField("import-source", "import-source").offer([
+    { value: "sample", label: "BankT — .csv" },
+    { value: "demo", label: "BankA-Bank — .csv" },
+    { value: "bank-s", label: "Банкбанк — .xlsx" },
+    { value: "demo-bank", label: "BankB — .xlsx" },
+  ]);
+
   $("download").addEventListener("click", () => {
     window.location.href = `/api/transactions.csv?${filterQuery()}`;
     say(t("said.exporting", "exporting the rows these filters select"));
@@ -189,6 +205,7 @@ function initRates() {
 function initSettings() {
   const dialog = $("settings-dialog");
   fields.incomeGroups = pickerField("income-groups", "none", "none", () => {});
+  choiceField("settings-currency", "known-currencies");
   $("open-settings").addEventListener("click", () => dialog.showModal());
   $("settings-close").addEventListener("click", () => dialog.close());
   $("settings-form").addEventListener("submit", (event) => {
@@ -220,14 +237,18 @@ function initSettings() {
 
 /* ---------- views ---------- */
 
-/* ---------- the two halves of the categories view ---------- */
+/* ---------- panels inside a view ---------- */
 
-function showPanel(panel) {
-  state.panel = panel;
-  for (const tab of document.querySelectorAll("[data-panel]")) {
+const PANELS = {
+  categories: ["vocabulary", "rules", "groups"],
+  report: ["summary", "profit"],
+};
+
+function showPanel(view, panel) {
+  for (const tab of document.querySelectorAll(`#view-${view} [data-panel]`)) {
     tab.setAttribute("aria-pressed", String(tab.dataset.panel === panel));
   }
-  for (const name of ["vocabulary", "rules", "groups"]) {
+  for (const name of PANELS[view]) {
     $(`panel-${name}`).hidden = name !== panel;
   }
 }
@@ -291,6 +312,9 @@ async function refreshMeta() {
 }
 
 function initForms() {
+  choiceField("rename-from", "known-categories");
+  choiceField("rule-category", "known-categories");
+
   $("filters").addEventListener("submit", (event) => {
     event.preventDefault();
     applyFilters();
@@ -327,7 +351,9 @@ function initForms() {
   }
 
   for (const tab of document.querySelectorAll("[data-panel]")) {
-    tab.addEventListener("click", () => showPanel(tab.dataset.panel));
+    tab.addEventListener("click", () =>
+      showPanel(tab.closest(".view").id.replace("view-", ""), tab.dataset.panel),
+    );
   }
 
   $("rule-form").addEventListener("submit", (event) => {
@@ -399,8 +425,12 @@ function renamingSaid(answer) {
 function opened() {
   const view = location.hash.slice(1);
   if (view === "rules") {
-    showPanel("rules");
+    showPanel("categories", "rules");
     return "categories";
+  }
+  if (view === "profit") {
+    showPanel("report", "profit");
+    return "report";
   }
   return Object.hasOwn(LOADERS, view) ? view : "transactions";
 }

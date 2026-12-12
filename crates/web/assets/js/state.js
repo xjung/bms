@@ -1,7 +1,6 @@
 const state = {
   view: "transactions",
   groupBy: "category",
-  panel: "vocabulary",
   mainCurrency: null,
   rateSite: "",
 };

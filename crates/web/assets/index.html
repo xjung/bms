@@ -122,13 +122,18 @@
               are counted in, at the rates you load; leave empty for neither
             </small>
           </label>
-          <input
-            type="text"
-            id="settings-currency"
-            list="known-currencies"
-            autocomplete="off"
-            placeholder="EUR"
-          />
+          <div class="picker">
+            <input
+              type="text"
+              id="settings-currency"
+              autocomplete="off"
+              placeholder="EUR"
+              role="combobox"
+              aria-expanded="false"
+              aria-controls="options-settings-currency"
+            />
+            <ul class="options" id="options-settings-currency" role="listbox" hidden></ul>
+          </div>
         </div>
         <div class="field">
           <label for="pick-income-groups">
@@ -168,12 +173,19 @@
         </p>
         <div class="field">
           <label for="import-source" data-i18n="import.bank">Bank</label>
-          <select id="import-source" required>
-            <option value="sample">BankT — .csv</option>
-            <option value="demo">BankA-Bank — .csv</option>
-            <option value="bank-s">Банкбанк — .xlsx</option>
-            <option value="demo-bank">BankB — .xlsx</option>
-          </select>
+          <div class="picker">
+            <input
+              type="text"
+              id="import-source"
+              value="sample"
+              required
+              autocomplete="off"
+              role="combobox"
+              aria-expanded="false"
+              aria-controls="options-import-source"
+            />
+            <ul class="options" id="options-import-source" role="listbox" hidden></ul>
+          </div>
         </div>
         <div class="field">
           <label for="import-files" data-i18n="import.files">Statement files</label>
@@ -209,14 +221,19 @@
           </div>
           <div class="field">
             <label for="entry-source" data-i18n="entry.bank">Bank</label>
-            <input
-              type="text"
-              id="entry-source"
-              required
-              list="known-sources"
-              autocomplete="off"
-              placeholder="наличные"
-            />
+            <div class="picker">
+              <input
+                type="text"
+                id="entry-source"
+                required
+                autocomplete="off"
+                placeholder="наличные"
+                role="combobox"
+                aria-expanded="false"
+                aria-controls="options-entry-source"
+              />
+              <ul class="options" id="options-entry-source" role="listbox" hidden></ul>
+            </div>
           </div>
           <fieldset class="field segment-field">
             <legend data-i18n="entry.direction">Direction</legend>
@@ -244,23 +261,33 @@
           </div>
           <div class="field">
             <label for="entry-currency" data-i18n="entry.currency">Currency</label>
-            <input
-              type="text"
-              id="entry-currency"
-              required
-              list="known-currencies"
-              autocomplete="off"
-              placeholder="EUR"
-            />
+            <div class="picker">
+              <input
+                type="text"
+                id="entry-currency"
+                required
+                autocomplete="off"
+                placeholder="EUR"
+                role="combobox"
+                aria-expanded="false"
+                aria-controls="options-entry-currency"
+              />
+              <ul class="options" id="options-entry-currency" role="listbox" hidden></ul>
+            </div>
           </div>
           <div class="field">
             <label for="entry-category" data-i18n="column.category">Category</label>
-            <input
-              type="text"
-              id="entry-category"
-              list="known-categories"
-              autocomplete="off"
-            />
+            <div class="picker">
+              <input
+                type="text"
+                id="entry-category"
+                autocomplete="off"
+                role="combobox"
+                aria-expanded="false"
+                aria-controls="options-entry-category"
+              />
+              <ul class="options" id="options-entry-category" role="listbox" hidden></ul>
+            </div>
           </div>
           <div class="field field--wide">
             <label for="entry-description" data-i18n="column.description">Description</label>
@@ -451,6 +478,29 @@
             <button
               type="button"
               class="chip"
+              data-panel="summary"
+              aria-pressed="true"
+              data-i18n="report.summary"
+            >
+              Summary
+            </button>
+            <button
+              type="button"
+              class="chip"
+              data-panel="profit"
+              aria-pressed="false"
+              data-i18n="profit.title"
+            >
+              Profit
+            </button>
+          </div>
+        </div>
+
+        <div id="panel-summary" class="panel">
+          <div class="group-by">
+            <button
+              type="button"
+              class="chip"
               data-group="category"
               aria-pressed="true"
               data-i18n="report.byCategory"
@@ -485,44 +535,12 @@
               by bank
             </button>
           </div>
-        </div>
-        <div id="report-totals" class="totals"></div>
-        <div class="scroller">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col" id="report-dimension" data-i18n="column.category">Category</th>
-                <th scope="col" class="right" data-i18n="column.income">Income</th>
-                <th scope="col" class="right" data-i18n="column.expense">Expense</th>
-                <th scope="col" class="right" data-i18n="column.net">Net</th>
-                <th scope="col" class="right" data-i18n="column.count">Count</th>
-                <th scope="col" class="share" data-i18n="column.share">Share of spending</th>
-              </tr>
-            </thead>
-            <tbody id="report-body"></tbody>
-          </table>
-        </div>
-
-        <section id="report-converted" class="converted" hidden aria-labelledby="converted-head">
-          <div class="view-head view-head--section">
-            <h2 class="section" id="converted-head">
-              <span data-i18n="report.converted">All of it in</span>
-              <span id="converted-currency" class="code"></span>
-              <small id="converted-on" class="muted"></small>
-            </h2>
-          </div>
-          <p class="note" data-i18n="report.convertedNote">
-            Every row above converted at the rates you loaded, the currencies
-            of a row added together. Approximate, and the only figures here
-            that no bank ever said.
-          </p>
+          <div id="report-totals" class="totals"></div>
           <div class="scroller">
             <table>
               <thead>
                 <tr>
-                  <th scope="col" id="converted-dimension" data-i18n="column.category">
-                    Category
-                  </th>
+                  <th scope="col" id="report-dimension" data-i18n="column.category">Category</th>
                   <th scope="col" class="right" data-i18n="column.income">Income</th>
                   <th scope="col" class="right" data-i18n="column.expense">Expense</th>
                   <th scope="col" class="right" data-i18n="column.net">Net</th>
@@ -530,10 +548,82 @@
                   <th scope="col" class="share" data-i18n="column.share">Share of spending</th>
                 </tr>
               </thead>
-              <tbody id="converted-body"></tbody>
+              <tbody id="report-body"></tbody>
             </table>
           </div>
-        </section>
+
+          <section
+            id="report-converted"
+            class="converted"
+            hidden
+            aria-labelledby="converted-head"
+          >
+            <div class="view-head view-head--section">
+              <h2 class="section" id="converted-head">
+                <span data-i18n="report.converted">All of it in</span>
+                <span id="converted-currency" class="code"></span>
+                <small id="converted-on" class="muted"></small>
+              </h2>
+            </div>
+            <p class="note" data-i18n="report.convertedNote">
+              Every row above converted at the rates you loaded, the currencies
+              of a row added together. Approximate, and the only figures here
+              that no bank ever said.
+            </p>
+            <div class="scroller">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col" id="converted-dimension" data-i18n="column.category">
+                      Category
+                    </th>
+                    <th scope="col" class="right" data-i18n="column.income">Income</th>
+                    <th scope="col" class="right" data-i18n="column.expense">Expense</th>
+                    <th scope="col" class="right" data-i18n="column.net">Net</th>
+                    <th scope="col" class="right" data-i18n="column.count">Count</th>
+                    <th scope="col" class="share" data-i18n="column.share">Share of spending</th>
+                  </tr>
+                </thead>
+                <tbody id="converted-body"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <div id="panel-profit" class="panel" hidden>
+          <div class="view-head view-head--section">
+            <h2 class="section" id="profit-head" data-i18n="profit.title">Profit</h2>
+          </div>
+          <div id="profit-empty" class="empty-note" hidden data-i18n="budget.noCurrency">
+            Choose a main currency in Settings first: a budget is planned in one.
+          </div>
+          <div id="profit-body">
+            <p class="note" id="profit-note" data-i18n="profit.note">
+              What came in less what went out, over the chosen period. Income is
+              whatever the groups named in Settings brought in; everything else
+              counts as spending.
+            </p>
+            <div id="profit-nothing" class="empty-note" hidden data-i18n="profit.noGroups">
+              Name the groups money arrives through in Settings, and this
+              chart can tell income from spending.
+            </div>
+            <div class="totals" id="profit-totals"></div>
+            <div class="chart-box">
+              <svg
+                id="profit-chart"
+                class="chart"
+                role="img"
+                aria-labelledby="profit-head"
+              ></svg>
+              <ul class="chart-key">
+                <li><span class="key-dot key-dot--planned"></span
+                  ><span data-i18n="profit.planned">planned</span></li>
+                <li><span class="key-dot key-dot--actual"></span
+                  ><span data-i18n="profit.actual">actual</span></li>
+              </ul>
+            </div>
+          </div>
+        </div>
       </section>
 
       <section id="view-budget" class="view" hidden aria-label="Budget">
@@ -601,14 +691,19 @@
           <form id="budget-form" class="inline-form">
             <div class="field">
               <label for="budget-group" data-i18n="groups.group">Group</label>
-              <input
-                type="text"
-                id="budget-group"
-                required
-                list="known-groups"
-                autocomplete="off"
-                placeholder="Еда вне дома"
-              />
+              <div class="picker">
+                <input
+                  type="text"
+                  id="budget-group"
+                  required
+                  autocomplete="off"
+                  placeholder="Еда вне дома"
+                  role="combobox"
+                  aria-expanded="false"
+                  aria-controls="options-budget-group"
+                />
+                <ul class="options" id="options-budget-group" role="listbox" hidden></ul>
+              </div>
             </div>
             <div class="field">
               <label for="budget-amount">
@@ -646,56 +741,6 @@
               <tbody id="budget-body"></tbody>
             </table>
           </div>
-
-          <section id="budget-profit" aria-labelledby="profit-head">
-            <div class="view-head view-head--section">
-              <h2 class="section" id="profit-head" data-i18n="profit.title">Profit</h2>
-              <div class="group-by">
-                <button type="button" class="chip" data-span="1" aria-pressed="false">
-                  1&nbsp;<span data-i18n="profit.month">month</span>
-                </button>
-                <button type="button" class="chip" data-span="3" aria-pressed="false">
-                  3&nbsp;<span data-i18n="profit.months">months</span>
-                </button>
-                <button type="button" class="chip" data-span="6" aria-pressed="false">
-                  6&nbsp;<span data-i18n="profit.months">months</span>
-                </button>
-                <button type="button" class="chip" data-span="9" aria-pressed="false">
-                  9&nbsp;<span data-i18n="profit.months">months</span>
-                </button>
-                <button type="button" class="chip" data-span="12" aria-pressed="true">
-                  12&nbsp;<span data-i18n="profit.months">months</span>
-                </button>
-                <button type="button" class="chip" data-span="24" aria-pressed="false">
-                  24&nbsp;<span data-i18n="profit.months">months</span>
-                </button>
-              </div>
-            </div>
-            <p class="note" id="profit-note" data-i18n="profit.note">
-              What came in less what went out, starting at the month above.
-              Income is whatever the groups named in Settings brought in;
-              everything else counts as spending.
-            </p>
-            <div id="profit-nothing" class="empty-note" hidden data-i18n="profit.noGroups">
-              Name the groups money arrives through in Settings, and this
-              chart can tell income from spending.
-            </div>
-            <div class="totals" id="profit-totals"></div>
-            <div class="chart-box">
-              <svg
-                id="profit-chart"
-                class="chart"
-                role="img"
-                aria-labelledby="profit-head"
-              ></svg>
-              <ul class="chart-key">
-                <li><span class="key-dot key-dot--planned"></span
-                  ><span data-i18n="profit.planned">planned</span></li>
-                <li><span class="key-dot key-dot--actual"></span
-                  ><span data-i18n="profit.actual">actual</span></li>
-              </ul>
-            </div>
-          </section>
         </div>
       </section>
 
@@ -741,13 +786,19 @@
           <form id="rename-form" class="inline-form">
             <div class="field">
               <label for="rename-from" data-i18n="categories.from">Category or label</label>
-              <input
-                type="text"
-                id="rename-from"
-                required
-                list="known-categories"
-                placeholder="Супермаркеты"
-              />
+              <div class="picker">
+                <input
+                  type="text"
+                  id="rename-from"
+                  required
+                  autocomplete="off"
+                  placeholder="Супермаркеты"
+                  role="combobox"
+                  aria-expanded="false"
+                  aria-controls="options-rename-from"
+                />
+                <ul class="options" id="options-rename-from" role="listbox" hidden></ul>
+              </div>
             </div>
             <div class="field">
               <label for="rename-to" data-i18n="categories.to">Becomes</label>
@@ -813,13 +864,19 @@
             </div>
             <div class="field">
               <label for="rule-category" data-i18n="column.category">Category</label>
-              <input
-                type="text"
-                id="rule-category"
-                required
-                list="known-categories"
-                placeholder="Такси"
-              />
+              <div class="picker">
+                <input
+                  type="text"
+                  id="rule-category"
+                  required
+                  autocomplete="off"
+                  placeholder="Такси"
+                  role="combobox"
+                  aria-expanded="false"
+                  aria-controls="options-rule-category"
+                />
+                <ul class="options" id="options-rule-category" role="listbox" hidden></ul>
+              </div>
             </div>
             <div class="field field--check">
               <label for="rule-condition">
@@ -926,14 +983,19 @@
             </div>
             <div class="field">
               <label for="group-name" data-i18n="groups.group">Group</label>
-              <input
-                type="text"
-                id="group-name"
-                required
-                list="known-groups"
-                autocomplete="off"
-                placeholder="Еда вне дома"
-              />
+              <div class="picker">
+                <input
+                  type="text"
+                  id="group-name"
+                  required
+                  autocomplete="off"
+                  placeholder="Еда вне дома"
+                  role="combobox"
+                  aria-expanded="false"
+                  aria-controls="options-group-name"
+                />
+                <ul class="options" id="options-group-name" role="listbox" hidden></ul>
+              </div>
             </div>
             <div class="field field--actions">
               <button type="submit" data-i18n="groups.save">Put it in</button>
@@ -1392,13 +1454,18 @@
 
     <form id="category-editor" class="editor-pop" popover="auto" aria-label="Category">
       <p class="editor-row"><span id="editor-description"></span></p>
-      <input
-        type="text"
-        id="editor-input"
-        list="known-categories"
-        autocomplete="off"
-        spellcheck="false"
-      />
+      <div class="picker">
+        <input
+          type="text"
+          id="editor-input"
+          autocomplete="off"
+          spellcheck="false"
+          role="combobox"
+          aria-expanded="false"
+          aria-controls="options-editor-input"
+        />
+        <ul class="options" id="options-editor-input" role="listbox" hidden></ul>
+      </div>
       <div class="editor-actions">
         <button type="submit" id="editor-merchant" class="link"></button>
         <button type="button" id="editor-only" class="link"></button>
@@ -1408,10 +1475,6 @@
     </form>
 
     <p id="status" class="status" role="status" aria-live="polite"></p>
-    <datalist id="known-categories"></datalist>
-    <datalist id="known-sources"></datalist>
-    <datalist id="known-currencies"></datalist>
-    <datalist id="known-groups"></datalist>
     <script type="module" src="/js/main.js"></script>
   </body>
 </html>

@@ -371,6 +371,10 @@ h2.section {
   margin-bottom: 0.7rem;
 }
 
+.panel > .group-by {
+  margin-bottom: 0.9rem;
+}
+
 .note {
   font-size: 0.85rem;
   line-height: 1.55;
@@ -1099,10 +1103,6 @@ button.tag:focus-visible {
 
 /* ---------- the profit chart ---------- */
 
-#budget-profit {
-  margin-top: 2.5rem;
-}
-
 .chart-box {
   margin-top: 0.5rem;
   padding: 0.75rem 0.5rem 0.25rem;
@@ -1359,12 +1359,12 @@ td.share {
   pointer-events: none;
 }
 
+/* Fixed, not absolute: a floating window or dialog clips its overflow, and a
+   list pinned inside its frame shows only the rows that fit.  A fixed list
+   escapes that clipping — and `placeOptions` puts it under its input. */
 .options {
-  position: absolute;
+  position: fixed;
   z-index: 30;
-  top: calc(100% + 0.2rem);
-  left: 0;
-  right: 0;
   max-height: 14rem;
   overflow-y: auto;
   margin: 0;

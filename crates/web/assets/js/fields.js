@@ -1,4 +1,4 @@
-import { $, element } from "./dom.js";
+import { $, element, placeOptions } from "./dom.js";
 import { t } from "./i18n.js";
 import { guard, say } from "./server.js";
 import { fields, picked, state } from "./state.js";
@@ -215,6 +215,7 @@ function pickerField(
       }),
     );
     list.hidden = false;
+    placeOptions(list, box);
     box.setAttribute("aria-expanded", "true");
   };
 
@@ -326,9 +327,144 @@ function pickerField(
       close();
     }
   });
+  const follow = () => {
+    if (!list.hidden) {
+      placeOptions(list, box);
+    }
+  };
+  window.addEventListener("scroll", follow, true);
+  window.addEventListener("resize", follow);
 
   field.render();
   return field;
+}
+
+/* ---------- a field that takes one value from a list ---------- */
+
+const choices = {};
+
+const valueOf = (option) => (typeof option === "string" ? option : option.value);
+const labelOf = (option) => (typeof option === "string" ? option : option.label);
+
+function choiceField(id, list) {
+  const box = $(id);
+  const drop = $(`options-${id}`);
+  const field = { options: [], shown: [], active: -1 };
+
+  const left = (everything) => {
+    if (everything) {
+      return field.options;
+    }
+    const typed = box.value.trim().toLowerCase();
+    return field.options.filter((option) =>
+      `${labelOf(option)} ${valueOf(option)}`.toLowerCase().includes(typed),
+    );
+  };
+
+  const close = () => {
+    drop.hidden = true;
+    box.setAttribute("aria-expanded", "false");
+    field.shown = [];
+    field.active = -1;
+  };
+
+  const paint = () => {
+    drop.replaceChildren(
+      ...field.shown.map((option, at) => {
+        const item = element("li", at === field.active ? "is-active" : null, labelOf(option));
+        item.setAttribute("role", "option");
+        item.setAttribute("aria-selected", String(at === field.active));
+        item.addEventListener("pointerdown", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          box.value = valueOf(option);
+          close();
+        });
+        return item;
+      }),
+    );
+  };
+
+  const show = (everything = false) => {
+    field.shown = left(everything);
+    if (!field.shown.length) {
+      close();
+      return;
+    }
+    paint();
+    drop.hidden = false;
+    placeOptions(drop, box);
+    box.setAttribute("aria-expanded", "true");
+  };
+
+  field.offer = (options) => {
+    field.options = options;
+    if (!drop.hidden) {
+      show();
+    }
+  };
+
+  box.addEventListener("focus", () => show(true));
+  box.addEventListener("pointerdown", () => {
+    if (drop.hidden) {
+      setTimeout(() => show(true), 0);
+    } else {
+      close();
+    }
+  });
+  box.addEventListener("input", () => {
+    field.active = -1;
+    show();
+  });
+  box.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (drop.hidden) {
+        show(true);
+      }
+      if (!field.shown.length) {
+        return;
+      }
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      field.active = (field.active + step + field.shown.length) % field.shown.length;
+      paint();
+      return;
+    }
+    if (event.key === "Enter") {
+      if (drop.hidden || field.active < 0) {
+        close();
+        return;
+      }
+      event.preventDefault();
+      box.value = valueOf(field.shown[field.active]);
+      close();
+      return;
+    }
+    if (event.key === "Escape") {
+      close();
+    }
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!drop.hidden && !drop.contains(event.target) && event.target !== box) {
+      close();
+    }
+  });
+  const follow = () => {
+    if (!drop.hidden) {
+      placeOptions(drop, box);
+    }
+  };
+  window.addEventListener("scroll", follow, true);
+  window.addEventListener("resize", follow);
+
+  (choices[list] ??= []).push(field);
+  return field;
+}
+
+function offerOptions(id, values) {
+  for (const field of choices[id] || []) {
+    field.offer(values);
+  }
 }
 
 function initFilters() {
@@ -343,4 +479,14 @@ function initFilters() {
   }
 }
 
-export { filterQuery, applyFilters, forgetFilters, loadFilters, chip, pickerField, initFilters };
+export {
+  filterQuery,
+  applyFilters,
+  forgetFilters,
+  loadFilters,
+  chip,
+  pickerField,
+  choiceField,
+  offerOptions,
+  initFilters,
+};

@@ -17,6 +17,16 @@ function moneyCell(money, colour = true) {
   return cell;
 }
 
+function money(minor) {
+  const sign = minor < 0 ? "-" : "";
+  const whole = String(Math.trunc(Math.abs(minor) / 100)).replace(
+    /\B(?=(\d{3})+(?!\d))/g,
+    " ",
+  );
+  const cents = String(Math.abs(minor) % 100).padStart(2, "0");
+  return `${sign}${whole}.${cents}`;
+}
+
 const POPOVER = typeof HTMLElement.prototype.showPopover === "function";
 
 function place(form, spot) {
@@ -37,6 +47,24 @@ function place(form, spot) {
     margin,
     Math.min(spot.left, window.innerWidth - size.width - margin),
   )}px`;
+}
+
+/* A fixed-position list escapes the clipping of the window or dialog its
+   input sits in, but nothing anchors it to that input any more — so it is
+   pinned there by hand, under the input where it fits and above it where
+   it does not, never taller than the room it has. */
+function placeOptions(list, box) {
+  const margin = 8;
+  const gap = 6;
+  const spot = box.getBoundingClientRect();
+  const below = window.innerHeight - spot.bottom - margin;
+  const above = spot.top - margin;
+  const downward = below >= above;
+  list.style.left = `${spot.left}px`;
+  list.style.width = `${spot.width}px`;
+  list.style.top = downward ? `${spot.bottom + gap}px` : "";
+  list.style.bottom = downward ? "" : `${window.innerHeight - spot.top + gap}px`;
+  list.style.maxHeight = `${Math.max(downward ? below : above, margin)}px`;
 }
 
 const dismissals = new WeakMap();
@@ -100,8 +128,4 @@ function fill(body, rows, columns, message, render) {
   body.append(fragment);
 }
 
-function offerOptions(id, values) {
-  $(id).replaceChildren(...values.map((value) => new Option(value, value)));
-}
-
-export { $, element, moneyCell, emptyRow, fill, offerOptions, showFloating, hideFloating };
+export { $, element, money, moneyCell, emptyRow, fill, showFloating, hideFloating, placeOptions };
