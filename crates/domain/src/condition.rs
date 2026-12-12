@@ -786,6 +786,9 @@ fn number(field: Field, value: &str) -> Result<i64, ConditionError> {
 
 #[cfg(test)]
 mod tests {
+    fn source(label: &str) -> Source {
+        Source::new(label).expect("a labelled test source")
+    }
     use time::macros::datetime;
 
     use super::*;
@@ -796,7 +799,7 @@ mod tests {
         let vnd = Currency::new("VND").expect("valid code");
         let eur = Currency::new("EUR").expect("valid code");
         Transaction::builder(
-            Source::demo(),
+            source("demo"),
             datetime!(2026-09-11 9:30:00),
             Money::from_minor_units(-1565, eur),
             "Uber* TRIP-3355",
@@ -834,7 +837,7 @@ mod tests {
     fn the_examples_from_the_request_do_what_they_say() {
         let ride = ride();
         let tip = Transaction::builder(
-            Source::demo(),
+            source("demo"),
             datetime!(2026-09-11 9:31:00),
             Money::from_minor_units(-17, Currency::new("EUR").expect("valid code")),
             "Uber* TRIP-3355",
@@ -893,7 +896,7 @@ mod tests {
     #[test]
     fn a_field_the_transaction_has_not_got_matches_nothing() {
         let bare = Transaction::builder(
-            Source::sample(),
+            source("sample"),
             datetime!(2026-09-11 9:30:00),
             Money::from_minor_units(-100, Currency::new("RUB").expect("valid code")),
             "Рынок",
@@ -973,7 +976,7 @@ mod tests {
     #[test]
     fn a_quoted_value_may_hold_the_quote_that_ends_it() {
         let shop = Transaction::builder(
-            Source::sample(),
+            source("sample"),
             datetime!(2026-09-11 9:30:00),
             Money::from_minor_units(-100, Currency::new("RUB").expect("valid code")),
             r#"Кафе "Пушкин""#,
@@ -987,7 +990,7 @@ mod tests {
 
     fn like(pattern: &str, description: &str) -> bool {
         let row = Transaction::builder(
-            Source::sample(),
+            source("sample"),
             datetime!(2026-09-11 9:30:00),
             Money::from_minor_units(-100, Currency::new("RUB").expect("valid code")),
             description,

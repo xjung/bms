@@ -2,15 +2,18 @@
 
 use std::path::{Path, PathBuf};
 
-use bms_domain::Source;
 use rayon::prelude::*;
 use thiserror::Error;
 
 use crate::categorize::{CategorizationError, CategorizeTransactions, CategoryOutcome};
 use crate::ports::{
-    ParseError, ParsedStatement, ProgressReporter, ReaderError, RepositoryError, SaveOutcome,
-    SkippedRecord, StatementParser, StatementReader, TransactionRepository,
+    ImportPlan, ParseError, ParsedStatement, ProgressReporter, ReaderError, RepositoryError,
+    SaveOutcome, SkippedRecord, StatementParser, StatementReader, TransactionRepository,
 };
+
+/// Settings key holding the sources an import may record rows under, one per
+/// line, chosen in the Settings dialog.
+pub const SOURCES: &str = "sources";
 
 /// Why a single statement file could not be imported.
 #[derive(Debug, Error)]
@@ -26,9 +29,9 @@ pub enum StatementError {
 /// Why an import could not run at all.
 #[derive(Debug, Error)]
 pub enum ImportError {
-    /// No statement parser is registered for the requested bank.
-    #[error("no parser registered for source `{0}`")]
-    MissingParser(Source),
+    /// The plan cannot import anything: a mandatory field is unmatched.
+    #[error("{0}")]
+    InvalidMapping(String),
     /// The request listed no files.
     #[error("no statement files were given")]
     NoInput,
@@ -97,41 +100,6 @@ impl ImportReport {
     }
 }
 
-/// The statement parsers available to an import, one per bank.
-///
-/// Registered at wiring time by the driving adapter, which is the only place
-/// that knows the concrete parser types.
-#[derive(Default)]
-pub struct ParserRegistry {
-    parsers: Vec<Box<dyn StatementParser>>,
-}
-
-impl ParserRegistry {
-    /// An empty registry.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Register `parser`, replacing any parser for the same source.
-    #[must_use]
-    pub fn with(mut self, parser: Box<dyn StatementParser>) -> Self {
-        let source = parser.source();
-        self.parsers.retain(|existing| existing.source() != source);
-        self.parsers.push(parser);
-        self
-    }
-
-    /// The parser for `source`, if one is registered.
-    #[must_use]
-    pub fn get(&self, source: &Source) -> Option<&dyn StatementParser> {
-        self.parsers
-            .iter()
-            .find(|parser| &parser.source() == source)
-            .map(Box::as_ref)
-    }
-}
-
 /// Import statement files into the transaction store.
 ///
 /// Files are read and parsed in parallel ([`rayon`]) because parsing is CPU
@@ -139,7 +107,7 @@ impl ParserRegistry {
 /// the whole run is one storage transaction.
 pub struct ImportStatements<'a> {
     reader: &'a dyn StatementReader,
-    parsers: &'a ParserRegistry,
+    parser: &'a dyn StatementParser,
     repository: &'a dyn TransactionRepository,
     progress: &'a dyn ProgressReporter,
     categories: Option<&'a CategorizeTransactions<'a>>,
@@ -150,13 +118,13 @@ impl<'a> ImportStatements<'a> {
     #[must_use]
     pub fn new(
         reader: &'a dyn StatementReader,
-        parsers: &'a ParserRegistry,
+        parser: &'a dyn StatementParser,
         repository: &'a dyn TransactionRepository,
         progress: &'a dyn ProgressReporter,
     ) -> Self {
         Self {
             reader,
-            parsers,
+            parser,
             repository,
             progress,
             categories: None,
@@ -166,14 +134,14 @@ impl<'a> ImportStatements<'a> {
     /// Categorise parsed transactions before storing them.
     ///
     /// Without this, categories are whatever the statements themselves
-    /// carried, which for BankA-Bank exports is nothing.
+    /// carried, which for many exports is nothing.
     #[must_use]
     pub const fn with_categories(mut self, categories: &'a CategorizeTransactions<'a>) -> Self {
         self.categories = Some(categories);
         self
     }
 
-    /// Import every file in `paths` as a statement of `source`.
+    /// Import every file in `paths` under the mapping `plan` describes.
     ///
     /// A file that cannot be read or parsed does not abort the run: its error
     /// is recorded in the returned [`ImportReport`] and the remaining files are
@@ -181,29 +149,30 @@ impl<'a> ImportStatements<'a> {
     ///
     /// # Arguments
     ///
-    /// * `source` - the bank whose parser should be used
+    /// * `plan` - which file column or constant fills each universal field
     /// * `paths` - statement files to import
     ///
     /// # Errors
     ///
-    /// Returns [`ImportError::NoInput`] for an empty `paths`,
-    /// [`ImportError::MissingParser`] if no parser handles `source`, and
-    /// [`ImportError::Repository`] if storing the batch fails.
-    pub fn execute(&self, source: Source, paths: &[PathBuf]) -> Result<ImportReport, ImportError> {
+    /// Returns [`ImportError::InvalidMapping`] when the plan leaves a
+    /// mandatory field unmatched, [`ImportError::NoInput`] for an empty
+    /// `paths`, and [`ImportError::Repository`] if storing the batch fails.
+    pub fn execute(
+        &self,
+        plan: &ImportPlan,
+        paths: &[PathBuf],
+    ) -> Result<ImportReport, ImportError> {
         if paths.is_empty() {
             return Err(ImportError::NoInput);
         }
-        let parser = self
-            .parsers
-            .get(&source)
-            .ok_or_else(|| ImportError::MissingParser(source.clone()))?;
+        plan.validate().map_err(ImportError::InvalidMapping)?;
 
         self.progress
-            .start(paths.len() as u64, &format!("parsing {source} statements"));
+            .start(paths.len() as u64, "parsing statements");
         let parsed: Vec<(PathBuf, Result<ParsedStatement, StatementError>)> = paths
             .par_iter()
             .map(|path| {
-                let outcome = self.load(parser, path);
+                let outcome = self.load(plan, path);
                 self.progress.advance(&path.display().to_string());
                 (path.clone(), outcome)
             })
@@ -255,23 +224,26 @@ impl<'a> ImportStatements<'a> {
         })
     }
 
-    fn load(
-        &self,
-        parser: &dyn StatementParser,
-        path: &Path,
-    ) -> Result<ParsedStatement, StatementError> {
+    fn load(&self, plan: &ImportPlan, path: &Path) -> Result<ParsedStatement, StatementError> {
         let bytes = self.reader.read(path)?;
-        Ok(parser.parse(&bytes)?)
+        Ok(self.parser.parse(plan, &bytes)?)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use bms_domain::{Currency, Money, Transaction};
+    fn source(label: &str) -> Source {
+        Source::new(label).expect("a labelled test source")
+    }
+    use std::collections::HashMap;
+
+    use bms_domain::{Currency, Money, Source, Transaction};
     use time::macros::datetime;
 
     use super::*;
-    use crate::ports::{ParsedStatement, SilentProgress, TransactionQuery};
+    use crate::ports::{
+        Binding, Field, ImportPlan, ParsedStatement, SilentProgress, TransactionQuery,
+    };
     use crate::testing::FakeTransactionRepository;
 
     struct StubReader(Vec<(PathBuf, Vec<u8>)>);
@@ -292,11 +264,7 @@ mod tests {
     struct StubParser(Source);
 
     impl StatementParser for StubParser {
-        fn source(&self) -> Source {
-            self.0.clone()
-        }
-
-        fn parse(&self, bytes: &[u8]) -> Result<ParsedStatement, ParseError> {
+        fn parse(&self, plan: &ImportPlan, bytes: &[u8]) -> Result<ParsedStatement, ParseError> {
             if bytes.first() == Some(&b'!') {
                 return Err(ParseError::Empty);
             }
@@ -305,7 +273,7 @@ mod tests {
                 .iter()
                 .map(|byte| {
                     Transaction::builder(
-                        self.0.clone(),
+                        plan.source().cloned().unwrap_or_else(|| self.0.clone()),
                         datetime!(2026-07-18 9:52:26),
                         Money::from_minor_units(i64::from(*byte), currency),
                         format!("row {byte}"),
@@ -320,8 +288,14 @@ mod tests {
         }
     }
 
-    fn registry() -> ParserRegistry {
-        ParserRegistry::new().with(Box::new(StubParser(Source::sample())))
+    fn plan() -> ImportPlan {
+        ImportPlan::new(
+            Some(source("sample")),
+            HashMap::from([
+                (Field::Amount, Binding::Column("sum".to_owned())),
+                (Field::OccurredAt, Binding::Column("date".to_owned())),
+            ]),
+        )
     }
 
     #[test]
@@ -331,14 +305,11 @@ mod tests {
             (PathBuf::from("b.csv"), b"c".to_vec()),
         ]);
         let repository = FakeTransactionRepository::new();
-        let parsers = registry();
-        let import = ImportStatements::new(&reader, &parsers, &repository, &SilentProgress);
+        let parser = StubParser(source("sample"));
+        let import = ImportStatements::new(&reader, &parser, &repository, &SilentProgress);
 
         let report = import
-            .execute(
-                Source::sample(),
-                &[PathBuf::from("a.csv"), PathBuf::from("b.csv")],
-            )
+            .execute(&plan(), &[PathBuf::from("a.csv"), PathBuf::from("b.csv")])
             .expect("stubs succeed");
 
         assert_eq!(report.inserted, 3);
@@ -353,14 +324,14 @@ mod tests {
     fn re_importing_reports_duplicates() {
         let reader = StubReader(vec![(PathBuf::from("a.csv"), b"ab".to_vec())]);
         let repository = FakeTransactionRepository::new();
-        let parsers = registry();
-        let import = ImportStatements::new(&reader, &parsers, &repository, &SilentProgress);
+        let parser = StubParser(source("sample"));
+        let import = ImportStatements::new(&reader, &parser, &repository, &SilentProgress);
 
         let first = import
-            .execute(Source::sample(), &[PathBuf::from("a.csv")])
+            .execute(&plan(), &[PathBuf::from("a.csv")])
             .expect("first run");
         let second = import
-            .execute(Source::sample(), &[PathBuf::from("a.csv")])
+            .execute(&plan(), &[PathBuf::from("a.csv")])
             .expect("second run");
 
         assert_eq!((first.inserted, first.duplicates), (2, 0));
@@ -374,12 +345,12 @@ mod tests {
             (PathBuf::from("bad.csv"), b"!".to_vec()),
         ]);
         let repository = FakeTransactionRepository::new();
-        let parsers = registry();
-        let import = ImportStatements::new(&reader, &parsers, &repository, &SilentProgress);
+        let parser = StubParser(source("sample"));
+        let import = ImportStatements::new(&reader, &parser, &repository, &SilentProgress);
 
         let report = import
             .execute(
-                Source::sample(),
+                &plan(),
                 &[
                     PathBuf::from("good.csv"),
                     PathBuf::from("bad.csv"),
@@ -398,19 +369,20 @@ mod tests {
     }
 
     #[test]
-    fn rejects_empty_input_and_unknown_sources() {
+    fn rejects_empty_input_and_unmatched_plans() {
         let reader = StubReader(Vec::new());
         let repository = FakeTransactionRepository::new();
-        let parsers = registry();
-        let import = ImportStatements::new(&reader, &parsers, &repository, &SilentProgress);
+        let parser = StubParser(source("sample"));
+        let import = ImportStatements::new(&reader, &parser, &repository, &SilentProgress);
 
         assert!(matches!(
-            import.execute(Source::sample(), &[]),
+            import.execute(&plan(), &[]),
             Err(ImportError::NoInput)
         ));
+        let unmatched = ImportPlan::new(Some(source("demo")), HashMap::new());
         assert!(matches!(
-            import.execute(Source::demo(), &[PathBuf::from("a.txt")]),
-            Err(ImportError::MissingParser(source)) if source == Source::demo()
+            import.execute(&unmatched, &[PathBuf::from("a.txt")]),
+            Err(ImportError::InvalidMapping(_))
         ));
     }
 
@@ -428,12 +400,12 @@ mod tests {
         ]);
         let vocabulary = FakeVocabulary::default();
         let categorize = CategorizeTransactions::new(&rules, &vocabulary);
-        let parsers = registry();
-        let import = ImportStatements::new(&reader, &parsers, &repository, &SilentProgress)
+        let parser = StubParser(source("sample"));
+        let import = ImportStatements::new(&reader, &parser, &repository, &SilentProgress)
             .with_categories(&categorize);
 
         let report = import
-            .execute(Source::sample(), &[PathBuf::from("a.csv")])
+            .execute(&plan(), &[PathBuf::from("a.csv")])
             .expect("stubs succeed");
 
         let categories = report.categories.expect("the categoriser ran");

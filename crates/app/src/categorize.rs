@@ -701,7 +701,7 @@ mod tests {
         let vnd = Currency::new("VND").expect("VND is a valid code");
         let eur = Currency::new("EUR").expect("EUR is a valid code");
         Transaction::builder(
-            Source::demo(),
+            Source::new("demo").expect("a labelled source"),
             occurred_at,
             Money::from_minor_units(-minor / 3000, eur),
             "Uber* TRIP-4821",
@@ -1210,7 +1210,7 @@ mod tests {
 
     fn spent(description: &str, minor: i64, category: Option<&str>) -> Transaction {
         Transaction::builder(
-            Source::sample(),
+            Source::new("sample").expect("a labelled source"),
             datetime!(2026-09-11 12:04:50),
             Money::from_minor_units(-minor, Currency::new("VND").expect("valid code")),
             description,

@@ -1,5 +1,5 @@
-//! Text handling shared by both statement parsers: decoding and the date
-//! format Russian and Belarusian banks print.
+//! Text handling shared by the statement parser: decoding and the date
+//! formats statements print.
 
 use std::borrow::Cow;
 
@@ -16,6 +16,9 @@ const STATEMENT_DATE: &[time::format_description::BorrowedFormatItem<'static>] =
 const STATEMENT_DATE_SLASHED: &[time::format_description::BorrowedFormatItem<'static>] =
     format_description!("[day]/[month]/[year]");
 
+const ISO_DATE: &[time::format_description::BorrowedFormatItem<'static>] =
+    format_description!("[year]-[month]-[day]");
+
 const STATEMENT_TIME: &[time::format_description::BorrowedFormatItem<'static>] =
     format_description!("[hour]:[minute]:[second]");
 
@@ -24,7 +27,7 @@ const STATEMENT_TIME_SHORT: &[time::format_description::BorrowedFormatItem<'stat
 
 /// A timestamp field that does not look like a statement timestamp.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("`{0}` is not a `DD.MM.YYYY HH:MM:SS` timestamp")]
+#[error("`{0}` is not a statement timestamp")]
 pub struct DateTimeError(String);
 
 /// Decode statement bytes into text.
@@ -52,8 +55,10 @@ pub fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, ParseError> {
 /// Parse a statement timestamp such as `08.09.2026 12:50:11`.
 ///
 /// The day may be separated by dots or by slashes — the banks here do one or
-/// the other and all of them put the day first. The time part may be omitted,
-/// in which case midnight is assumed, and may lack seconds.
+/// the other and all of them put the day first — or written the way this
+/// program itself stores time, `YYYY-MM-DD`, which is what a file already in
+/// the universal format carries. The time part may be omitted, in which case
+/// midnight is assumed, and may lack seconds.
 ///
 /// # Errors
 ///
@@ -64,7 +69,7 @@ pub fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, ParseError> {
 /// ```
 /// use bms_adapters::text::parse_datetime;
 /// assert_eq!(parse_datetime("30.06.2026 09:21:45")?.to_string(), "2026-06-30 9:21:45.0");
-/// assert_eq!(parse_datetime("21/09/2026 15:33:23")?.to_string(), "2026-08-21 15:33:23.0");
+/// assert_eq!(parse_datetime("2026-08-21 15:33:23")?.to_string(), "2026-08-21 15:33:23.0");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn parse_datetime(text: &str) -> Result<PrimitiveDateTime, DateTimeError> {
@@ -77,6 +82,7 @@ pub fn parse_datetime(text: &str) -> Result<PrimitiveDateTime, DateTimeError> {
 
     let date = Date::parse(date_text, STATEMENT_DATE)
         .or_else(|_| Date::parse(date_text, STATEMENT_DATE_SLASHED))
+        .or_else(|_| Date::parse(date_text, ISO_DATE))
         .map_err(|_| error())?;
     let time = if time_text.is_empty() {
         Time::MIDNIGHT
@@ -143,9 +149,25 @@ mod tests {
     }
 
     #[test]
+    fn parses_the_timestamps_the_universal_format_carries() {
+        assert_eq!(
+            parse_datetime("2026-08-21 15:33:23"),
+            Ok(datetime!(2026-08-21 15:33:23))
+        );
+        assert_eq!(
+            parse_datetime("2026-08-21 15:33"),
+            Ok(datetime!(2026-08-21 15:33:00))
+        );
+        assert_eq!(
+            parse_datetime("2026-08-21"),
+            Ok(datetime!(2026-08-21 0:00:00))
+        );
+    }
+
+    #[test]
     fn rejects_non_timestamps() {
         assert!(parse_datetime("").is_err());
-        assert!(parse_datetime("2026-09-08 12:50:11").is_err());
         assert!(parse_datetime("08.09.2026 25:40:11").is_err());
+        assert!(parse_datetime("2026-13-08").is_err());
     }
 }

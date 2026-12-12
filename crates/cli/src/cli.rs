@@ -167,12 +167,13 @@ pub enum RulesCommand {
 /// Arguments of `bms import`.
 #[derive(Debug, Args)]
 pub struct ImportArgs {
-    /// Bank that produced the files: `sample`, `demo`, `bank-s` or `demo-bank`.
-    #[arg(short, long, value_name = "BANK", value_parser = parse_source)]
-    pub source: Source,
+    /// Source to record the rows under, e.g. `sample`; without it the files'
+    /// own `source` column decides each row.
+    #[arg(short, long, value_name = "SOURCE", value_parser = parse_source)]
+    pub source: Option<Source>,
 
-    /// Statement files: `.csv` for BankT and BankA-Bank, `.xlsx` for BankS
-    /// and BankB.
+    /// Statement files in the universal CSV format: one written by a
+    /// converting script, or exported and re-saved with the universal headers.
     #[arg(required = true, value_name = "FILE")]
     pub files: Vec<PathBuf>,
 }
@@ -439,7 +440,10 @@ mod tests {
 
         assert_eq!(query.from, Some(datetime!(2026-07-01 0:00:00)));
         assert_eq!(query.to, Some(datetime!(2026-07-31 23:59:59)));
-        assert_eq!(query.sources, vec![Source::demo()]);
+        assert_eq!(
+            query.sources,
+            vec![Source::new("demo").expect("a labelled source")]
+        );
         assert_eq!(query.categories, vec!["Супермаркеты".to_owned()]);
         assert_eq!(
             query
@@ -532,16 +536,24 @@ mod tests {
     }
 
     #[test]
-    fn import_requires_a_source_and_at_least_one_file() {
+    fn import_takes_files_and_maybe_a_source() {
         assert!(Cli::try_parse_from(["bms", "import", "--source", "sample"]).is_err());
-        assert!(Cli::try_parse_from(["bms", "import", "statement.csv"]).is_err());
         let cli = Cli::try_parse_from(["bms", "import", "-s", "sample", "a.csv", "b.csv"])
             .expect("arguments are valid");
         let Command::Import(args) = cli.command else {
             panic!("expected the import command")
         };
         assert_eq!(args.files.len(), 2);
-        assert_eq!(args.source, Source::sample());
+        assert_eq!(
+            args.source,
+            Some(Source::new("sample").expect("a labelled source"))
+        );
+
+        let cli = Cli::try_parse_from(["bms", "import", "universal.csv"]).expect("valid");
+        let Command::Import(args) = cli.command else {
+            panic!("expected the import command")
+        };
+        assert_eq!(args.source, None, "the file's own source column decides");
     }
 
     #[test]

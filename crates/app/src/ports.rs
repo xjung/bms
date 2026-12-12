@@ -5,7 +5,9 @@
 //! a progress bar) and consumed by the use cases. The application never names
 //! a concrete adapter, which is what keeps the hexagon closed.
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::str::FromStr;
 
 use bms_domain::{
     Budget, Category, CategoryAlias, CategoryGroup, CategoryRule, Currency, ExchangeRate,
@@ -107,17 +109,229 @@ pub trait StatementReader: Send + Sync {
     fn read(&self, path: &Path) -> Result<Vec<u8>, ReaderError>;
 }
 
-/// Bank specific statement parser; one implementation per bank format.
-pub trait StatementParser: Send + Sync {
-    /// The bank this parser understands.
-    fn source(&self) -> Source;
+/// One field of the universal statement format.
+///
+/// The storage-backed fields spell the same as the columns of the universal
+/// CSV format itself, so a file already in that format needs no matching.
+/// `Status` stores nothing: matching it asks the parser to drop rows the bank
+/// has not settled yet, which is a fact about the row, not a column of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Field {
+    /// When the operation was performed; mandatory.
+    OccurredAt,
+    /// When the operation was booked, when reported separately.
+    BookedAt,
+    /// Where the line came from; mandatory, chosen or matched.
+    Source,
+    /// Account name.
+    Account,
+    /// Masked card number.
+    Card,
+    /// Merchant or counterparty text.
+    Description,
+    /// The bank's own name for the kind of operation.
+    OperationType,
+    /// Category label as the statement spells it.
+    Category,
+    /// Signed amount in the account's currency; mandatory.
+    Amount,
+    /// The currency of [`Field::Amount`].
+    Currency,
+    /// Signed amount in the operation's currency, when it differs.
+    OriginalAmount,
+    /// The currency of [`Field::OriginalAmount`].
+    OriginalCurrency,
+    /// Where the operation happened.
+    City,
+    /// Merchant category code.
+    Mcc,
+    /// A settlement status; rows that are not settled are skipped.
+    Status,
+}
 
+impl Field {
+    /// Every field, in the order the matching table shows them.
+    pub const ALL: [Self; 15] = [
+        Self::OccurredAt,
+        Self::BookedAt,
+        Self::Source,
+        Self::Account,
+        Self::Card,
+        Self::Description,
+        Self::OperationType,
+        Self::Category,
+        Self::Amount,
+        Self::Currency,
+        Self::OriginalAmount,
+        Self::OriginalCurrency,
+        Self::City,
+        Self::Mcc,
+        Self::Status,
+    ];
+
+    /// The column name this field has in the universal format itself.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::OccurredAt => "occurred_at",
+            Self::BookedAt => "booked_at",
+            Self::Source => "source",
+            Self::Account => "account",
+            Self::Card => "card",
+            Self::Description => "description",
+            Self::OperationType => "operation_type",
+            Self::Category => "category",
+            Self::Amount => "amount",
+            Self::Currency => "currency",
+            Self::OriginalAmount => "original_amount",
+            Self::OriginalCurrency => "original_currency",
+            Self::City => "city",
+            Self::Mcc => "mcc",
+            Self::Status => "status",
+        }
+    }
+}
+
+impl FromStr for Field {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|field| field.as_str() == value.trim())
+            .ok_or_else(|| format!("`{value}` is not a field of the universal format"))
+    }
+}
+
+/// Where one field's value comes from: a column of the imported file, or a
+/// constant filled into every row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Binding {
+    /// The file column with this header, matched ignoring case and spacing.
+    Column(String),
+    /// The same value in every row.
+    Constant(String),
+}
+
+impl Binding {
+    /// The column header, if this binding names one.
+    #[must_use]
+    pub fn as_column(&self) -> Option<&str> {
+        match self {
+            Self::Column(header) => Some(header),
+            Self::Constant(_) => None,
+        }
+    }
+
+    /// The constant's text, if this binding is one.
+    #[must_use]
+    pub fn as_constant(&self) -> Option<&str> {
+        match self {
+            Self::Constant(value) => Some(value),
+            Self::Column(_) => None,
+        }
+    }
+}
+
+/// How one import maps a file onto the universal format: which file column (or
+/// constant) fills each field, and the source every row is recorded under when
+/// one was chosen outright.
+#[derive(Debug, Clone, Default)]
+pub struct ImportPlan {
+    source: Option<Source>,
+    bindings: HashMap<Field, Binding>,
+}
+
+impl ImportPlan {
+    /// A plan from a run-wide source and the given field bindings.
+    #[must_use]
+    pub fn new(source: Option<Source>, bindings: HashMap<Field, Binding>) -> Self {
+        Self { source, bindings }
+    }
+
+    /// The plan a file already in the universal format needs: every field read
+    /// from the column that spells its own name.
+    #[must_use]
+    pub fn identity() -> Self {
+        Self::new(
+            None,
+            Field::ALL
+                .into_iter()
+                .map(|field| (field, Binding::Column(field.as_str().to_owned())))
+                .collect(),
+        )
+    }
+
+    /// The same plan, recording every row under `source` instead of the file's
+    /// own `source` column.
+    #[must_use]
+    pub fn with_source(self, source: Source) -> Self {
+        Self {
+            source: Some(source),
+            ..self
+        }
+    }
+
+    /// The source every row is recorded under, when one was chosen.
+    #[must_use]
+    pub fn source(&self) -> Option<&Source> {
+        self.source.as_ref()
+    }
+
+    /// The binding for `field`, if the plan names one.
+    #[must_use]
+    pub fn binding(&self, field: Field) -> Option<&Binding> {
+        self.bindings.get(&field)
+    }
+
+    /// The file column `field` is read from, if it is read from one.
+    #[must_use]
+    pub fn column(&self, field: Field) -> Option<&str> {
+        self.bindings.get(&field).and_then(Binding::as_column)
+    }
+
+    /// The constant filled into `field`, if there is one.
+    #[must_use]
+    pub fn constant(&self, field: Field) -> Option<&str> {
+        self.bindings.get(&field).and_then(Binding::as_constant)
+    }
+
+    /// Whether the plan can import anything.
+    ///
+    /// Amounts and timestamps are facts about single rows, so they cannot be
+    /// constants; and a source must come from somewhere, or every row would
+    /// arrive unnamed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message meant for the person who built the plan.
+    pub fn validate(&self) -> Result<(), String> {
+        for field in [Field::Amount, Field::OccurredAt] {
+            if self.column(field).is_none() {
+                return Err(format!(
+                    "the `{}` field must be matched to a file column",
+                    field.as_str()
+                ));
+            }
+        }
+        if self.source.is_none() && self.column(Field::Source).is_none() {
+            return Err(
+                "a source must be chosen, or the file's own `source` column matched".to_owned(),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Parser for the universal statement format: one format for every bank, with
+/// the file's own columns mapped onto it by an [`ImportPlan`].
+pub trait StatementParser: Send + Sync {
     /// Turn raw statement bytes into domain transactions.
     ///
     /// # Errors
     ///
     /// Returns [`ParseError`] when the statement as a whole cannot be read.
-    fn parse(&self, bytes: &[u8]) -> Result<ParsedStatement, ParseError>;
+    fn parse(&self, plan: &ImportPlan, bytes: &[u8]) -> Result<ParsedStatement, ParseError>;
 }
 
 /// Outcome of storing a batch of transactions.
@@ -828,7 +1042,82 @@ impl ProgressReporter for SilentProgress {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
+
+    #[test]
+    fn an_identity_plan_reads_every_field_from_its_own_column() {
+        let plan = ImportPlan::identity();
+
+        for field in Field::ALL {
+            assert_eq!(plan.column(field), Some(field.as_str()));
+        }
+        assert!(
+            plan.validate().is_ok(),
+            "the source column decides each row"
+        );
+    }
+
+    #[test]
+    fn a_plan_without_amount_or_occurred_at_is_refused() {
+        let plan = ImportPlan::new(
+            Some(Source::new("sample").expect("a labelled source")),
+            HashMap::new(),
+        );
+        assert_eq!(
+            plan.validate(),
+            Err("the `amount` field must be matched to a file column".to_owned())
+        );
+
+        let with_amount = ImportPlan::new(
+            Some(Source::new("sample").expect("a labelled source")),
+            HashMap::from([(Field::Amount, Binding::Column("Summa".to_owned()))]),
+        );
+        assert_eq!(
+            with_amount.validate(),
+            Err("the `occurred_at` field must be matched to a file column".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_plan_with_no_source_at_all_is_refused() {
+        let plan = ImportPlan::new(
+            None,
+            HashMap::from([
+                (Field::Amount, Binding::Column("sum".to_owned())),
+                (Field::OccurredAt, Binding::Column("date".to_owned())),
+            ]),
+        );
+        assert_eq!(
+            plan.validate(),
+            Err("a source must be chosen, or the file's own `source` column matched".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_constant_cannot_stand_in_for_the_mandatory_fields() {
+        let plan = ImportPlan::new(
+            Some(Source::new("sample").expect("a labelled source")),
+            HashMap::from([
+                (Field::Amount, Binding::Constant("5.00".to_owned())),
+                (Field::OccurredAt, Binding::Column("date".to_owned())),
+            ]),
+        );
+        assert_eq!(
+            plan.validate(),
+            Err("the `amount` field must be matched to a file column".to_owned())
+        );
+    }
+
+    #[test]
+    fn fields_parse_from_their_column_names() {
+        assert_eq!(
+            " original_amount ".parse::<Field>(),
+            Ok(Field::OriginalAmount)
+        );
+        assert!("sum".parse::<Field>().is_err());
+    }
 
     #[test]
     fn skipped_records_collapse_whitespace_and_truncate() {

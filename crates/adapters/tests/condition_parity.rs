@@ -51,8 +51,8 @@ fn generated(seed: u64, count: u64) -> Vec<Transaction> {
         .map(|k| {
             let description = DESCRIPTIONS[random.below(DESCRIPTIONS.len() as u64) as usize];
             let source = match random.below(3) {
-                0 => Source::sample(),
-                1 => Source::demo(),
+                0 => Source::new("sample").expect("a labelled source"),
+                1 => Source::new("demo").expect("a labelled source"),
                 _ => Source::new("наличные").expect("a filled name"),
             };
             let code = CURRENCIES[random.below(CURRENCIES.len() as u64) as usize];

@@ -21,7 +21,7 @@ pub use self::backup::backup;
 pub use self::budget::{budget, copy_budget, set_budget, set_budget_exclude, set_budget_income};
 pub use self::categories::{categories, remove_category, rename_category};
 pub use self::groups::{groups, rename_group, set_group};
-pub use self::import::import;
+pub use self::import::{import, preview};
 pub use self::meta::{meta, set_settings};
 pub use self::profit::budget_profit;
 pub use self::rates::load_rates;

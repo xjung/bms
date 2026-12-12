@@ -11,6 +11,10 @@ use bms_domain::{
 use time::PrimitiveDateTime;
 use time::macros::{date, datetime};
 
+fn source(label: &str) -> Source {
+    Source::new(label).expect("a labelled test source")
+}
+
 fn currency(code: &str) -> Currency {
     Currency::new(code).expect("fixture currency is valid")
 }
@@ -22,7 +26,7 @@ fn transaction(
     category: &str,
 ) -> Transaction {
     Transaction::builder(
-        Source::sample(),
+        source("sample"),
         occurred_at,
         Money::from_minor_units(minor_units, currency(code)),
         format!("row {minor_units} {category}"),
@@ -49,7 +53,7 @@ fn described(
     category: Option<&str>,
 ) -> Transaction {
     Transaction::builder(
-        Source::demo(),
+        source("demo"),
         occurred_at,
         Money::from_minor_units(-2000, currency("EUR")),
         description,
@@ -75,7 +79,7 @@ fn populated() -> SqliteStore {
             "Супермаркеты",
         ),
         Transaction::builder(
-            Source::demo(),
+            source("demo"),
             datetime!(2026-08-15 10:00:00),
             Money::from_minor_units(-2000, currency("EUR")),
             "MARKETPAY*FRESH",
@@ -96,7 +100,7 @@ fn populated() -> SqliteStore {
 fn stores_and_restores_every_field() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
     let original = Transaction::builder(
-        Source::demo(),
+        source("demo"),
         datetime!(2026-07-19 10:15:00),
         Money::from_minor_units(-2000, currency("EUR")),
         "MARKETPAY*FRESH",
@@ -174,7 +178,7 @@ fn filters_by_period_source_kind_and_analytics() {
 
     let demo = repository
         .list(&TransactionQuery {
-            sources: vec![Source::demo()],
+            sources: vec![source("demo")],
             ..TransactionQuery::default()
         })
         .expect("listing works");
@@ -537,7 +541,7 @@ fn summarises_by_month_and_source() {
 fn labels_uncategorised_transactions() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
     let bare = Transaction::builder(
-        Source::sample(),
+        source("sample"),
         datetime!(2026-07-05 10:00:00),
         Money::from_minor_units(-100, currency("RUB")),
         "no category",
@@ -1023,7 +1027,7 @@ fn recategorizing_by_condition_matches_inside_the_database() {
 fn a_condition_sees_every_field_of_a_stored_row() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
     let ride = Transaction::builder(
-        Source::demo(),
+        source("demo"),
         datetime!(2026-09-11 9:30:00),
         Money::from_minor_units(-1565, currency("EUR")),
         "Uber* TRIP-3355",
@@ -1032,7 +1036,7 @@ fn a_condition_sees_every_field_of_a_stored_row() {
     .mcc(Some(Mcc::parse("4121").expect("valid code")))
     .build();
     let tip = Transaction::builder(
-        Source::demo(),
+        source("demo"),
         datetime!(2026-09-11 9:31:00),
         Money::from_minor_units(-17, currency("EUR")),
         "Uber* TRIP-3355",
@@ -1041,7 +1045,7 @@ fn a_condition_sees_every_field_of_a_stored_row() {
     .mcc(Some(Mcc::parse("4121").expect("valid code")))
     .build();
     let wages = Transaction::builder(
-        Source::sample(),
+        source("sample"),
         datetime!(2026-09-12 0:00:00),
         Money::from_minor_units(300_000, currency("RUB")),
         "Зарплата",
@@ -1103,7 +1107,7 @@ fn a_condition_sees_every_field_of_a_stored_row() {
 
 fn uber_payment(occurred_at: PrimitiveDateTime, description: &str, minor: i64) -> Transaction {
     Transaction::builder(
-        Source::demo(),
+        source("demo"),
         occurred_at,
         Money::from_minor_units(-minor / 3000, currency("EUR")),
         description,

@@ -13,7 +13,7 @@
 //!
 //! let rub = Currency::new("RUB")?;
 //! let transaction = Transaction::builder(
-//!     Source::sample(),
+//!     Source::new("sample")?,
 //!     datetime!(2026-08-11 18:45:00),
 //!     Money::parse("-600,00", rub)?,
 //!     "Monetka",

@@ -13,13 +13,10 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, anyhow};
-use bms_adapters::{
-    WorkbookXlsxParser, CardCsvParser, CurrencyApi, FileStatementReader, SheetXlsxParser,
-    SqliteStore, WalletCsvParser,
-};
+use bms_adapters::{CurrencyApi, FileStatementReader, SqliteStore, UniversalCsvParser};
 use bms_app::{
     ApproximateTotal, BackupDatabase, BudgetRepository, BudgetsError, CategorizeTransactions,
-    ImportStatements, LoadRates, ManageRules, ParserRegistry, QueryTransactions, ReadBudget,
+    ImportPlan, ImportStatements, LoadRates, ManageRules, QueryTransactions, ReadBudget,
     ReviewCategories, SummaryDimension, SummaryQuery, TransactionQuery, TransactionRepository,
 };
 use bms_domain::{Currency, Matching, Month};
@@ -71,18 +68,19 @@ fn run() -> Result<bool> {
 
 fn import(store: &SqliteStore, args: ImportArgs) -> Result<bool> {
     let reader = FileStatementReader::new();
-    let parsers = ParserRegistry::new()
-        .with(Box::new(WalletCsvParser::new()))
-        .with(Box::new(CardCsvParser::new()))
-        .with(Box::new(SheetXlsxParser::new()))
-        .with(Box::new(WorkbookXlsxParser::new()));
+    let parser = UniversalCsvParser::new();
     let progress = TerminalProgress::new();
 
     let categorize = CategorizeTransactions::new(store, store);
 
-    let report = ImportStatements::new(&reader, &parsers, store, &progress)
+    let mut plan = ImportPlan::identity();
+    if let Some(source) = args.source {
+        plan = plan.with_source(source);
+    }
+
+    let report = ImportStatements::new(&reader, &parser, store, &progress)
         .with_categories(&categorize)
-        .execute(args.source, &args.files)
+        .execute(&plan, &args.files)
         .context("importing statements")?;
 
     output::print_import(&report);

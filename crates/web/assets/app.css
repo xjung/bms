@@ -174,13 +174,29 @@ body {
 
 /* ---------- the import dialog ---------- */
 
+/* Pico styles `dialog` as a flex-centred overlay that expects an `article`
+   card inside; these dialogs are the card themselves, so its overlay rules
+   are undone: a block box, centred by margins, capped to the viewport and
+   scrolling inside — otherwise a tall form is centred with its top pushed
+   off-screen, where no amount of scrolling reaches it.  Its backdrop-filter
+   goes too: an ancestor with one is the containing block of fixed-position
+   descendants, which would fling a picker's option list off to the bottom
+   right; the ::backdrop below already does the blurring. */
 .dialog {
+  display: block;
+  min-width: 0;
+  min-height: 0;
+  height: fit-content;
+  margin: auto;
   width: min(34rem, 92vw);
+  max-height: min(46rem, 92vh);
+  overflow-y: auto;
   padding: 1.4rem;
   border: 1px solid var(--ledger-line);
   border-radius: 0.6rem;
   background: var(--ledger-raised);
   color: var(--ledger-ink);
+  backdrop-filter: none;
 }
 
 .dialog::backdrop {
@@ -324,6 +340,34 @@ body {
 .report li {
   font-family: var(--font-mono);
   font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+/* A sample value sits under the column select it belongs to, not beside it. */
+#import-match td .sample {
+  display: block;
+  margin-top: 0.3rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--ledger-muted);
+  overflow-wrap: anywhere;
+}
+
+/* The matching table is the one dialog that needs the room. */
+#import-dialog {
+  width: min(42rem, 94vw);
+}
+
+/* What went wrong while the dialog was open — the page toast behind the
+   dialog's backdrop cannot be seen. */
+.import-error {
+  margin: 0.75rem 0 0;
+  padding: 0.6rem 0.9rem;
+  font-size: 0.85rem;
+  background: var(--ledger-raised);
+  border: 1px solid var(--ledger-line);
+  border-left: 3px solid var(--ledger-expense);
+  border-radius: 0.4rem;
   overflow-wrap: anywhere;
 }
 

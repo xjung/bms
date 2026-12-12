@@ -1,13 +1,6 @@
-//! Statement parsing adapters, one module per bank, over one shared way of
-//! reading a spreadsheet cell.
+//! Statement parsing: the universal CSV format, matched onto whatever columns
+//! a bank's file happens to carry.
 
-pub mod demo-bank;
-pub mod demo;
-pub mod bank-s;
-pub mod sheet;
-pub mod sample;
+pub mod universal;
 
-pub use demo-bank::WorkbookXlsxParser;
-pub use demo::CardCsvParser;
-pub use bank-s::SheetXlsxParser;
-pub use sample::WalletCsvParser;
+pub use universal::{ColumnPreview, FilePreview, UniversalCsvParser, preview};

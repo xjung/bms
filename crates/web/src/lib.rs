@@ -38,7 +38,7 @@ const STYLES: &str = include_str!("../assets/app.css");
 
 const ICON: &str = include_str!("../assets/bms.svg");
 
-const SCRIPTS: [(&str, &str); 12] = [
+const SCRIPTS: [(&str, &str); 13] = [
     ("main.js", include_str!("../assets/js/main.js")),
     ("i18n.js", include_str!("../assets/js/i18n.js")),
     ("state.js", include_str!("../assets/js/state.js")),
@@ -47,6 +47,7 @@ const SCRIPTS: [(&str, &str); 12] = [
     ("theme.js", include_str!("../assets/js/theme.js")),
     ("period.js", include_str!("../assets/js/period.js")),
     ("fields.js", include_str!("../assets/js/fields.js")),
+    ("import.js", include_str!("../assets/js/import.js")),
     ("ledger.js", include_str!("../assets/js/ledger.js")),
     ("report.js", include_str!("../assets/js/report.js")),
     ("budget.js", include_str!("../assets/js/budget.js")),
@@ -140,6 +141,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/import",
             post(api::import).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
+        )
+        .route(
+            "/api/import/preview",
+            post(api::preview).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
         )
         .route("/api/categories", get(api::categories))
         .route("/api/categories/rename", post(api::rename_category))
@@ -247,7 +252,7 @@ mod tests {
         let store = SqliteStore::in_memory().expect("in-memory database opens");
         let currency = bms_domain::Currency::new("EUR").expect("EUR is a code");
         let transaction = Transaction::builder(
-            Source::demo(),
+            Source::new("demo").expect("a labelled source"),
             datetime!(2026-07-19 10:15:00),
             Money::from_minor_units(-2000, currency),
             "MARKETPAY*FRESH",
@@ -443,17 +448,28 @@ mod tests {
 
     const WORKBOOK: &[u8] = include_bytes!("../../../data_examples/workbook.xlsx");
 
-    fn upload(source: &str, name: &str, statement: &str) -> Request<Body> {
-        uploaded(source, name, statement.as_bytes())
-    }
+    const BankA_MAPPING: &str = "{\"source\":\"demo\",\"columns\":{\
+        \"occurred_at\":\"Дата и время совершения\",\
+        \"booked_at\":\"Дата и время отображения по счету\",\
+        \"amount\":\"Сумма в валюте счёта\",\
+        \"original_amount\":\"Сумма в валюте операции\",\
+        \"description\":\"Описание\"}}";
 
-    fn uploaded(source: &str, name: &str, statement: &[u8]) -> Request<Body> {
+    fn multipart(uri: &str, mapping: Option<&str>, name: &str, statement: &[u8]) -> Request<Body> {
         const EDGE: &str = "bmsbmsbms";
         let mut body = Vec::new();
+        if let Some(mapping) = mapping {
+            body.extend_from_slice(
+                format!(
+                    "--{EDGE}\r\nContent-Disposition: form-data; name=\"mapping\"\r\n\r\n\
+                     {mapping}\r\n"
+                )
+                .as_bytes(),
+            );
+        }
         body.extend_from_slice(
             format!(
-                "--{EDGE}\r\nContent-Disposition: form-data; name=\"source\"\r\n\r\n\
-                 {source}\r\n--{EDGE}\r\nContent-Disposition: form-data; name=\"files\"; \
+                "--{EDGE}\r\nContent-Disposition: form-data; name=\"files\"; \
                  filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
             )
             .as_bytes(),
@@ -462,7 +478,7 @@ mod tests {
         body.extend_from_slice(format!("\r\n--{EDGE}--\r\n").as_bytes());
         Request::builder()
             .method("POST")
-            .uri("/api/import")
+            .uri(uri)
             .header(
                 "content-type",
                 format!("multipart/form-data; boundary={EDGE}"),
@@ -471,31 +487,63 @@ mod tests {
             .expect("the request is well formed")
     }
 
+    fn upload(mapping: &str, name: &str, statement: &str) -> Request<Body> {
+        multipart("/api/import", Some(mapping), name, statement.as_bytes())
+    }
+
+    fn preview(name: &str, statement: &[u8]) -> Request<Body> {
+        multipart("/api/import/preview", None, name, statement)
+    }
+
+    async fn with_sources(router: &Router) {
+        let (status, body) = call(
+            router.clone(),
+            post("/api/settings", r#"{"sources":"sample\nbnb"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
     #[tokio::test]
-    async fn a_spreadsheet_survives_being_uploaded() {
+    async fn a_preview_offers_the_columns_a_file_actually_has() {
         let router = served();
 
         let (status, body) = call(
             router.clone(),
-            uploaded("bank-s", "workbook.xlsx", WORKBOOK),
+            preview("BankA-Bank.csv", STATEMENT.as_bytes()),
         )
         .await;
 
         assert_eq!(status, StatusCode::OK, "{body}");
-        let report: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
-        assert_eq!(report["files"][0]["parsed"], 11, "{body}");
-        assert_eq!(report["inserted"], 11);
+        let view: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(view["files"][0]["delimiter"], ",");
+        let columns = view["files"][0]["columns"]
+            .as_array()
+            .expect("the columns are a list");
+        assert_eq!(columns.len(), 9, "{body}");
+        let executed = columns
+            .iter()
+            .find(|column| column["name"] == "Дата и время совершения")
+            .expect("the header is offered");
+        assert_eq!(executed["sample"][0], "19.07.2026 10:15:00");
 
-        let (_, again) = call(router, uploaded("bank-s", "workbook.xlsx", WORKBOOK)).await;
-        let report: serde_json::Value = serde_json::from_str(&again).expect("valid JSON");
-        assert_eq!(report["duplicates"], 11, "the bytes arrived intact twice");
+        let (_, spreadsheet) = call(router, preview("workbook.xlsx", WORKBOOK)).await;
+        let view: serde_json::Value = serde_json::from_str(&spreadsheet).expect("valid JSON");
+        let reason = view["files"][0]["error"].as_str().expect("a reason");
+        assert!(reason.contains("spreadsheet"), "{reason}");
+        assert_eq!(view["files"][0]["columns"].as_array().unwrap().len(), 0);
     }
 
     #[tokio::test]
     async fn an_uploaded_statement_is_imported_once() {
         let router = served();
+        with_sources(&router).await;
 
-        let (status, body) = call(router.clone(), upload("demo", "BankA-Bank.csv", STATEMENT)).await;
+        let (status, body) = call(
+            router.clone(),
+            upload(BankA_MAPPING, "BankA-Bank.csv", STATEMENT),
+        )
+        .await;
 
         assert_eq!(status, StatusCode::OK, "{body}");
         let report: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
@@ -504,17 +552,64 @@ mod tests {
         assert_eq!(report["files"][0]["parsed"], 1);
         assert_eq!(report["unresolved"][0], "MARKETPAY*FRESH");
 
-        let (_, again) = call(router, upload("demo", "BankA-Bank.csv", STATEMENT)).await;
+        let (_, again) = call(router, upload(BankA_MAPPING, "BankA-Bank.csv", STATEMENT)).await;
         let report: serde_json::Value = serde_json::from_str(&again).expect("valid JSON");
         assert_eq!(report["inserted"], 0);
         assert_eq!(report["duplicates"], 1);
     }
 
     #[tokio::test]
-    async fn an_import_without_a_bank_or_a_file_is_refused() {
-        let (status, body) = call(served(), upload("horsebank", "x.txt", STATEMENT)).await;
+    async fn a_matched_source_column_names_its_rows_without_a_chosen_source() {
+        let router = served();
+
+        let universal = "occurred_at,source,amount,currency,description\n\
+                        2026-07-22 15:00:00,cash,-600000.00,VND,market\n";
+        let from_column = "{\"columns\":{\"occurred_at\":\"occurred_at\",\"source\":\"source\",\
+                          \"amount\":\"amount\",\"currency\":\"currency\",\
+                          \"description\":\"description\"}}";
+        let (status, body) = call(
+            router.clone(),
+            upload(from_column, "universal.csv", universal),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let report: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(report["inserted"], 1, "{body}");
+
+        // A chosen source still has to be one Settings offers, and the
+        // source sent as a constant is a chosen one.
+        let chosen = "{\"source\":\"cash\",\"columns\":{\"occurred_at\":\"occurred_at\",\
+                      \"amount\":\"amount\"}}";
+        let constant = "{\"constants\":{\"source\":\"cash\"},\"columns\":{\"occurred_at\":\
+                        \"occurred_at\",\"amount\":\"amount\"}}";
+        for mapping in [chosen, constant] {
+            let (status, body) =
+                call(router.clone(), upload(mapping, "universal.csv", universal)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            assert!(body.contains("Settings"), "{body}");
+        }
+
+        // No source from anywhere is still refused.
+        let none = "{\"columns\":{\"occurred_at\":\"occurred_at\",\"amount\":\"amount\"}}";
+        let (status, body) = call(router, upload(none, "universal.csv", universal)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert!(body.contains("no parser registered"), "{body}");
+        assert!(body.contains("source"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn an_import_without_a_mapping_a_file_or_a_configured_source_is_refused() {
+        let router = served();
+        with_sources(&router).await;
+
+        let horse = "{\"source\":\"horsebank\",\"columns\":{\"amount\":\"Сумма в валюте счёта\",\
+                     \"occurred_at\":\"Дата и время совершения\"}}";
+        let (status, body) = call(router.clone(), upload(horse, "x.txt", STATEMENT)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.contains("horsebank"), "{body}");
+
+        let (status, body) = call(served(), upload(BankA_MAPPING, "x.txt", STATEMENT)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.contains("Settings"), "{body}");
 
         let empty = Request::builder()
             .method("POST")
@@ -524,7 +619,7 @@ mod tests {
             .expect("the request is well formed");
         let (status, body) = call(served(), empty).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert!(body.contains("no bank"), "{body}");
+        assert!(body.contains("no mapping"), "{body}");
     }
 
     #[tokio::test]

@@ -15,106 +15,13 @@ import {
   offerOptions,
   pickerField,
 } from "./fields.js";
+import { initImportExport, offerImportSources } from "./import.js";
 import { initEditor, initEntry, loadTransactions } from "./ledger.js";
 import { loadReport } from "./report.js";
 import { initBudget, loadBudget } from "./budget.js";
 import { initGroups, loadCategories, loadGroups, loadRules, offerUngrouped, previewRule, setAllCategories } from "./categories.js";
 
 /* ---------- importing and exporting ---------- */
-
-function importReport(report) {
-  const box = $("import-report");
-  box.replaceChildren();
-  const section = (title, lines) => {
-    if (!lines.length) return;
-    box.append(element("h3", null, title));
-    const list = element("ul");
-    lines.forEach((line) => list.append(element("li", null, line)));
-    box.append(list);
-  };
-
-  box.append(
-    element("h3", null, t("report.result", "result")),
-    element(
-      "p",
-      null,
-      t("said.imported", report.message, {
-        n: report.inserted,
-        n2: report.duplicates,
-      }),
-    ),
-  );
-  section(
-    t("report.files", "files"),
-    report.files.map((file) =>
-      file.error
-        ? `${file.name}: ${file.error}`
-        : t(
-            "report.parsed",
-            `${file.name}: ${file.parsed} parsed, ${file.skipped.length} skipped`,
-            { name: file.name, n: file.parsed, n2: file.skipped.length },
-          ),
-    ),
-  );
-  section(t("report.skipped", "records skipped"), report.files.flatMap((file) => file.skipped));
-  section(t("report.unresolved", "descriptions with no category yet"), report.unresolved);
-  section(t("report.unreviewed", "bank labels waiting for review"), report.unreviewed);
-  box.hidden = false;
-}
-
-function initImportExport() {
-  choiceField("import-source", "import-source").offer([
-    { value: "sample", label: "BankT — .csv" },
-    { value: "demo", label: "BankA-Bank — .csv" },
-    { value: "bank-s", label: "Банкбанк — .xlsx" },
-    { value: "demo-bank", label: "BankB — .xlsx" },
-  ]);
-
-  $("download").addEventListener("click", () => {
-    window.location.href = `/api/transactions.csv?${filterQuery()}`;
-    say(t("said.exporting", "exporting the rows these filters select"));
-  });
-
-  const dialog = $("import-dialog");
-  $("open-import").addEventListener("click", () => {
-    $("import-report").hidden = true;
-    dialog.showModal();
-  });
-  $("import-close").addEventListener("click", () => dialog.close());
-
-  $("import-form").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const chosen = $("import-files").files;
-    if (!chosen.length) {
-      return;
-    }
-    const body = new FormData();
-    body.set("source", $("import-source").value);
-    for (const file of chosen) {
-      body.append("files", file);
-    }
-
-    const run = $("import-run");
-    run.disabled = true;
-    run.textContent = "Importing…";
-    guard(async () => {
-      try {
-        const report = await api("/api/import", { method: "POST", body });
-        importReport(report);
-        say(
-          t("said.imported", report.message, {
-            n: report.inserted,
-            n2: report.duplicates,
-          }),
-        );
-        await Promise.all([refreshMeta(), LOADERS[state.view]()]);
-      } finally {
-        run.disabled = false;
-        run.textContent = "Import";
-      }
-    });
-  });
-}
 
 function initRates() {
   const dialog = $("rates-dialog");
@@ -205,15 +112,28 @@ function initRates() {
 function initSettings() {
   const dialog = $("settings-dialog");
   fields.incomeGroups = pickerField("income-groups", "none", "none", () => {});
-  choiceField("settings-currency", "known-currencies");
-  $("open-settings").addEventListener("click", () => dialog.showModal());
+  fields.importSources = pickerField(
+    "import-sources",
+    "settings.sourcesPlaceholder",
+    "add a source, e.g. sample",
+    () => {},
+    true,
+  );
+  const currency = choiceField("settings-currency", "known-currencies");
+  $("open-settings").addEventListener("click", () => {
+    dialog.showModal();
+    currency.close();
+    $("settings-title").focus();
+  });
   $("settings-close").addEventListener("click", () => dialog.close());
   $("settings-form").addEventListener("submit", (event) => {
     event.preventDefault();
     guard(async () => {
       fields.incomeGroups.take();
+      fields.importSources.take();
       await send("/api/settings", {
         main_currency: $("settings-currency").value.trim() || null,
+        sources: fields.importSources.values.join("\n"),
         income_groups: fields.incomeGroups.values.join("\n"),
       });
       dialog.close();
@@ -303,6 +223,9 @@ async function refreshMeta() {
   state.mainCurrency = meta.main_currency;
   state.rateSite = meta.rate_site;
   $("settings-currency").value = meta.main_currency || "";
+  fields.importSources.set(meta.import_sources || []);
+  fields.importSources.offer(meta.sources || []);
+  offerImportSources(meta.import_sources || []);
   const relevant = meta.currencies.slice();
   if (meta.main_currency && !relevant.includes(meta.main_currency)) {
     relevant.push(meta.main_currency);
@@ -442,7 +365,7 @@ loadFilters();
 initForms();
 initEntry();
 initEditor();
-initImportExport();
+initImportExport(refreshMeta, () => LOADERS[state.view]());
 initRates();
 initGroups();
 initBudget();

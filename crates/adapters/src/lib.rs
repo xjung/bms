@@ -2,8 +2,8 @@
 //!
 //! Each module implements a port declared in [`bms_app::ports`]:
 //!
-//! * [`import::WalletCsvParser`] and [`import::CardCsvParser`] implement
-//!   [`bms_app::StatementParser`] for the two supported banks;
+//! * [`import::UniversalCsvParser`] implements [`bms_app::StatementParser`]
+//!   for the universal CSV format, under whatever plan maps the file;
 //! * [`persistence::SqliteStore`] implements
 //!   [`bms_app::TransactionRepository`];
 //! * [`fs::FileStatementReader`] implements [`bms_app::StatementReader`];
@@ -20,6 +20,6 @@ pub mod rates;
 pub mod text;
 
 pub use fs::FileStatementReader;
-pub use import::{WorkbookXlsxParser, CardCsvParser, SheetXlsxParser, WalletCsvParser};
+pub use import::{ColumnPreview, FilePreview, UniversalCsvParser, preview};
 pub use persistence::SqliteStore;
 pub use rates::CurrencyApi;

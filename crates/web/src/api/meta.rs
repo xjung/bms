@@ -3,7 +3,8 @@ use axum::extract::State;
 use bms_adapters::CurrencyApi;
 use bms_app::{
     ApproximateTotal, INCOME_GROUPS, MAIN_CURRENCY, ManageGroups, QueryTransactions, RateSource,
-    ReviewCategories, SettingsRepository, SummaryDimension, SummaryQuery, TransactionQuery,
+    ReviewCategories, SOURCES, SettingsRepository, SummaryDimension, SummaryQuery,
+    TransactionQuery,
 };
 use bms_domain::{Currency, Source};
 use serde::{Deserialize, Serialize};
@@ -15,12 +16,25 @@ use crate::state::AppState;
 #[derive(Debug, Serialize)]
 pub struct MetaView {
     sources: Vec<String>,
+    import_sources: Vec<String>,
     currencies: Vec<String>,
     categories: Vec<String>,
     groups: Vec<String>,
     income_groups: Vec<String>,
     main_currency: Option<String>,
     rate_site: String,
+}
+
+/// The sources a person has configured, one per line of the setting.
+fn configured(store: &bms_adapters::SqliteStore) -> Result<Vec<String>, bms_app::RepositoryError> {
+    Ok(store
+        .setting(SOURCES)?
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect())
 }
 
 /// What the filter controls should offer, read from what is stored.
@@ -49,20 +63,18 @@ pub async fn meta(State(state): State<AppState>) -> Result<Json<MetaView>, AppEr
                 .collect();
             categories.sort_unstable();
             categories.dedup();
+            let configured = configured(store)?;
             let mut sources: Vec<String> = report
                 .rows
                 .iter()
                 .map(|row| row.group.clone())
-                .chain(
-                    Source::parsed()
-                        .iter()
-                        .map(|source| source.as_str().to_owned()),
-                )
+                .chain(configured.iter().cloned())
                 .collect();
             sources.sort_unstable();
             sources.dedup();
             Ok(MetaView {
                 sources,
+                import_sources: configured,
                 currencies: report
                     .totals
                     .iter()
@@ -96,6 +108,7 @@ pub async fn meta(State(state): State<AppState>) -> Result<Json<MetaView>, AppEr
 pub struct SettingsBody {
     main_currency: Option<String>,
     income_groups: Option<String>,
+    sources: Option<String>,
 }
 
 /// Choose the currency the accounts are kept in.
@@ -119,14 +132,36 @@ pub async fn set_settings(
         .map(Currency::new)
         .transpose()
         .map_err(|error| AppError::Request(error.to_string()))?;
-    let income = body.income_groups.map(|groups| {
-        groups
+    let list = |lines: String| {
+        lines
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty())
             .collect::<Vec<_>>()
             .join("\n")
-    });
+    };
+    let income = body.income_groups.map(list);
+    // Sources fold the way every label folds, so a chip and the rows it names
+    // are the same source however either was spelled.
+    let sources = body
+        .sources
+        .map(|lines: String| {
+            lines
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(Source::new)
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()
+        .map_err(|error| AppError::Request(error.to_string()))?
+        .map(|folded| {
+            folded
+                .iter()
+                .map(Source::as_str)
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
     state
         .transact(move |store| {
             store.set_setting(
@@ -137,6 +172,12 @@ pub async fn set_settings(
                 store.set_setting(
                     INCOME_GROUPS,
                     Some(groups.as_str()).filter(|text| !text.is_empty()),
+                )?;
+            }
+            if let Some(sources) = sources {
+                store.set_setting(
+                    SOURCES,
+                    Some(sources.as_str()).filter(|text| !text.is_empty()),
                 )?;
             }
             Ok(())

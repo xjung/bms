@@ -1,11 +1,13 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use bms_adapters::{CardCsvParser, FileStatementReader, SqliteStore, WalletCsvParser};
+use bms_adapters::{FileStatementReader, SqliteStore, UniversalCsvParser};
 
 use bms_app::{
-    CategorizeTransactions, CategoryRuleRepository, CategoryVocabularyRepository, ImportStatements,
-    ManageRules, ParserRegistry, QueryTransactions, Removal, Renaming, ReviewCategories,
-    SilentProgress, SummaryDimension, SummaryQuery, TransactionQuery, TransactionRepository,
+    Binding, CategorizeTransactions, CategoryRuleRepository, CategoryVocabularyRepository, Field,
+    ImportPlan, ImportStatements, ManageRules, QueryTransactions, Removal, Renaming,
+    ReviewCategories, SilentProgress, SummaryDimension, SummaryQuery, TransactionQuery,
+    TransactionRepository,
 };
 use bms_domain::{Matching, Source};
 
@@ -51,19 +53,56 @@ fn example(name: &str) -> PathBuf {
         .join(name)
 }
 
+fn column(name: &str) -> Binding {
+    Binding::Column(name.to_owned())
+}
+
+fn sample_plan() -> ImportPlan {
+    ImportPlan::new(
+        Some(Source::new("sample").expect("a labelled source")),
+        HashMap::from([
+            (Field::OccurredAt, column("Дата операции")),
+            (Field::Amount, column("Сумма в валюте счёта")),
+            (Field::Currency, column("Валюта счёта")),
+            (Field::OriginalAmount, column("Сумма операции")),
+            (Field::OriginalCurrency, column("Валюта операции")),
+            (Field::Status, column("Статус")),
+            (Field::Account, column("Имя счёта")),
+            (Field::Card, column("Номер карты")),
+            (Field::Category, column("Категория по-умолчанию")),
+            (Field::Mcc, column("MCC")),
+            (Field::Description, column("Описание")),
+        ]),
+    )
+}
+
+fn demo_plan() -> ImportPlan {
+    ImportPlan::new(
+        Some(Source::new("demo").expect("a labelled source")),
+        HashMap::from([
+            (Field::OccurredAt, column("Дата и время совершения")),
+            (Field::BookedAt, column("Дата и время отображения по счету")),
+            (Field::Amount, column("Сумма в валюте счёта")),
+            (Field::OriginalAmount, column("Сумма в валюте операции")),
+            (Field::Description, column("Описание")),
+            (Field::OperationType, column("Тип операции")),
+            (Field::City, column("Город")),
+            (Field::Mcc, column("МСС категория")),
+        ]),
+    )
+}
+
 fn import_samples(database: &Path) -> (usize, usize) {
     let repository = SqliteStore::open(database).expect("database opens");
     let reader = FileStatementReader::new();
-    let parsers = ParserRegistry::new()
-        .with(Box::new(WalletCsvParser::new()))
-        .with(Box::new(CardCsvParser::new()));
-    let import = ImportStatements::new(&reader, &parsers, &repository, &SilentProgress);
+    let parser = UniversalCsvParser::new();
+    let import = ImportStatements::new(&reader, &parser, &repository, &SilentProgress);
 
     let sample = import
-        .execute(Source::sample(), &[example("sample_statement.csv")])
+        .execute(&sample_plan(), &[example("sample_statement.csv")])
         .expect("the BankT sample imports");
     let demo = import
-        .execute(Source::demo(), &[example("card_initial.csv")])
+        .execute(&demo_plan(), &[example("card_initial.csv")])
         .expect("the BankA-Bank sample imports");
 
     assert!(sample.is_complete() && demo.is_complete());
@@ -89,16 +128,24 @@ fn importing_the_samples_twice_stores_them_once() {
         .expect("listing works");
     assert_eq!(stored.len(), 146);
     let newest = &stored[0];
-    assert_eq!(newest.source(), &Source::demo());
+    assert_eq!(
+        newest.source(),
+        &Source::new("demo").expect("a labelled source")
+    );
     assert_eq!(newest.description(), "MARKETPAY FRESH-09");
     assert!(newest.booked_at().is_some(), "nothing pending was stored");
     let oldest = stored.last().expect("the samples are not empty");
     assert_eq!(oldest.amount().to_string(), "0.00 EUR");
-    assert_eq!(oldest.description(), "Капитализация по вкладу");
+    assert_eq!(oldest.description(), "-");
+    assert_eq!(
+        oldest.operation_type(),
+        Some("Капитализация по вкладу"),
+        "the bank's own name for the row"
+    );
 }
 
 #[test]
-fn summarising_the_samples_keeps_currencies_and_transfers_apart() {
+fn summarising_the_samples_keeps_currencies_apart() {
     let database = TempDatabase::new("summary");
     import_samples(&database.path);
 
@@ -126,45 +173,41 @@ fn summarising_the_samples_keeps_currencies_and_transfers_apart() {
 
     let spending = query
         .summarize(&SummaryQuery {
-            filter: TransactionQuery {
-                analytics_only: true,
-                ..TransactionQuery::default()
-            },
+            filter: TransactionQuery::default(),
             group_by: SummaryDimension::Category,
         })
         .expect("summary works");
-    assert!(
-        !spending.rows.iter().any(|row| row.group == "Переводы"),
-        "the transfer label was replaced by the message"
-    );
-    let cafe = spending
+    let transfers = spending
         .rows
         .iter()
-        .find(|row| row.group == "Кафе")
-        .expect("the message became the category");
-    assert_eq!(cafe.count, 1, "own-account transfers drop out of analytics");
-    assert_eq!(cafe.expense_minor, 90_000);
+        .find(|row| row.group == "Переводы")
+        .expect("the transfers are kept under their own label");
+    assert_eq!(transfers.count, 3);
+    assert!(
+        !spending.rows.iter().any(|row| row.group == "Кафе"),
+        "no category arrived that the statements did not carry"
+    );
 }
 
 fn import_sample(database: &Path) -> bms_app::ImportReport {
     let repository = SqliteStore::open(database).expect("database opens");
     let reader = FileStatementReader::new();
-    let parsers = ParserRegistry::new().with(Box::new(WalletCsvParser::new()));
+    let parser = UniversalCsvParser::new();
     let categorize = CategorizeTransactions::new(&repository, &repository);
-    ImportStatements::new(&reader, &parsers, &repository, &SilentProgress)
+    ImportStatements::new(&reader, &parser, &repository, &SilentProgress)
         .with_categories(&categorize)
-        .execute(Source::sample(), &[example("sample_statement.csv")])
+        .execute(&sample_plan(), &[example("sample_statement.csv")])
         .expect("the BankT sample imports")
 }
 
 fn import_demo(database: &TempDatabase) -> bms_app::ImportReport {
     let repository = SqliteStore::open(&database.path).expect("database opens");
     let reader = FileStatementReader::new();
-    let parsers = ParserRegistry::new().with(Box::new(CardCsvParser::new()));
+    let parser = UniversalCsvParser::new();
     let categorize = CategorizeTransactions::new(&repository, &repository);
-    ImportStatements::new(&reader, &parsers, &repository, &SilentProgress)
+    ImportStatements::new(&reader, &parser, &repository, &SilentProgress)
         .with_categories(&categorize)
-        .execute(Source::demo(), &[database.statement()])
+        .execute(&demo_plan(), &[database.statement()])
         .expect("the statement imports")
 }
 
@@ -199,8 +242,8 @@ fn rules_written_after_an_import_decide_it_on_the_next_one() {
         )
         .expect("a condition that reads");
     manage
-        .set("Капитализация по вкладу", "Проценты", Matching::Literal)
-        .expect("both sides are filled");
+        .set("-", "Проценты", Matching::Literal)
+        .expect("a rule may name the placeholder description");
 
     let second = import_demo(&database);
     let categories = second.categories.expect("the categoriser ran");
@@ -368,9 +411,8 @@ fn the_report_lists_what_the_banks_left_undecided() {
     assert_eq!(
         labels,
         [
-            ("Переводы", 2),
+            ("Переводы", 3),
             ("Зарплата", 1),
-            ("Кафе", 1),
             ("Проценты", 1),
             ("Супермаркеты", 1),
         ],
@@ -388,7 +430,7 @@ fn the_report_lists_what_the_banks_left_undecided() {
     let settled = ReviewCategories::new(&store, &store, &store, &store)
         .report()
         .expect("readable");
-    assert_eq!(settled.unreviewed.len(), 4);
+    assert_eq!(settled.unreviewed.len(), 3);
     assert_eq!(settled.categories.len(), 1);
 
     let repeat = import_sample(&database.path);
@@ -398,7 +440,7 @@ fn the_report_lists_what_the_banks_left_undecided() {
     assert_eq!(categories.assigned, 0, "no rule covers anything yet");
     assert_eq!(
         categories.unreviewed.len(),
-        4,
+        3,
         "the other labels are still waiting"
     );
 }
@@ -415,7 +457,7 @@ fn a_merge_under_the_wrong_name_can_be_renamed_afterwards() {
         .expect("a rule is settable");
 
     let renaming = review
-        .rename("Кафе", "Супермаркеты")
+        .rename("Зарплата", "Супермаркеты")
         .expect("both sides are filled");
     assert!(
         matches!(renaming, Renaming::Label(_)),
@@ -448,9 +490,12 @@ fn a_merge_under_the_wrong_name_can_be_renamed_afterwards() {
     assert_eq!(approved, [("Продукты", 2)]);
     let repeat = import_sample(&database.path);
     let categories = repeat.categories.expect("the categoriser ran");
-    assert_eq!(categories.unified, 2, "Супермаркеты and Кафе both folded");
+    assert_eq!(
+        categories.unified, 2,
+        "Супермаркеты and Зарплата both folded onto Продукты"
+    );
 
-    let removal = review.remove("кафе").expect("readable");
+    let removal = review.remove("зарплата").expect("readable");
     assert!(matches!(removal, Removal::Alias(_)));
 
     let Removal::Category(removed) = review.remove("Продукты").expect("readable") else {
@@ -466,12 +511,7 @@ fn a_merge_under_the_wrong_name_can_be_renamed_afterwards() {
             .iter()
             .map(|group| (group.label(), group.transactions))
             .collect::<Vec<(&str, u64)>>(),
-        [
-            ("Переводы", 2),
-            ("Продукты", 2),
-            ("Зарплата", 1),
-            ("Проценты", 1)
-        ],
+        [("Переводы", 3), ("Продукты", 2), ("Проценты", 1)],
         "the history is untouched; its labels simply stopped resolving"
     );
 }

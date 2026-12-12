@@ -686,7 +686,7 @@ mod tests {
 
     fn moved(category: &str, minor: i64, code: &str) -> Transaction {
         Transaction::builder(
-            Source::sample(),
+            Source::new("sample").expect("a labelled source"),
             datetime!(2026-03-15 10:00:00),
             Money::from_minor_units(minor, currency(code)),
             format!("row {minor} {category}"),

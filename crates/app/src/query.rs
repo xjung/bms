@@ -128,7 +128,7 @@ mod tests {
         let eur = Currency::new("EUR").expect("valid code");
         let spent = |category: &str, minor: i64| {
             Transaction::builder(
-                Source::sample(),
+                Source::new("sample").expect("a labelled source"),
                 datetime!(2026-07-19 10:00:00),
                 Money::from_minor_units(minor, eur),
                 format!("{category} {minor}"),

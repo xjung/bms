@@ -24,17 +24,17 @@ pub use categorize::{
     PinChange, ReleaseChange, RuleChange, UnreviewedLabel,
 };
 pub use import::{
-    FileReport, ImportError, ImportReport, ImportStatements, ParserRegistry, StatementError,
+    FileReport, ImportError, ImportReport, ImportStatements, SOURCES, StatementError,
     StatementSummary,
 };
 pub use maintain::{AddTransaction, BackupDatabase, EditTransaction, Entry, EntryError};
 pub use ports::{
-    BackupRepository, BudgetRepository, CategoryGroupRepository, CategoryRuleRepository,
-    CategoryUsage, CategoryVocabularyRepository, ExchangeRateRepository, ParseError,
-    ParsedStatement, ProgressReporter, RateSource, RateSourceError, ReaderError, RepositoryError,
-    RuleMatch, RuleMatches, SaveOutcome, SettingsRepository, SilentProgress, SkippedRecord,
-    StatementParser, StatementReader, SummaryDimension, SummaryQuery, SummaryRow, TransactionQuery,
-    TransactionRepository,
+    BackupRepository, Binding, BudgetRepository, CategoryGroupRepository, CategoryRuleRepository,
+    CategoryUsage, CategoryVocabularyRepository, ExchangeRateRepository, Field, ImportPlan,
+    ParseError, ParsedStatement, ProgressReporter, RateSource, RateSourceError, ReaderError,
+    RepositoryError, RuleMatch, RuleMatches, SaveOutcome, SettingsRepository, SilentProgress,
+    SkippedRecord, StatementParser, StatementReader, SummaryDimension, SummaryQuery, SummaryRow,
+    TransactionQuery, TransactionRepository,
 };
 pub use query::{QueryTransactions, SummaryReport};
 pub use rates::{

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title data-i18n="title">bms — budget</title>
+    <title data-i18n="title">bms</title>
     <script>
       try {
         var chosen = localStorage.getItem("bms-theme");
@@ -113,7 +113,7 @@
 
     <dialog id="settings-dialog" class="dialog" aria-labelledby="settings-title">
       <form id="settings-form">
-        <h2 id="settings-title" data-i18n="settings.title">Settings</h2>
+        <h2 id="settings-title" tabindex="-1" data-i18n="settings.title">Settings</h2>
         <div class="field">
           <label for="settings-currency">
             <span data-i18n="settings.currency">Main currency</span>
@@ -136,6 +136,27 @@
           </div>
         </div>
         <div class="field">
+          <label for="pick-import-sources">
+            <span data-i18n="settings.sources">Import sources</span>
+            <small data-i18n="settings.sourcesHint">
+              added one at a time; importing offers these and no others as the
+              source of the rows
+            </small>
+          </label>
+          <div class="picker">
+            <input
+              type="text"
+              id="pick-import-sources"
+              autocomplete="off"
+              aria-controls="options-import-sources"
+              role="combobox"
+              aria-expanded="false"
+            />
+            <ul class="options" id="options-import-sources" role="listbox" hidden></ul>
+          </div>
+          <ul class="chips" id="chips-import-sources" aria-label="Import sources"></ul>
+        </div>
+        <div class="field">
           <label for="pick-income-groups">
             <span data-i18n="settings.incomeGroups">Income groups</span>
             <small data-i18n="settings.incomeGroupsHint">
@@ -148,9 +169,9 @@
               type="text"
               id="pick-income-groups"
               autocomplete="off"
+              aria-controls="options-income-groups"
               role="combobox"
               aria-expanded="false"
-              aria-controls="options-income-groups"
             />
             <ul class="options" id="options-income-groups" role="listbox" hidden></ul>
           </div>
@@ -172,31 +193,36 @@
           Importing the same file twice is safe.
         </p>
         <div class="field">
-          <label for="import-source" data-i18n="import.bank">Bank</label>
-          <div class="picker">
-            <input
-              type="text"
-              id="import-source"
-              value="sample"
-              required
-              autocomplete="off"
-              role="combobox"
-              aria-expanded="false"
-              aria-controls="options-import-source"
-            />
-            <ul class="options" id="options-import-source" role="listbox" hidden></ul>
-          </div>
-        </div>
-        <div class="field">
-          <label for="import-files" data-i18n="import.files">Statement files</label>
+          <label for="import-files" data-i18n="import.files">Statement files (CSV)</label>
           <input
             type="file"
             id="import-files"
             multiple
             required
-            accept=".csv,.txt,.xlsx,text/csv,text/plain,
-              application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            accept=".csv,.txt,text/csv,text/plain"
           />
+        </div>
+        <div id="import-error" class="import-error" hidden></div>
+        <div id="import-match" hidden>
+          <h3 data-i18n="import.match">Match the file's columns</h3>
+          <p class="note" data-i18n="import.matchHint">
+            Columns that spell a field's name are matched already; amounts may
+            carry their currency in the cell, and rows the bank has not settled
+            are skipped when a status column says so. A matched source column
+            names each row's source itself, and the list beside it is then
+            ignored. The last matching is remembered.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="import.field">Field</th>
+                <th data-i18n="import.value">Value</th>
+                <th data-i18n="import.constant">Constant</th>
+              </tr>
+            </thead>
+            <tbody id="import-match-body"></tbody>
+          </table>
+          <div id="import-preview-errors" class="report" hidden></div>
         </div>
         <div id="import-report" class="report" hidden></div>
         <div class="dialog-actions">

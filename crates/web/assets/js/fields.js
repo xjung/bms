@@ -175,6 +175,7 @@ function pickerField(
   emptyKey = "any",
   emptyEnglish = "any",
   changed = () => applyFilters(),
+  free = false,
 ) {
   const box = $(`pick-${name}`);
   const list = $(`options-${name}`);
@@ -270,6 +271,10 @@ function pickerField(
     const match = left().find((option) => option.toLowerCase() === typed.toLowerCase()) || left()[0];
     box.value = "";
     close();
+    if (!match && free) {
+      add(typed);
+      return true;
+    }
     if (!match) {
       say(t("said.notOnTheList", `"${typed}" is not on the list`, { name: typed }), true);
       return false;
@@ -308,6 +313,11 @@ function pickerField(
       const chosen = options[field.active] || options[0];
       if (chosen) {
         add(chosen);
+      } else if (free) {
+        const typed = box.value.trim();
+        if (typed) {
+          add(typed);
+        }
       }
       return;
     }
@@ -403,6 +413,8 @@ function choiceField(id, list) {
       show();
     }
   };
+
+  field.close = close;
 
   box.addEventListener("focus", () => show(true));
   box.addEventListener("pointerdown", () => {
