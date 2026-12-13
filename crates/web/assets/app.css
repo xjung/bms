@@ -562,7 +562,7 @@ h2.section {
   resize: vertical;
 }
 
-.inline-form button:not(.chip-x) {
+.inline-form button:not(.chip-x):not(.link) {
   margin: 0;
   width: auto;
   font-size: 0.86rem;
@@ -572,7 +572,7 @@ h2.section {
   color: #fff;
 }
 
-.inline-form button:not(.chip-x):hover {
+.inline-form button:not(.chip-x):not(.link):hover {
   background: color-mix(in srgb, var(--ledger-accent) 85%, black);
   border-color: color-mix(in srgb, var(--ledger-accent) 85%, black);
 }
@@ -587,6 +587,65 @@ h2.section {
   background: transparent;
   color: var(--ledger-ink);
   border-color: var(--ledger-accent);
+}
+
+/* ---------- the rule builder ---------- */
+
+.condition-rows {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.condition-row {
+  display: grid;
+  grid-template-columns: minmax(7.5rem, 1fr) minmax(9rem, 1fr) minmax(12rem, 2fr) auto;
+  gap: 0.45rem;
+  align-items: start;
+}
+
+.condition-row select,
+.condition-row input,
+.condition-raw-text {
+  margin: 0;
+  font-size: 0.88rem;
+  background-color: var(--ledger-surface);
+  border-color: var(--ledger-line);
+  color: var(--ledger-ink);
+}
+
+.condition-row textarea,
+.condition-raw-text {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  resize: vertical;
+}
+
+.condition-row .chip-x {
+  margin-top: 0.3rem;
+}
+
+.condition-add {
+  justify-self: start;
+  margin-top: 0.45rem;
+}
+
+.condition-sentence {
+  display: block;
+  margin-top: 0.45rem;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--ledger-muted);
+  overflow-wrap: anywhere;
+}
+
+.condition-raw {
+  justify-self: start;
+  margin-top: 0.35rem;
+}
+
+.condition-raw-text {
+  margin-top: 0.45rem;
+  width: 100%;
 }
 
 button.primary {

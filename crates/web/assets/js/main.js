@@ -19,6 +19,7 @@ import { initImportExport, offerImportSources } from "./import.js";
 import { initEditor, initEntry, loadTransactions } from "./ledger.js";
 import { loadReport } from "./report.js";
 import { initBudget, loadBudget } from "./budget.js";
+import { conditions } from "./conditions.js";
 import { initGroups, loadCategories, loadGroups, loadRules, offerUngrouped, previewRule, setAllCategories } from "./categories.js";
 
 /* ---------- importing and exporting ---------- */
@@ -279,13 +280,30 @@ function initForms() {
     );
   }
 
+  $("rule-condition").addEventListener("change", () => {
+    conditions.toggle($("rule-condition").checked);
+  });
+
   $("rule-form").addEventListener("submit", (event) => {
     event.preventDefault();
     guard(async () => {
+      const condition = $("rule-condition").checked;
+      if (condition && !conditions.valid()) {
+        say(t("rules.incomplete", "finish or remove the unfinished condition"), true);
+        return;
+      }
+      const description = condition ? conditions.sentence() : $("rule-description").value;
+      const category = $("rule-category").value;
+      /* A condition is keyed by its exact sentence, so an edit that changed
+         the sentence has to take the old one away before the new one lands. */
+      const replacing = condition ? conditions.editing() : null;
+      if (replacing && replacing !== description) {
+        await send("/api/rules/remove", { description: replacing, condition: true });
+      }
       const change = await send("/api/rules", {
-        description: $("rule-description").value,
-        category: $("rule-category").value,
-        condition: $("rule-condition").checked,
+        description,
+        category,
+        condition,
       });
       say(
         t(
@@ -301,6 +319,7 @@ function initForms() {
       );
       $("rule-description").value = "";
       $("rule-category").value = "";
+      conditions.reset();
       await Promise.all([loadRules(), refreshMeta()]);
     });
   });
@@ -363,6 +382,7 @@ initTheme();
 initFilters();
 loadFilters();
 initForms();
+conditions.init();
 initEntry();
 initEditor();
 initImportExport(refreshMeta, () => LOADERS[state.view]());

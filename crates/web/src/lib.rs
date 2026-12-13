@@ -38,7 +38,7 @@ const STYLES: &str = include_str!("../assets/app.css");
 
 const ICON: &str = include_str!("../assets/bms.svg");
 
-const SCRIPTS: [(&str, &str); 13] = [
+const SCRIPTS: [(&str, &str); 14] = [
     ("main.js", include_str!("../assets/js/main.js")),
     ("i18n.js", include_str!("../assets/js/i18n.js")),
     ("state.js", include_str!("../assets/js/state.js")),
@@ -52,6 +52,7 @@ const SCRIPTS: [(&str, &str); 13] = [
     ("report.js", include_str!("../assets/js/report.js")),
     ("budget.js", include_str!("../assets/js/budget.js")),
     ("categories.js", include_str!("../assets/js/categories.js")),
+    ("conditions.js", include_str!("../assets/js/conditions.js")),
 ];
 
 const PICO: &str = include_str!("../assets/vendor/pico.min.css");

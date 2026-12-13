@@ -3,6 +3,7 @@ import { t } from "./i18n.js";
 import { api, guard, say, send } from "./server.js";
 import { fields } from "./state.js";
 import { chip, choiceField, offerOptions, pickerField } from "./fields.js";
+import { conditions } from "./conditions.js";
 import { refreshMeta } from "./main.js";
 
 /* ---------- groups of categories ---------- */
@@ -120,7 +121,14 @@ const PREVIEW_CATEGORY = "?";
 
 async function previewRule() {
   const section = $("rule-preview");
-  const description = $("rule-description").value.trim();
+  const condition = $("rule-condition").checked;
+  if (condition && !conditions.valid()) {
+    say(t("rules.incomplete", "finish or remove the unfinished condition"), true);
+    return;
+  }
+  const description = condition
+    ? conditions.sentence()
+    : $("rule-description").value.trim();
   if (!description) {
     say(t("said.nothingToTest", "type a description or a condition first"), true);
     return;
@@ -130,7 +138,7 @@ async function previewRule() {
     preview = await send("/api/rules/preview", {
       description,
       category: $("rule-category").value.trim() || PREVIEW_CATEGORY,
-      condition: $("rule-condition").checked,
+      condition,
     });
   } catch (error) {
     section.hidden = false;
@@ -222,6 +230,14 @@ function moreRow(rest) {
   return tr;
 }
 
+function editRule(rule) {
+  $("rule-condition").checked = true;
+  conditions.toggle(true);
+  conditions.load(rule.description);
+  $("rule-category").value = rule.category;
+  $("rule-form").scrollIntoView({ block: "nearest" });
+}
+
 async function loadRules() {
   const rules = await api("/api/rules");
   $("rules-count").textContent = t("rules.count", `${rules.length} rule(s)`, {
@@ -238,6 +254,12 @@ async function loadRules() {
       ),
     );
     const actions = element("td", "right");
+    if (rule.matching === "condition") {
+      const edit = element("button", "link", t("edit", "Edit"));
+      edit.type = "button";
+      edit.addEventListener("click", () => editRule(rule));
+      actions.append(edit, " ");
+    }
     const forget = element("button", "link", t("forget", "forget"));
     forget.type = "button";
     forget.addEventListener("click", () =>

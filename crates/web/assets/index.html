@@ -876,16 +876,16 @@
             A rule decides the category for one description, now and in future.
           </p>
           <form id="rule-form" class="inline-form">
-            <div class="field field--wide">
+            <div class="field field--wide" id="rule-literal">
               <label for="rule-description" data-i18n="rules.description">
-                Description or condition
+                Description
               </label>
               <input
                 type="text"
                 id="rule-description"
                 required
                 spellcheck="false"
-                placeholder="description like &quot;Uber\*.*&quot; and amount > 200000"
+                placeholder="Uber* TRIP-3355"
               />
             </div>
             <div class="field">
@@ -912,6 +912,30 @@
                   a sentence about a transaction; see About
                 </small>
               </label>
+            </div>
+            <div class="field field--wide" id="rule-conditions" hidden>
+              <label data-i18n="rules.conditions">Conditions — every one must hold</label>
+              <div class="condition-rows" id="condition-rows"></div>
+              <button
+                type="button"
+                class="secondary condition-add"
+                id="condition-add"
+                data-i18n="rules.addCondition"
+              >
+                add a condition
+              </button>
+              <output class="condition-sentence" id="condition-sentence" for="condition-rows"></output>
+              <button type="button" class="link condition-raw" id="condition-raw" data-i18n="rules.editRaw">
+                edit as a sentence
+              </button>
+              <textarea
+                class="condition-raw-text"
+                id="condition-text"
+                rows="2"
+                spellcheck="false"
+                hidden
+                placeholder="description like &quot;Uber\*.*&quot; and amount > 200000"
+              ></textarea>
             </div>
             <div class="field field--actions">
               <button type="submit" data-i18n="rules.save">Save rule</button>
