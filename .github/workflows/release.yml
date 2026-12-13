@@ -18,9 +18,9 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             desktop: true
-          - os: macos-14
+          - os: macos-latest
             target: aarch64-apple-darwin
-          - os: macos-14
+          - os: macos-latest
             target: x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
     defaults:
@@ -36,9 +36,9 @@ jobs:
       - name: Build
         run: |
           set -eu
-          pkgs=(bms-cli bms-web)
+          pkgs=(-p bms-cli -p bms-web)
           if [[ "${{ matrix.desktop }}" == "true" ]]; then
-            pkgs+=(bms-desktop)
+            pkgs+=(-p bms-desktop)
           fi
           cargo build --release --locked --target "${{ matrix.target }}" "${pkgs[@]}"
 
