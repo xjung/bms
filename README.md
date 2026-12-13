@@ -55,13 +55,13 @@ uncategorised until a rule is written.
 ```sh
 bms import statement.csv     # repeatable: stored rows are skipped
 bms list --from 2026-07-01 --to 2026-07-31 --kind expense
-bms summary --group-by category --analytics-only
-bms budget 2026-10          # this month by default
+bms summary --group-by category
+bms budget 2026-10           # this month by default
 
 bms categories rename "Supermarket" Groceries   # a bank label, or a category
 bms rules set 'description = "POS MARKET 000123"' Groceries
 bms rules set 'description like "TAXI\*.*" and amount > 100' Taxi
-bms backup                  # a copy before anything clever
+bms backup                   # a copy before anything clever
 ```
 
 Both `bms` and `bms-web` keep the database in the system's data directory —
