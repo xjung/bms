@@ -1,4 +1,4 @@
-//! The universal parser against the real sample exports: each bank's own
+//! The universal parser against fixture statements: each one's own
 //! columns, mapped by hand the way the matching table would map them.
 
 use std::collections::HashMap;
@@ -11,7 +11,7 @@ use time::macros::datetime;
 
 fn example(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../data_examples")
+        .join("tests/fixtures")
         .join(name)
 }
 
@@ -42,7 +42,7 @@ fn sample_plan() -> ImportPlan {
     )
 }
 
-fn demo_plan() -> ImportPlan {
+fn card_plan() -> ImportPlan {
     plan(
         Source::new("demo").expect("a labelled source"),
         &[
@@ -68,7 +68,7 @@ fn parse(name: &str, plan: &ImportPlan) -> bms_app::ParsedStatement {
 }
 
 #[test]
-fn the_sample_sample_maps_onto_the_universal_format() {
+fn the_wallet_sample_maps_onto_the_universal_format() {
     let statement = parse("sample_statement.csv", &sample_plan());
 
     assert!(
@@ -79,7 +79,7 @@ fn the_sample_sample_maps_onto_the_universal_format() {
     assert_eq!(statement.transactions.len(), 6);
 
     let newest = &statement.transactions[0];
-    assert_eq!(newest.occurred_at(), datetime!(2026-09-08 12:50:11));
+    assert_eq!(newest.occurred_at(), datetime!(2026-04-08 12:40:11));
     assert_eq!(newest.account(), Some("Копилка"));
     assert_eq!(newest.card(), Some("*5678"));
     assert_eq!(newest.amount().to_string(), "40000.00 RUB");
@@ -92,7 +92,7 @@ fn the_sample_sample_maps_onto_the_universal_format() {
     assert_eq!(salary.kind(), TransactionKind::Income);
     assert_eq!(
         salary.description(),
-        "Пополнение. Зарплата. ООО \"ПРИМЕР СОФТ\""
+        "Пополнение. Зарплата. ООО \"ПРИМЕР\""
     );
 
     let groceries = &statement.transactions[4];
@@ -119,8 +119,8 @@ fn the_sample_sample_maps_onto_the_universal_format() {
 }
 
 #[test]
-fn the_demo_sample_yields_every_settled_row() {
-    let statement = parse("card_initial.csv", &demo_plan());
+fn the_card_sample_yields_every_settled_row() {
+    let statement = parse("card_initial.csv", &card_plan());
 
     assert_eq!(statement.transactions.len(), 140);
     assert_eq!(statement.skipped.len(), 10);
@@ -134,7 +134,7 @@ fn the_demo_sample_yields_every_settled_row() {
     );
 
     let capitalisation = &statement.transactions[0];
-    assert_eq!(capitalisation.occurred_at(), datetime!(2026-06-30 9:21:45));
+    assert_eq!(capitalisation.occurred_at(), datetime!(2026-02-01 9:11:45));
     assert_eq!(
         capitalisation.description(),
         "-",
@@ -150,8 +150,8 @@ fn the_demo_sample_yields_every_settled_row() {
     assert_eq!(capitalisation.mcc(), None);
 
     let incoming = &statement.transactions[1];
-    assert_eq!(incoming.occurred_at(), datetime!(2026-07-18 9:52:26));
-    assert_eq!(incoming.booked_at(), Some(datetime!(2026-07-20 17:18:31)));
+    assert_eq!(incoming.occurred_at(), datetime!(2026-03-05 9:42:26));
+    assert_eq!(incoming.booked_at(), Some(datetime!(2026-03-07 17:08:31)));
     assert_eq!(incoming.amount().to_string(), "50.00 EUR");
     assert_eq!(incoming.kind(), TransactionKind::Income);
     assert_eq!(incoming.description(), "BANK P2P TRANSFER");
@@ -161,7 +161,7 @@ fn the_demo_sample_yields_every_settled_row() {
     assert_eq!(incoming.mcc().map(Mcc::get), Some(6012));
 
     let foreign = find(&statement, "MARKETPAY*FRESH");
-    assert_eq!(foreign.occurred_at(), datetime!(2026-07-19 10:15:00));
+    assert_eq!(foreign.occurred_at(), datetime!(2026-03-05 10:15:00));
     assert_eq!(foreign.amount().to_string(), "-20.00 EUR");
     assert_eq!(
         foreign.original_amount().map(|money| money.to_string()),
@@ -181,8 +181,8 @@ fn the_demo_sample_yields_every_settled_row() {
 
 #[test]
 fn a_pending_row_arrives_with_the_statement_that_settles_it() {
-    let first = parse("card_initial.csv", &demo_plan());
-    let later = parse("card_followup.csv", &demo_plan());
+    let first = parse("card_initial.csv", &card_plan());
+    let later = parse("card_followup.csv", &card_plan());
 
     assert_eq!(later.transactions.len(), 131);
     assert_eq!(later.skipped.len(), 4, "this one ends mid-week too");
@@ -205,7 +205,7 @@ fn a_pending_row_arrives_with_the_statement_that_settles_it() {
     let settled = later
         .transactions
         .iter()
-        .find(|row| row.occurred_at() == datetime!(2026-09-11 9:30:00))
+        .find(|row| row.occurred_at() == datetime!(2026-04-10 9:30:00))
         .expect("the later statement books it");
     assert_eq!(settled.description(), "Uber* TRIP-3355");
     assert_eq!(settled.amount().to_string(), "-15.00 EUR");

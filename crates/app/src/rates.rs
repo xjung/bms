@@ -728,7 +728,7 @@ mod tests {
         let totals = [
             total("EUR", 146_909, 68_123),
             total("VND", 0, 25_000_000),
-            total("RUB", 350_000, 62_492),
+            total("RUB", 350_000, 60_000),
         ];
 
         let approximate = ApproximateTotal::new(&rates)
@@ -740,7 +740,7 @@ mod tests {
         assert!(approximate.missing.is_empty());
         assert_eq!(approximate.on, date!(2026 - 09 - 30));
         assert_eq!(approximate.income.minor_units(), 146_909 + 3688);
-        assert_eq!(approximate.expense.minor_units(), 68_123 + 851 + 659);
+        assert_eq!(approximate.expense.minor_units(), 68_123 + 851 + 632);
         assert_eq!(
             approximate.net.minor_units(),
             approximate.income.minor_units() - approximate.expense.minor_units()

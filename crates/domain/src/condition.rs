@@ -801,7 +801,7 @@ mod tests {
         Transaction::builder(
             source("demo"),
             datetime!(2026-09-11 9:30:00),
-            Money::from_minor_units(-1565, eur),
+            Money::from_minor_units(-2500, eur),
             "Uber* TRIP-3355",
         )
         .original_amount(Some(Money::from_minor_units(-25_000_000, vnd)))
@@ -825,7 +825,7 @@ mod tests {
         assert!(holds("amount > 200000", &ride));
         assert!(holds("currency = VND", &ride));
         assert!(
-            !holds("amount = 15.00", &ride),
+            !holds("amount = 25.00", &ride),
             "that is the account's figure"
         );
         assert!(!holds("amount < 0", &ride));
@@ -877,7 +877,7 @@ mod tests {
 
         assert!(holds("city = \"some city\"", &ride));
         assert!(holds("type = \"БЕЗНАЛИЧНАЯ ОПЛАТА\"", &ride));
-        assert!(holds("bank = BankA", &ride));
+        assert!(holds("bank = DEMO", &ride));
         assert!(holds(r#"description like "uber\*.*""#, &ride));
         assert!(!holds(r#"description like "^Uber$""#, &ride));
     }

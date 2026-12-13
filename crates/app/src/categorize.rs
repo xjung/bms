@@ -714,7 +714,7 @@ mod tests {
         FakeTransactionRepository::with_stored(vec![
             uber_payment(datetime!(2026-09-11 9:30:00), 25_000_000),
             uber_payment(datetime!(2026-09-11 9:31:00), 500_000),
-            uber_payment(datetime!(2026-09-12 9:31:00), 10_000_000),
+            uber_payment(datetime!(2026-09-12 9:31:00), 12_000_000),
         ])
     }
 
@@ -966,7 +966,7 @@ mod tests {
     #[test]
     fn a_condition_decides_a_released_row_as_an_import_would_decide_it() {
         let store = FakeTransactionRepository::with_stored(vec![transaction("Ольга П.", None)]);
-        let condition = CategoryRule::matching("amount > 20", "Крупное", Matching::Condition)
+        let condition = CategoryRule::matching("amount > 15", "Крупное", Matching::Condition)
             .expect("the condition reads");
         let rules = FakeRuleRepository::with_rules(vec![condition]);
         let vocabulary = FakeVocabulary::default();

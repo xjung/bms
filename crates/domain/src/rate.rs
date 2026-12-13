@@ -274,7 +274,7 @@ mod tests {
             .expect("a positive rate");
 
         assert_eq!(
-            rate.convert(Money::from_minor_units(-62_492, currency("RUB"))),
+            rate.convert(Money::from_minor_units(-60_000, currency("RUB"))),
             None,
             "neither side of this rate is the rouble"
         );

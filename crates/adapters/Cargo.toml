@@ -1,7 +1,7 @@
 [package]
 name = "bms-adapters"
 version = "0.1.0"
-description = "Driven adapters: SQLite persistence and BankT / BankA-Bank statement parsers."
+description = "Driven adapters: SQLite persistence and universal bank-statement parsing."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

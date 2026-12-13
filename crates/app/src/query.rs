@@ -97,7 +97,7 @@ mod tests {
     #[test]
     fn totals_are_kept_per_currency() {
         let rows = vec![
-            row("Groceries", "RUB", 0, 62_492),
+            row("Groceries", "RUB", 0, 60_000),
             row("Salary", "RUB", 3_500_000, 0),
             row("Visa", "EUR", 0, 2000),
         ];
@@ -107,7 +107,7 @@ mod tests {
         assert_eq!(totals.len(), 2);
         assert_eq!(totals[0].currency.as_str(), "RUB");
         assert_eq!(totals[0].income_minor, 3_500_000);
-        assert_eq!(totals[0].expense_minor, 62_492);
+        assert_eq!(totals[0].expense_minor, 60_000);
         assert_eq!(totals[0].count, 2);
         assert_eq!(totals[1].currency.as_str(), "EUR");
         assert_eq!(totals[1].net_minor(), -2000);

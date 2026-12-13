@@ -254,7 +254,7 @@ mod tests {
         let currency = bms_domain::Currency::new("EUR").expect("EUR is a code");
         let transaction = Transaction::builder(
             Source::new("demo").expect("a labelled source"),
-            datetime!(2026-07-19 10:15:00),
+            datetime!(2026-03-05 10:15:00),
             Money::from_minor_units(-2000, currency),
             "MARKETPAY*FRESH",
         )
@@ -373,9 +373,9 @@ mod tests {
     async fn a_period_is_read_in_every_form_the_program_accepts() {
         let router = served();
         for period in [
-            "from=19/07/2026&to=19/07/2026",
-            "from=19.07.2026&to=19.07.2026",
-            "from=2026-07-19&to=2026-07-19",
+            "from=05/03/2026&to=05/03/2026",
+            "from=05.03.2026&to=05.03.2026",
+            "from=2026-03-05&to=2026-03-05",
         ] {
             let (status, body) =
                 call(router.clone(), get(&format!("/api/transactions?{period}"))).await;
@@ -396,7 +396,7 @@ mod tests {
         for body in [
             r#"{"date":"03/10/2026","source":"Наличные","description":"Рынок",
                 "category":"Продукты","kind":"expense","amount":"12,50","currency":"EUR"}"#,
-            r#"{"date":"04/12/2026","source":"sample","description":"Зарплата",
+            r#"{"date":"04/04/2026","source":"sample","description":"Зарплата",
                 "category":"Доход","kind":"income","amount":"1000","currency":"RUB"}"#,
         ] {
             call(router.clone(), post("/api/transactions/manual", body)).await;
@@ -443,13 +443,13 @@ mod tests {
     const STATEMENT: &str = "\
 Дата и время отображения по счёту,Дата и время совершения,Тип операции,Описание,\
 Сумма в валюте операции,Сумма в валюте счёта,Остаток после операции,Город,МСС категория
-22.07.2026 15:00:00,19.07.2026 10:15:00,Безналичная оплата,MARKETPAY*FRESH,\
+12.03.2026 13:59:44,05.03.2026 10:15:00,Безналичная оплата,MARKETPAY*FRESH,\
 - 600000.00 VND,- 20.00 EUR,280.00 EUR,SOME CITY,9399
 ";
 
-    const WORKBOOK: &[u8] = include_bytes!("../../../data_examples/workbook.xlsx");
+    const WORKBOOK: &[u8] = include_bytes!("../tests/fixtures/workbook.xlsx");
 
-    const BankA_MAPPING: &str = "{\"source\":\"demo\",\"columns\":{\
+    const CARD_MAPPING: &str = "{\"source\":\"demo\",\"columns\":{\
         \"occurred_at\":\"Дата и время совершения\",\
         \"booked_at\":\"Дата и время отображения по счету\",\
         \"amount\":\"Сумма в валюте счёта\",\
@@ -499,7 +499,7 @@ mod tests {
     async fn with_sources(router: &Router) {
         let (status, body) = call(
             router.clone(),
-            post("/api/settings", r#"{"sources":"sample\nbnb"}"#),
+            post("/api/settings", r#"{"sources":"sample\ndemo"}"#),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -511,7 +511,7 @@ mod tests {
 
         let (status, body) = call(
             router.clone(),
-            preview("BankA-Bank.csv", STATEMENT.as_bytes()),
+            preview("Statement.csv", STATEMENT.as_bytes()),
         )
         .await;
 
@@ -526,7 +526,7 @@ mod tests {
             .iter()
             .find(|column| column["name"] == "Дата и время совершения")
             .expect("the header is offered");
-        assert_eq!(executed["sample"][0], "19.07.2026 10:15:00");
+        assert_eq!(executed["sample"][0], "05.03.2026 10:15:00");
 
         let (_, spreadsheet) = call(router, preview("workbook.xlsx", WORKBOOK)).await;
         let view: serde_json::Value = serde_json::from_str(&spreadsheet).expect("valid JSON");
@@ -542,18 +542,18 @@ mod tests {
 
         let (status, body) = call(
             router.clone(),
-            upload(BankA_MAPPING, "BankA-Bank.csv", STATEMENT),
+            upload(CARD_MAPPING, "Statement.csv", STATEMENT),
         )
         .await;
 
         assert_eq!(status, StatusCode::OK, "{body}");
         let report: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
         assert_eq!(report["inserted"], 1);
-        assert_eq!(report["files"][0]["name"], "BankA-Bank.csv");
+        assert_eq!(report["files"][0]["name"], "Statement.csv");
         assert_eq!(report["files"][0]["parsed"], 1);
         assert_eq!(report["unresolved"][0], "MARKETPAY*FRESH");
 
-        let (_, again) = call(router, upload(BankA_MAPPING, "BankA-Bank.csv", STATEMENT)).await;
+        let (_, again) = call(router, upload(CARD_MAPPING, "Statement.csv", STATEMENT)).await;
         let report: serde_json::Value = serde_json::from_str(&again).expect("valid JSON");
         assert_eq!(report["inserted"], 0);
         assert_eq!(report["duplicates"], 1);
@@ -564,7 +564,7 @@ mod tests {
         let router = served();
 
         let universal = "occurred_at,source,amount,currency,description\n\
-                        2026-07-22 15:00:00,cash,-600000.00,VND,market\n";
+                        2026-03-12 13:59:44,cash,-600000.00,VND,market\n";
         let from_column = "{\"columns\":{\"occurred_at\":\"occurred_at\",\"source\":\"source\",\
                           \"amount\":\"amount\",\"currency\":\"currency\",\
                           \"description\":\"description\"}}";
@@ -608,7 +608,7 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(body.contains("horsebank"), "{body}");
 
-        let (status, body) = call(served(), upload(BankA_MAPPING, "x.txt", STATEMENT)).await;
+        let (status, body) = call(served(), upload(CARD_MAPPING, "x.txt", STATEMENT)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(body.contains("Settings"), "{body}");
 
@@ -769,7 +769,7 @@ mod tests {
             router.clone(),
             post(
                 "/api/rules",
-                r#"{"description":"description like \"MARKETPAY.*\" and amount > 20",
+                r#"{"description":"description like \"MARKETPAY.*\" and amount > 15",
                     "category":"Подписки","condition":true}"#,
             ),
         )
@@ -1023,7 +1023,7 @@ mod tests {
 
         let (status, body) = call(
             router,
-            get("/api/transactions?exclude_categories=%D0%B2%D0%B8%D0%B7%D1%8B"),
+            get("/api/transactions?exclude_categories=%D0%BF%D0%BE%D0%B4%D0%BF%D0%B8%D1%81%D0%BA%D0%B8"),
         )
         .await;
 

@@ -7,7 +7,7 @@
 //! needs no matching at all.
 //!
 //! Amount cells may carry their currency at the end (`- 15.53 EUR`, the way
-//! BankA-Bank prints them); the code fills that amount's currency when the plan
+//! the bank prints them); the code fills that amount's currency when the plan
 //! does not name one. Rows the bank has not settled yet are skipped rather
 //! than recorded twice: because a matched `status` column says so, or because
 //! the booked date is still `В обработке`.
@@ -486,7 +486,7 @@ mod tests {
                 &ImportPlan::identity(),
                 format!(
                     "{UNIVERSAL}\n\
-                     2026-08-11 18:45:00,,sample,Black,*1234,Магазин 21,,Супермаркеты,-600.00,RUB,\
+                     2026-02-11 18:31:44,,sample,Main,*1234,Магазин 21,,Супермаркеты,-600.00,RUB,\
                      ,,-,5411"
                 )
                 .as_bytes(),
@@ -496,12 +496,12 @@ mod tests {
         let [row] = statement.transactions.as_slice() else {
             panic!("expected exactly one transaction");
         };
-        assert_eq!(row.occurred_at(), datetime!(2026-08-11 18:45:00));
+        assert_eq!(row.occurred_at(), datetime!(2026-02-11 18:31:44));
         assert_eq!(
             row.source(),
             &Source::new("sample").expect("a labelled source")
         );
-        assert_eq!(row.account(), Some("Black"));
+        assert_eq!(row.account(), Some("Main"));
         assert_eq!(row.card(), Some("*1234"));
         assert_eq!(row.description(), "Магазин 21");
         assert_eq!(row.category(), Some("Супермаркеты"));
@@ -524,7 +524,7 @@ mod tests {
                 (Field::Currency, Binding::Constant("VND".to_owned())),
                 (Field::City, Binding::Constant("SOME CITY".to_owned())),
             ],
-            "date,sum,note\n11/09/2026 15:03,100000.00,IVANOV IVAN",
+            "date,sum,note\n11/02/2026 15:03,100000.00,IVANOV IVAN",
         );
 
         let [row] = statement.transactions.as_slice() else {
@@ -551,7 +551,7 @@ mod tests {
                 (Field::Description, column("note")),
             ],
             "booked,executed,operation amount,account amount,note\n\
-             22.07.2026 15:00:00,19.07.2026 10:15:00,- 600000.00 VND,- 20.00 EUR,MARKETPAY*FRESH",
+             12.03.2026 13:59:44,05.03.2026 10:15:00,- 600000.00 VND,- 20.00 EUR,MARKETPAY*FRESH",
         );
 
         let [row] = statement.transactions.as_slice() else {
@@ -564,7 +564,7 @@ mod tests {
         );
         assert_eq!(
             row.booked_at(),
-            Some(datetime!(2026-07-22 15:00:00)),
+            Some(datetime!(2026-03-12 13:59:44)),
             "a booked date that differs is kept"
         );
     }
@@ -579,7 +579,7 @@ mod tests {
                 (Field::OriginalAmount, column("operation amount")),
             ],
             "executed,operation amount,account amount\n\
-             19.07.2026 10:15:00,600000.00,20.00 EUR",
+             05.03.2026 10:15:00,600000.00,20.00 EUR",
         );
 
         assert!(statement.transactions.is_empty());
@@ -594,7 +594,7 @@ mod tests {
                 (Field::OccurredAt, column("date")),
                 (Field::Amount, column("sum")),
             ],
-            "date,sum\n08.09.2026 12:50:11,40000,00",
+            "date,sum\n08.04.2026 12:40:11,40000,00",
         );
 
         assert!(statement.transactions.is_empty());
@@ -611,7 +611,7 @@ mod tests {
                 (Field::Currency, column("account currency")),
             ],
             "executed,account amount,account currency\n\
-             19.07.2026 10:15:00,50.00 USD,EUR",
+             05.03.2026 10:15:00,50.00 USD,EUR",
         );
 
         assert_eq!(statement.transactions[0].amount().to_string(), "50.00 EUR");
@@ -628,9 +628,9 @@ mod tests {
                 (Field::Status, column("status")),
             ],
             "date,sum,cur,status\n\
-             08.09.2026 12:50:11,1.00,RUB,Ок\n\
-             08.09.2026 12:40:12,2.00,RUB,FAILED\n\
-             08.09.2026 12:40:13,3.00,RUB,HOLD",
+             08.04.2026 12:40:11,1.00,RUB,Ок\n\
+             08.04.2026 12:40:12,2.00,RUB,FAILED\n\
+             08.04.2026 12:40:13,3.00,RUB,HOLD",
         );
 
         assert_eq!(statement.transactions.len(), 1);
@@ -658,7 +658,7 @@ mod tests {
                 (Field::Amount, column("account amount")),
             ],
             "booked,executed,account amount\n\
-             В обработке,11.09.2026 12:04:50,- 15.00 EUR",
+             В обработке,10.04.2026 12:04:50,- 15.00 EUR",
         );
 
         assert!(statement.transactions.is_empty());
@@ -675,7 +675,7 @@ mod tests {
                 (Field::Currency, Binding::Constant("EUR".to_owned())),
                 (Field::Source, column("bank")),
             ],
-            "date,sum,bank\n08.09.2026 12:50:11,1.00,",
+            "date,sum,bank\n08.04.2026 12:40:11,1.00,",
         );
 
         assert!(statement.transactions.is_empty());
@@ -691,7 +691,7 @@ mod tests {
                 (Field::Amount, column("сумма")),
                 (Field::Currency, column("валюта")),
             ],
-            "\"дата\";\"сумма\";\"валюта\"\n\"08.09.2026 12:50:11\";\"-600,00\";\"RUB\"",
+            "\"дата\";\"сумма\";\"валюта\"\n\"08.04.2026 12:40:11\";\"-600,00\";\"RUB\"",
         );
 
         assert_eq!(
@@ -710,7 +710,7 @@ mod tests {
                 (Field::Currency, Binding::Constant("RUB".to_owned())),
                 (Field::City, column("city")),
             ],
-            "date,sum\n08.09.2026 12:50:11,1.00",
+            "date,sum\n08.04.2026 12:40:11,1.00",
         );
 
         let [row] = statement.transactions.as_slice() else {
@@ -732,7 +732,7 @@ mod tests {
                         (Field::Currency, Binding::Constant("RUB".to_owned())),
                     ],
                 ),
-                b"date,cur\n08.09.2026 12:50:11,RUB",
+                b"date,cur\n08.04.2026 12:40:11,RUB",
             )
             .expect_err("the amount column is mandatory");
 
@@ -751,7 +751,7 @@ mod tests {
                         (Field::Currency, Binding::Constant("roubles".to_owned())),
                     ],
                 ),
-                b"date,sum\n08.09.2026 12:50:11,1.00",
+                b"date,sum\n08.04.2026 12:40:11,1.00",
             )
             .expect_err("the constant is not a currency");
 
@@ -768,7 +768,7 @@ mod tests {
                 (Field::Currency, Binding::Constant("RUB".to_owned())),
                 (Field::Mcc, column("mcc")),
             ],
-            "date,sum,mcc\n08.09.2026 12:50:11,1.00,кафе",
+            "date,sum,mcc\n08.04.2026 12:40:11,1.00,кафе",
         );
 
         assert_eq!(statement.transactions[0].mcc(), None);
@@ -777,7 +777,7 @@ mod tests {
 
     #[test]
     fn windows_1251_files_are_decoded() {
-        let csv = "\"Дата\";\"Сумма\";\"Валюта\"\n\"08.09.2026 12:50:11\";\"1,00\";\"RUB\"";
+        let csv = "\"Дата\";\"Сумма\";\"Валюта\"\n\"08.04.2026 12:40:11\";\"1,00\";\"RUB\"";
         let (encoded, _, had_errors) = encoding_rs::WINDOWS_1251.encode(csv);
         assert!(!had_errors, "the fixture must be representable");
 
@@ -809,7 +809,7 @@ mod tests {
 
     #[test]
     fn preview_shows_the_header_and_the_first_rows() {
-        let file = preview(b"date;sum\n08.09.2026;1,00\n07.09.2026;2,00").expect("readable");
+        let file = preview(b"date;sum\n08.04.2026;1,00\n07.04.2026;2,00").expect("readable");
 
         assert_eq!(file.delimiter, b';');
         assert_eq!(
@@ -817,7 +817,7 @@ mod tests {
             vec![
                 ColumnPreview {
                     name: "date".to_owned(),
-                    sample: vec!["08.09.2026".to_owned(), "07.09.2026".to_owned()],
+                    sample: vec!["08.04.2026".to_owned(), "07.04.2026".to_owned()],
                 },
                 ColumnPreview {
                     name: "sum".to_owned(),

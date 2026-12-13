@@ -591,9 +591,9 @@ mod tests {
         let eur = Currency::new("EUR").expect("valid code");
         Transaction::builder(
             source("demo"),
-            datetime!(2026-07-18 9:52:26),
+            datetime!(2026-03-05 9:42:26),
             Money::from_minor_units(5000, eur),
-            "BankA-BANK P2P",
+            "BANK P2P",
         )
     }
 
@@ -603,8 +603,8 @@ mod tests {
         assert_eq!(builder().build().kind(), TransactionKind::Income);
         let expense = Transaction::builder(
             source("sample"),
-            datetime!(2026-08-11 18:45:00),
-            Money::from_minor_units(-62_492, eur),
+            datetime!(2026-02-11 18:31:44),
+            Money::from_minor_units(-60_000, eur),
             "Monetka",
         )
         .build();

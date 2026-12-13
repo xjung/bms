@@ -67,7 +67,7 @@ fn populated() -> SqliteStore {
     let transactions = [
         transaction(
             datetime!(2026-07-05 10:00:00),
-            -62_492,
+            -60_000,
             "RUB",
             "Супермаркеты",
         ),
@@ -130,7 +130,7 @@ fn re_importing_the_same_transactions_inserts_nothing() {
     let repository = populated();
     let same = [transaction(
         datetime!(2026-07-05 10:00:00),
-        -62_492,
+        -60_000,
         "RUB",
         "Супермаркеты",
     )];
@@ -328,7 +328,7 @@ fn a_preview_promises_exactly_what_recategorising_does() {
 #[test]
 fn a_preview_of_a_literal_rule_counts_the_rows_it_names() {
     let repository = populated();
-    let rule = CategoryRule::new("row -62492 Супермаркеты", "Продукты").expect("a rule");
+    let rule = CategoryRule::new("row -60000 Супермаркеты", "Продукты").expect("a rule");
 
     let preview = repository.matching(&rule, &[], 10).expect("previewable");
 
@@ -1029,7 +1029,7 @@ fn a_condition_sees_every_field_of_a_stored_row() {
     let ride = Transaction::builder(
         source("demo"),
         datetime!(2026-09-11 9:30:00),
-        Money::from_minor_units(-1565, currency("EUR")),
+        Money::from_minor_units(-2500, currency("EUR")),
         "Uber* TRIP-3355",
     )
     .original_amount(Some(Money::from_minor_units(-25_000_000, currency("VND"))))
@@ -1133,12 +1133,12 @@ fn a_rule_a_stricter_one_outranks_leaves_that_rule_its_transactions() {
         uber_payment(
             datetime!(2026-09-12 9:31:00),
             "Uber* HELP-7734",
-            10_000_000,
+            12_000_000,
         ),
         uber_payment(
             datetime!(2026-09-13 0:05:48),
             "Uber* EATS-2210",
-            10_000_000,
+            12_000_000,
         ),
     ];
     repository
@@ -1208,7 +1208,7 @@ fn filters_by_currency_and_leaves_out_named_descriptions() {
             Some("Переводы"),
         ),
         described(datetime!(2026-07-21 11:20:00), "ПЕРЕВОД Анне", Some("Кафе")),
-        transaction(datetime!(2026-07-22 10:00:00), -62_492, "RUB", "Продукты"),
+        transaction(datetime!(2026-07-22 10:00:00), -60_000, "RUB", "Продукты"),
     ];
     repository
         .save_all(&transactions)
@@ -1236,7 +1236,7 @@ fn filters_by_currency_and_leaves_out_named_descriptions() {
     let descriptions: Vec<&str> = kept.iter().map(Transaction::description).collect();
     assert_eq!(
         descriptions,
-        ["row -62492 Продукты", "Магазин 21"],
+        ["row -60000 Продукты", "Магазин 21"],
         "newest first, with case and spelling folded on both sides"
     );
 

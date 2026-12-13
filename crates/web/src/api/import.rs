@@ -189,7 +189,7 @@ fn why_unreadable(name: &str, bytes: &[u8]) -> Option<String> {
     }
     if bytes.starts_with(b"%PDF") {
         return Some(format!(
-            "`{name}` is a PDF; scripts/pdf_converter.py turns it into a CSV first"
+            "`{name}` is a PDF; export or convert it to a CSV first"
         ));
     }
     None

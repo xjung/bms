@@ -274,7 +274,7 @@ mod tests {
                 .map(|byte| {
                     Transaction::builder(
                         plan.source().cloned().unwrap_or_else(|| self.0.clone()),
-                        datetime!(2026-07-18 9:52:26),
+                        datetime!(2026-03-05 9:42:26),
                         Money::from_minor_units(i64::from(*byte), currency),
                         format!("row {byte}"),
                     )

@@ -52,7 +52,7 @@ pub fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, ParseError> {
     }
 }
 
-/// Parse a statement timestamp such as `08.09.2026 12:50:11`.
+/// Parse a statement timestamp such as `08.04.2026 12:40:11`.
 ///
 /// The day may be separated by dots or by slashes — the banks here do one or
 /// the other and all of them put the day first — or written the way this
@@ -68,8 +68,8 @@ pub fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, ParseError> {
 ///
 /// ```
 /// use bms_adapters::text::parse_datetime;
-/// assert_eq!(parse_datetime("30.06.2026 09:21:45")?.to_string(), "2026-06-30 9:21:45.0");
-/// assert_eq!(parse_datetime("2026-08-21 15:33:23")?.to_string(), "2026-08-21 15:33:23.0");
+/// assert_eq!(parse_datetime("01.02.2026 09:11:45")?.to_string(), "2026-02-01 9:11:45.0");
+/// assert_eq!(parse_datetime("2026-02-21 15:03:23")?.to_string(), "2026-02-21 15:03:23.0");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn parse_datetime(text: &str) -> Result<PrimitiveDateTime, DateTimeError> {
@@ -127,47 +127,47 @@ mod tests {
     #[test]
     fn parses_statement_timestamps() {
         assert_eq!(
-            parse_datetime("08.09.2026 12:50:11"),
-            Ok(datetime!(2026-09-08 12:50:11))
+            parse_datetime("08.04.2026 12:40:11"),
+            Ok(datetime!(2026-04-08 12:40:11))
         );
         assert_eq!(
-            parse_datetime(" 18.07.2026  09:52 "),
-            Ok(datetime!(2026-07-18 9:42:00))
+            parse_datetime(" 05.03.2026  09:42 "),
+            Ok(datetime!(2026-03-05 9:42:00))
         );
         assert_eq!(
-            parse_datetime("30.06.2026"),
-            Ok(datetime!(2026-06-30 0:00:00))
+            parse_datetime("01.02.2026"),
+            Ok(datetime!(2026-02-01 0:00:00))
         );
         assert_eq!(
-            parse_datetime("21/09/2026 15:33:23"),
-            Ok(datetime!(2026-08-21 15:33:23))
+            parse_datetime("21/02/2026 15:03:23"),
+            Ok(datetime!(2026-02-21 15:03:23))
         );
         assert_eq!(
-            parse_datetime("21/09/2026"),
-            Ok(datetime!(2026-08-21 0:00:00))
+            parse_datetime("21/02/2026"),
+            Ok(datetime!(2026-02-21 0:00:00))
         );
     }
 
     #[test]
     fn parses_the_timestamps_the_universal_format_carries() {
         assert_eq!(
-            parse_datetime("2026-08-21 15:33:23"),
-            Ok(datetime!(2026-08-21 15:33:23))
+            parse_datetime("2026-02-21 15:03:23"),
+            Ok(datetime!(2026-02-21 15:03:23))
         );
         assert_eq!(
-            parse_datetime("2026-08-21 15:33"),
-            Ok(datetime!(2026-08-21 15:33:00))
+            parse_datetime("2026-02-21 15:03"),
+            Ok(datetime!(2026-02-21 15:03:00))
         );
         assert_eq!(
-            parse_datetime("2026-08-21"),
-            Ok(datetime!(2026-08-21 0:00:00))
+            parse_datetime("2026-02-21"),
+            Ok(datetime!(2026-02-21 0:00:00))
         );
     }
 
     #[test]
     fn rejects_non_timestamps() {
         assert!(parse_datetime("").is_err());
-        assert!(parse_datetime("08.09.2026 25:40:11").is_err());
+        assert!(parse_datetime("08.04.2026 25:40:11").is_err());
         assert!(parse_datetime("2026-13-08").is_err());
     }
 }

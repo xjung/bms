@@ -597,15 +597,15 @@ mod tests {
     fn transactions_gain_an_original_column_only_when_needed() {
         let plain = Transaction::builder(
             Source::new("sample").expect("a labelled source"),
-            datetime!(2026-08-11 18:45:00),
-            Money::from_minor_units(-62_492, currency("RUB")),
+            datetime!(2026-02-11 18:31:44),
+            Money::from_minor_units(-60_000, currency("RUB")),
             "Магазин 21",
         )
         .category(Some("Супермаркеты".to_owned()))
         .build();
         let foreign = Transaction::builder(
             Source::new("demo").expect("a labelled source"),
-            datetime!(2026-07-19 10:15:00),
+            datetime!(2026-03-05 10:15:00),
             Money::from_minor_units(-2000, currency("EUR")),
             "MARKETPAY",
         )
@@ -628,7 +628,7 @@ mod tests {
             group: "Супермаркеты".to_owned(),
             currency: currency("RUB"),
             income_minor: 0,
-            expense_minor: 62_492,
+            expense_minor: 60_000,
             count: 1,
         };
         let report = SummaryReport {
@@ -755,7 +755,7 @@ mod tests {
             points: vec![
                 ProfitPoint {
                     month: Month::parse("2026-03").expect("a month"),
-                    planned_income: Money::from_minor_units(10_000_000, rub),
+                    planned_income: Money::from_minor_units(12_000_000, rub),
                     planned_spend: Money::from_minor_units(6_000_000, rub),
                     planned_profit: Money::from_minor_units(4_000_000, rub),
                     planned: true,
@@ -774,7 +774,7 @@ mod tests {
                     actual_profit: Money::from_minor_units(-1_000, rub),
                 },
             ],
-            planned_income: Money::from_minor_units(10_000_000, rub),
+            planned_income: Money::from_minor_units(12_000_000, rub),
             planned_spend: Money::from_minor_units(6_000_000, rub),
             planned_profit: Money::from_minor_units(4_000_000, rub),
             actual_income: Money::from_minor_units(9_000_000, rub),

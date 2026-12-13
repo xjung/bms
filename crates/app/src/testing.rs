@@ -26,7 +26,7 @@ fn lock<T>(cell: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// A transaction with the given description and category, for test fixtures.
 #[must_use]
 pub fn transaction(description: &str, category: Option<&str>) -> Transaction {
-    dated_transaction(datetime!(2026-07-19 10:15:00), description, category)
+    dated_transaction(datetime!(2026-03-05 10:15:00), description, category)
 }
 
 /// A transaction at a specific time, so fingerprints differ.

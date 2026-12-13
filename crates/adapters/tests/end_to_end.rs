@@ -24,7 +24,7 @@ impl TempDatabase {
 
     fn statement(&self) -> PathBuf {
         let path = self.path.with_extension("csv");
-        std::fs::write(&path, SMALL_BankA).expect("the statement is writable");
+        std::fs::write(&path, SMALL_CARD).expect("the statement is writable");
         path
     }
 }
@@ -38,18 +38,18 @@ impl Drop for TempDatabase {
     }
 }
 
-const SMALL_BankA: &str = "\
+const SMALL_CARD: &str = "\
 Дата и время отображения по счёту,Дата и время совершения,Тип операции,Описание,Сумма в валюте операции,Сумма в валюте счёта,Остаток после операции,Город,МСС категория
-30.06.2026 09:21:45,30.06.2026 09:21:45,Капитализация по вкладу,-,0.00 EUR,0.00 EUR,0.00 EUR,-,-
-20.07.2026 17:18:31,18.07.2026 09:52:26,Зачисление на счет,BANK P2P TRANSFER,50.00 EUR,50.00 EUR,50.00 EUR,REGION NORTH,6012
-20.07.2026 17:18:31,18.07.2026 10:11:44,Зачисление на счет,BANK P2P TRANSFER,250.00 EUR,250.00 EUR,300.00 EUR,REGION NORTH,6012
-22.07.2026 15:00:00,19.07.2026 10:15:00,Безналичная оплата,MARKETPAY*FRESH,- 600000.00 VND,- 20.00 EUR,280.00 EUR,SOME CITY,9399
-23.07.2026 14:10:03,20.07.2026 11:20:00,Безналичная оплата,MARKETPAY*FRESH,- 600000.00 VND,- 20.00 EUR,263.33 EUR,SOME CITY,9399
+01.02.2026 09:11:45,01.02.2026 09:11:45,Капитализация по вкладу,-,0.00 EUR,0.00 EUR,0.00 EUR,-,-
+07.03.2026 17:08:31,05.03.2026 09:42:26,Зачисление на счет,BANK P2P TRANSFER,50.00 EUR,50.00 EUR,50.00 EUR,REGION NORTH,6012
+07.03.2026 17:08:31,05.03.2026 10:01:44,Зачисление на счет,BANK P2P TRANSFER,250.00 EUR,250.00 EUR,300.00 EUR,REGION NORTH,6012
+12.03.2026 13:59:44,05.03.2026 10:15:00,Безналичная оплата,MARKETPAY*FRESH,- 600000.00 VND,- 20.00 EUR,280.00 EUR,SOME CITY,9399
+13.03.2026 14:00:03,06.03.2026 11:20:00,Безналичная оплата,MARKETPAY*FRESH,- 600000.00 VND,- 20.00 EUR,263.33 EUR,SOME CITY,9399
 ";
 
 fn example(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../data_examples")
+        .join("tests/fixtures")
         .join(name)
 }
 
@@ -76,7 +76,7 @@ fn sample_plan() -> ImportPlan {
     )
 }
 
-fn demo_plan() -> ImportPlan {
+fn card_plan() -> ImportPlan {
     ImportPlan::new(
         Some(Source::new("demo").expect("a labelled source")),
         HashMap::from([
@@ -98,17 +98,17 @@ fn import_samples(database: &Path) -> (usize, usize) {
     let parser = UniversalCsvParser::new();
     let import = ImportStatements::new(&reader, &parser, &repository, &SilentProgress);
 
-    let sample = import
+    let wallet = import
         .execute(&sample_plan(), &[example("sample_statement.csv")])
-        .expect("the BankT sample imports");
-    let demo = import
-        .execute(&demo_plan(), &[example("card_initial.csv")])
-        .expect("the BankA-Bank sample imports");
+        .expect("the wallet sample imports");
+    let card = import
+        .execute(&card_plan(), &[example("card_initial.csv")])
+        .expect("the card sample imports");
 
-    assert!(sample.is_complete() && demo.is_complete());
+    assert!(wallet.is_complete() && card.is_complete());
     (
-        sample.inserted + demo.inserted,
-        sample.duplicates + demo.duplicates,
+        wallet.inserted + card.inserted,
+        wallet.duplicates + card.duplicates,
     )
 }
 
@@ -168,7 +168,7 @@ fn summarising_the_samples_keeps_currencies_apart() {
         .iter()
         .find(|total| total.currency.as_str() == "RUB")
         .expect("a rouble total exists");
-    assert_eq!(roubles.income_minor, 7_764_019);
+    assert_eq!(roubles.income_minor, 7_512_000);
     assert_eq!(roubles.expense_minor, 4_150_000);
 
     let spending = query
@@ -189,7 +189,7 @@ fn summarising_the_samples_keeps_currencies_apart() {
     );
 }
 
-fn import_sample(database: &Path) -> bms_app::ImportReport {
+fn import_wallet(database: &Path) -> bms_app::ImportReport {
     let repository = SqliteStore::open(database).expect("database opens");
     let reader = FileStatementReader::new();
     let parser = UniversalCsvParser::new();
@@ -197,24 +197,24 @@ fn import_sample(database: &Path) -> bms_app::ImportReport {
     ImportStatements::new(&reader, &parser, &repository, &SilentProgress)
         .with_categories(&categorize)
         .execute(&sample_plan(), &[example("sample_statement.csv")])
-        .expect("the BankT sample imports")
+        .expect("the wallet sample imports")
 }
 
-fn import_demo(database: &TempDatabase) -> bms_app::ImportReport {
+fn import_card(database: &TempDatabase) -> bms_app::ImportReport {
     let repository = SqliteStore::open(&database.path).expect("database opens");
     let reader = FileStatementReader::new();
     let parser = UniversalCsvParser::new();
     let categorize = CategorizeTransactions::new(&repository, &repository);
     ImportStatements::new(&reader, &parser, &repository, &SilentProgress)
         .with_categories(&categorize)
-        .execute(&demo_plan(), &[database.statement()])
+        .execute(&card_plan(), &[database.statement()])
         .expect("the statement imports")
 }
 
 #[test]
 fn rules_written_after_an_import_decide_it_on_the_next_one() {
     let database = TempDatabase::new("categories");
-    let first = import_demo(&database);
+    let first = import_card(&database);
     let categories = first.categories.expect("the categoriser ran");
 
     assert_eq!(first.inserted, 5);
@@ -245,7 +245,7 @@ fn rules_written_after_an_import_decide_it_on_the_next_one() {
         .set("-", "Проценты", Matching::Literal)
         .expect("a rule may name the placeholder description");
 
-    let second = import_demo(&database);
+    let second = import_card(&database);
     let categories = second.categories.expect("the categoriser ran");
     assert_eq!(second.duplicates, 5);
     assert!(
@@ -279,7 +279,7 @@ fn rules_written_after_an_import_decide_it_on_the_next_one() {
 #[test]
 fn editing_a_rule_recategorises_history() {
     let database = TempDatabase::new("rules");
-    import_demo(&database);
+    import_card(&database);
 
     let repository = SqliteStore::open(&database.path).expect("database reopens");
     let manage = ManageRules::new(&repository, &repository, &repository);
@@ -329,7 +329,7 @@ fn editing_a_rule_recategorises_history() {
 #[test]
 fn forgetting_a_rule_hands_its_rows_to_the_rule_that_remains() {
     let database = TempDatabase::new("redecide");
-    import_demo(&database);
+    import_card(&database);
     let repository = SqliteStore::open(&database.path).expect("database reopens");
     let manage = ManageRules::new(&repository, &repository, &repository);
 
@@ -373,7 +373,7 @@ fn forgetting_a_rule_hands_its_rows_to_the_rule_that_remains() {
 fn an_unanswerable_import_reports_what_it_could_not_categorise() {
     let database = TempDatabase::new("unanswered");
 
-    let report = import_demo(&database);
+    let report = import_card(&database);
     let categories = report.categories.expect("the categoriser ran");
 
     assert_eq!(report.inserted, 5, "the transactions are stored either way");
@@ -433,7 +433,7 @@ fn the_report_lists_what_the_banks_left_undecided() {
     assert_eq!(settled.unreviewed.len(), 3);
     assert_eq!(settled.categories.len(), 1);
 
-    let repeat = import_sample(&database.path);
+    let repeat = import_wallet(&database.path);
     let categories = repeat.categories.expect("the categoriser ran");
     assert_eq!(repeat.duplicates, 6, "nothing new was stored");
     assert_eq!(categories.unified, 1, "Супермаркеты arrived as Продукты");
@@ -488,7 +488,7 @@ fn a_merge_under_the_wrong_name_can_be_renamed_afterwards() {
         .map(|entry| (entry.category.name(), entry.transactions))
         .collect();
     assert_eq!(approved, [("Продукты", 2)]);
-    let repeat = import_sample(&database.path);
+    let repeat = import_wallet(&database.path);
     let categories = repeat.categories.expect("the categoriser ran");
     assert_eq!(
         categories.unified, 2,

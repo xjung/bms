@@ -276,7 +276,7 @@ mod tests {
 
     #[test]
     fn parses_signs_and_group_separators() {
-        assert_eq!(parse_minor_units("-600,00"), Ok(-62_492));
+        assert_eq!(parse_minor_units("-600,00"), Ok(-60_000));
         assert_eq!(parse_minor_units("\u{2212}20.00"), Ok(-2000));
         assert_eq!(parse_minor_units("+1\u{a0}234,56"), Ok(123_456));
         assert_eq!(parse_minor_units("1 234 567.89"), Ok(123_456_789));

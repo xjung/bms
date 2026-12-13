@@ -29,7 +29,7 @@ pub struct DateTimeError {
 /// ```
 /// use bms_domain::datetime;
 /// use time::macros::datetime;
-/// assert_eq!(datetime::format(datetime!(2026-07-18 9:52:26)), "2026-07-18 09:42:26");
+/// assert_eq!(datetime::format(datetime!(2026-03-05 9:42:26)), "2026-03-05 09:42:26");
 /// ```
 #[must_use]
 pub fn format(value: PrimitiveDateTime) -> String {
@@ -55,12 +55,12 @@ mod tests {
 
     #[test]
     fn round_trips() {
-        let text = "2026-07-18 09:42:26";
+        let text = "2026-03-05 09:42:26";
         assert_eq!(format(parse(text).expect("canonical input")), text);
     }
 
     #[test]
     fn rejects_statement_formatting() {
-        assert!(parse("18.07.2026 09:52:26").is_err());
+        assert!(parse("05.03.2026 09:42:26").is_err());
     }
 }

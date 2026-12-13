@@ -72,7 +72,7 @@ fn a_stricter_condition_keeps_the_rows_it_covers<S: TransactionRepository>(store
     save_all(store, std::slice::from_ref(&fare));
 
     let fallback = condition("description like \"Uber\\*.*\"", "Такси");
-    let tip = condition("amount > 20 and description like \"Uber\\*.*\"", "Крупное");
+    let tip = condition("amount > 15 and description like \"Uber\\*.*\"", "Крупное");
     let map = bms_domain::RuleMap::new(vec![fallback.clone(), tip.clone()]);
 
     let moved = store
