@@ -279,7 +279,7 @@ pub fn print_import(report: &ImportReport) {
 /// Report what categorisation did, and how to finish what it could not.
 ///
 /// The counters are only worth a line when something actually happened, which
-/// is not the case for a BankT import: those exports carry their own
+/// is not the case for a wallet import: those exports carry their own
 /// categories.
 pub fn print_categories(outcome: &CategoryOutcome) {
     let acted = outcome.assigned > 0 || outcome.unified > 0;

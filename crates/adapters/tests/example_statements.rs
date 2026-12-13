@@ -102,7 +102,7 @@ fn the_wallet_sample_maps_onto_the_universal_format() {
     assert_eq!(
         groceries.operation_type(),
         None,
-        "BankT reports no operation type"
+        "the wallet sample reports no operation type"
     );
 
     let transfer = &statement.transactions[5];

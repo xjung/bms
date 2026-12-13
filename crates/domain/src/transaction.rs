@@ -58,7 +58,7 @@ impl Source {
     /// ```
     /// use bms_domain::Source;
     /// assert_eq!(Source::new(" Wallet ")?.as_str(), "wallet");
-    /// assert_eq!(Source::new("BankT")?, Source::new("sample")?);
+    /// assert_eq!(Source::new("Sample")?, Source::new("sample")?);
     /// assert!(Source::new("  ").is_err());
     /// # Ok::<(), bms_domain::TransactionError>(())
     /// ```
@@ -691,7 +691,7 @@ mod tests {
             "demo"
         );
         assert_eq!(
-            "BankT".parse::<Source>().expect("a filled name").as_str(),
+            "Sample".parse::<Source>().expect("a filled name").as_str(),
             "sample"
         );
 
