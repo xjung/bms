@@ -469,6 +469,18 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* The standing "no sources yet" notice carries its own way out beside it. */
+.import-no-sources {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.import-no-sources .link {
+  flex: none;
+}
+
 /* ---------- layout ---------- */
 
 main {
