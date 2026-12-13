@@ -9,7 +9,12 @@ use bms_app::{
     ReviewCategories, SilentProgress, SummaryDimension, SummaryQuery, TransactionQuery,
     TransactionRepository,
 };
-use bms_domain::{Matching, Source};
+use bms_domain::Source;
+
+/// The sentence a rule for one description is written as.
+fn literal(description: &str) -> String {
+    format!(r#"description = "{}""#, description.replace('"', "\\\""))
+}
 
 struct TempDatabase {
     path: PathBuf,
@@ -228,21 +233,13 @@ fn rules_written_after_an_import_decide_it_on_the_next_one() {
     let repository = SqliteStore::open(&database.path).expect("database reopens");
     let manage = ManageRules::new(&repository, &repository, &repository);
     manage
-        .set(
-            "bank p2p transfer",
-            "Переводы",
-            Matching::Literal,
-        )
+        .set(&literal("bank p2p transfer"), "Переводы")
         .expect("both sides are filled");
     manage
-        .set(
-            r#"description like "MARKETPAY\*.*""#,
-            "Путешествия",
-            Matching::Condition,
-        )
+        .set(r#"description like "MARKETPAY\*.*""#, "Путешествия")
         .expect("a condition that reads");
     manage
-        .set("-", "Проценты", Matching::Literal)
+        .set(&literal("-"), "Проценты")
         .expect("a rule may name the placeholder description");
 
     let second = import_card(&database);
@@ -285,7 +282,7 @@ fn editing_a_rule_recategorises_history() {
     let manage = ManageRules::new(&repository, &repository, &repository);
 
     let change = manage
-        .set("marketpay*fresh", "перевод", Matching::Literal)
+        .set(&literal("MARKETPAY*FRESH"), "перевод")
         .expect("both sides are filled");
     assert_eq!(change.rule.category(), "перевод");
     assert_eq!(
@@ -294,7 +291,7 @@ fn editing_a_rule_recategorises_history() {
     );
 
     let change = manage
-        .set("MARKETPAY*FRESH", "Подписки", Matching::Literal)
+        .set(&literal("MARKETPAY*FRESH"), "Подписки")
         .expect("both sides are filled");
     assert_eq!(change.rule.category(), "Подписки");
     assert_eq!(change.updated, 2);
@@ -313,7 +310,7 @@ fn editing_a_rule_recategorises_history() {
     assert_eq!(rules.len(), 1, "one description, replaced twice");
     assert!(
         manage
-            .remove("MARKETPAY*FRESH", Matching::Literal)
+            .remove(&literal("MARKETPAY*FRESH"))
             .expect("the map is writable")
     );
     assert!(manage.list().expect("the map is readable").is_empty());
@@ -334,18 +331,10 @@ fn forgetting_a_rule_hands_its_rows_to_the_rule_that_remains() {
     let manage = ManageRules::new(&repository, &repository, &repository);
 
     manage
-        .set(
-            "BANK P2P TRANSFER",
-            "Переводы",
-            Matching::Literal,
-        )
+        .set(&literal("BANK P2P TRANSFER"), "Переводы")
         .expect("both sides are filled");
     let change = manage
-        .set(
-            r#"description like "BANK P2P.*""#,
-            "Поступления",
-            Matching::Condition,
-        )
+        .set(r#"description like "BANK P2P.*""#, "Поступления")
         .expect("a condition that reads");
     assert_eq!(
         change.updated, 0,
@@ -354,7 +343,7 @@ fn forgetting_a_rule_hands_its_rows_to_the_rule_that_remains() {
 
     assert!(
         manage
-            .remove("BANK P2P TRANSFER", Matching::Literal)
+            .remove(&literal("BANK P2P TRANSFER"))
             .expect("the map is writable")
     );
 
@@ -453,7 +442,7 @@ fn a_merge_under_the_wrong_name_can_be_renamed_afterwards() {
     let review = ReviewCategories::new(&store, &store, &store, &store);
     let rules = ManageRules::new(&store, &store, &store);
     rules
-        .set("Маркет", "Супермаркеты", Matching::Literal)
+        .set(&literal("Маркет"), "Супермаркеты")
         .expect("a rule is settable");
 
     let renaming = review

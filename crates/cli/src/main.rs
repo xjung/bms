@@ -19,7 +19,7 @@ use bms_app::{
     ImportPlan, ImportStatements, LoadRates, ManageRules, QueryTransactions, ReadBudget,
     ReviewCategories, SummaryDimension, SummaryQuery, TransactionQuery, TransactionRepository,
 };
-use bms_domain::{Currency, Matching, Month};
+use bms_domain::{Currency, Month};
 use clap::Parser;
 use time::{Date, OffsetDateTime};
 use tracing_subscriber::EnvFilter;
@@ -48,6 +48,10 @@ fn main() -> ExitCode {
 
 fn run() -> Result<bool> {
     let cli = Cli::parse();
+    if let Some(folder) = cli.db.parent() {
+        std::fs::create_dir_all(folder)
+            .with_context(|| format!("creating {}", folder.display()))?;
+    }
     let store = SqliteStore::open(&cli.db)
         .with_context(|| format!("opening database `{}`", cli.db.display()))?;
 
@@ -202,19 +206,15 @@ fn rules(store: &SqliteStore, command: RulesCommand) -> Result<()> {
         RulesCommand::Set {
             description,
             category,
-            condition,
         } => {
             let change = manage
-                .set(&description, &category, matching(condition))
+                .set(&description, &category)
                 .with_context(|| format!("mapping `{description}` to `{category}`"))?;
             output::print_rule_change(&change);
         }
-        RulesCommand::Remove {
-            description,
-            condition,
-        } => {
+        RulesCommand::Remove { description } => {
             if manage
-                .remove(&description, matching(condition))
+                .remove(&description)
                 .context("editing the category rules")?
             {
                 println!("forgot \"{description}\"");
@@ -236,14 +236,6 @@ fn backup(store: &SqliteStore, database: &Path, args: BackupArgs) -> Result<()> 
         .with_context(|| format!("writing a backup into `{}`", directory.display()))?;
     println!("{}", written.display());
     Ok(())
-}
-
-const fn matching(condition: bool) -> Matching {
-    if condition {
-        Matching::Condition
-    } else {
-        Matching::Literal
-    }
 }
 
 fn today() -> Date {

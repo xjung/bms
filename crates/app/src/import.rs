@@ -396,7 +396,7 @@ mod tests {
         let reader = StubReader(vec![(PathBuf::from("a.csv"), b"a".to_vec())]);
         let repository = FakeTransactionRepository::new();
         let rules = FakeRuleRepository::with_rules(vec![
-            CategoryRule::new("row 97", "Кафе").expect("fixture rule is valid"),
+            CategoryRule::new(r#"description = "row 97""#, "Кафе").expect("fixture rule is valid"),
         ]);
         let vocabulary = FakeVocabulary::default();
         let categorize = CategorizeTransactions::new(&rules, &vocabulary);

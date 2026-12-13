@@ -121,16 +121,13 @@ const PREVIEW_CATEGORY = "?";
 
 async function previewRule() {
   const section = $("rule-preview");
-  const condition = $("rule-condition").checked;
-  if (condition && !conditions.valid()) {
+  if (!conditions.valid()) {
     say(t("rules.incomplete", "finish or remove the unfinished condition"), true);
     return;
   }
-  const description = condition
-    ? conditions.sentence()
-    : $("rule-description").value.trim();
+  const description = conditions.sentence();
   if (!description) {
-    say(t("said.nothingToTest", "type a description or a condition first"), true);
+    say(t("said.nothingToTest", "type a condition first"), true);
     return;
   }
   let preview;
@@ -138,7 +135,6 @@ async function previewRule() {
     preview = await send("/api/rules/preview", {
       description,
       category: $("rule-category").value.trim() || PREVIEW_CATEGORY,
-      condition,
     });
   } catch (error) {
     section.hidden = false;
@@ -158,15 +154,7 @@ async function previewRule() {
     { n: preview.matched, moving: preview.moving },
   );
   const note = $("preview-note");
-  if (preview.meant_a_condition) {
-    note.hidden = false;
-    note.className = "note preview-hint";
-    note.textContent = t(
-      "preview.notTicked",
-      "This reads as a condition, but it was tried as a plain description. " +
-        'Tick "This is a condition" above and test again.',
-    );
-  } else if (preview.matched !== preview.moving) {
+  if (preview.matched !== preview.moving) {
     note.hidden = false;
     note.className = "note";
     note.textContent = t(
@@ -181,13 +169,7 @@ async function previewRule() {
   const body = $("preview-body");
   body.replaceChildren();
   if (!preview.rows.length) {
-    emptyRow(
-      body,
-      5,
-      preview.rule.matching === "condition"
-        ? t("preview.emptyCondition", "no transaction matches this condition")
-        : t("preview.emptyLiteral", "no transaction has exactly this description"),
-    );
+    emptyRow(body, 5, t("preview.emptyCondition", "no transaction matches this condition"));
     return;
   }
   const would = preview.rule.category;
@@ -231,8 +213,6 @@ function moreRow(rest) {
 }
 
 function editRule(rule) {
-  $("rule-condition").checked = true;
-  conditions.toggle(true);
   conditions.load(rule.description);
   $("rule-category").value = rule.category;
   $("rule-form").scrollIntoView({ block: "nearest" });
@@ -243,40 +223,25 @@ async function loadRules() {
   $("rules-count").textContent = t("rules.count", `${rules.length} rule(s)`, {
     n: rules.length,
   });
-  fill($("rules-body"), rules, 4, t("empty.rules", "no rules yet"), (rule) => {
+  fill($("rules-body"), rules, 3, t("empty.rules", "no rules yet"), (rule) => {
     const tr = element("tr");
-    const matching = element("td");
-    matching.append(
-      element(
-        "span",
-        rule.matching === "condition" ? "tag tag--condition" : "tag",
-        t(`matching.${rule.matching}`, rule.matching),
-      ),
-    );
     const actions = element("td", "right");
-    if (rule.matching === "condition") {
-      const edit = element("button", "link", t("edit", "Edit"));
-      edit.type = "button";
-      edit.addEventListener("click", () => editRule(rule));
-      actions.append(edit, " ");
-    }
+    const edit = element("button", "link", t("edit", "Edit"));
+    edit.type = "button";
+    edit.addEventListener("click", () => editRule(rule));
     const forget = element("button", "link", t("forget", "forget"));
     forget.type = "button";
     forget.addEventListener("click", () =>
       guard(async () => {
-        await send("/api/rules/remove", {
-          description: rule.description,
-          condition: rule.matching === "condition",
-        });
+        await send("/api/rules/remove", { description: rule.description });
         say(t("said.forgot", `forgot "${rule.description}"`, { name: rule.description }));
         await loadRules();
       }),
     );
-    actions.append(forget);
+    actions.append(edit, " ", forget);
     tr.append(
       element("td", "mono", rule.description),
       element("td", null, rule.category),
-      matching,
       actions,
     );
     return tr;

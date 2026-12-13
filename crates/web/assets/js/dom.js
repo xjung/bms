@@ -69,35 +69,42 @@ function placeOptions(list, box) {
 
 const dismissals = new WeakMap();
 
-function showFloating(node, spot, onClose) {
+/* A floating box closes on a click outside itself, in every browser: the
+   native popover's own light dismiss does it where it exists, and this
+   listener does it everywhere, anchor excepted — the box that opened it
+   decides for itself what its own click means. */
+function showFloating(node, spot, onClose, anchor) {
   node.classList.add("is-open");
-  if (POPOVER) {
-    if (!node.matches(":popover-open")) {
-      node.showPopover();
-    }
-  } else {
-    const dismiss = (event) => {
-      const outside =
-        event.type === "keydown" ? event.key === "Escape" : !node.contains(event.target);
-      if (outside) {
+  const held = dismissals.get(node);
+  if (held) {
+    document.removeEventListener("pointerdown", held.dismiss, true);
+    document.removeEventListener("keydown", held.dismiss, true);
+  }
+  const dismiss = (event) => {
+    if (event.type === "keydown") {
+      if (event.key === "Escape") {
         hideFloating(node);
       }
-    };
-    document.addEventListener("pointerdown", dismiss, true);
-    document.addEventListener("keydown", dismiss, true);
-    dismissals.set(node, { dismiss, onClose });
+      return;
+    }
+    if (!node.contains(event.target) && !(anchor && anchor.contains(event.target))) {
+      hideFloating(node);
+    }
+  };
+  if (POPOVER && !node.matches(":popover-open")) {
+    node.showPopover();
   }
+  document.addEventListener("pointerdown", dismiss, true);
+  document.addEventListener("keydown", dismiss, true);
+  dismissals.set(node, { dismiss, onClose });
   place(node, spot);
 }
 
 function hideFloating(node) {
   node.classList.remove("is-open");
   const held = dismissals.get(node);
-  if (POPOVER) {
-    if (node.matches(":popover-open")) {
-      node.hidePopover();
-    }
-    return;
+  if (POPOVER && node.matches(":popover-open")) {
+    node.hidePopover();
   }
   if (held) {
     document.removeEventListener("pointerdown", held.dismiss, true);

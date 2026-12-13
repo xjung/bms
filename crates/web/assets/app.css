@@ -172,6 +172,54 @@ body {
   border-color: var(--ledger-accent);
 }
 
+/* The one header button that opens a menu says so. */
+#open-data::after {
+  content: " ▾";
+  font-size: 0.7em;
+}
+
+/* ---------- the header's Data menu ---------- */
+
+.data-pop {
+  display: none;
+  position: fixed;
+  z-index: 40;
+  margin: 0;
+  padding: 0.4rem;
+  min-width: 11rem;
+  background: var(--ledger-raised);
+  border: 1px solid var(--ledger-line);
+  border-radius: 0.5rem;
+  box-shadow: 0 16px 36px rgba(20, 18, 15, 0.22);
+}
+
+.data-pop.is-open,
+.data-pop:popover-open {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.data-pop .data-item {
+  margin: 0;
+  width: 100%;
+  text-align: left;
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--ledger-ink);
+  border: 0;
+  background: transparent;
+  padding: 0.4rem 0.6rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.data-pop .data-item:hover,
+.data-pop .data-item:focus-visible {
+  color: var(--ledger-accent);
+  background: color-mix(in srgb, var(--ledger-accent) 10%, transparent);
+}
+
 /* ---------- the import dialog ---------- */
 
 /* Pico styles `dialog` as a flex-centred overlay that expects an `article`
@@ -332,6 +380,56 @@ body {
   margin-top: 0;
 }
 
+/* A titled group of settings inside a dialog. */
+.settings-group {
+  margin-top: 1.1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--ledger-line);
+}
+
+.settings-group h3 {
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ledger-muted);
+  margin: 0 0 0.6rem;
+}
+
+/* The rates the database already holds, folded away under the load report. */
+.rates-held {
+  margin-top: 1rem;
+}
+
+.rates-held summary {
+  cursor: pointer;
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ledger-muted);
+}
+
+.rates-held summary:hover,
+.rates-held[open] summary {
+  color: var(--ledger-ink);
+}
+
+.rates-held .scroller {
+  max-height: 14rem;
+  overflow: auto;
+  margin-top: 0.4rem;
+}
+
+.rates-held th,
+.rates-held td {
+  padding: 0.25rem 0.5rem;
+  font-size: 0.82rem;
+  text-align: center;
+}
+
 .report ul {
   margin: 0;
   padding-left: 1.1rem;
@@ -442,7 +540,7 @@ h2.section {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   gap: 0.7rem 0.9rem;
-  align-items: end;
+  align-items: start;
   padding: 0.95rem 1.1rem;
   margin-bottom: 1.6rem;
   background: var(--ledger-raised);
@@ -460,7 +558,18 @@ h2.section {
 
 .field--actions {
   display: flex;
+  align-items: center;
   gap: 0.5rem;
+  /* Fields sit under a one-line label; a button has none, so it drops one
+     label line to stand on the controls' own surface — and is exactly as
+     tall as an input, so its bottom edge meets theirs. */
+  align-self: start;
+  margin-top: 1.38rem;
+}
+
+.budget-exclude {
+  /* The same breath the forms under it take between each other. */
+  margin-bottom: 1.6rem;
 }
 
 .filters {
@@ -494,6 +603,12 @@ h2.section {
   border: 0;
 }
 
+.picker input {
+  /* A picker's chips sit close under its input; Pico's input margin would
+     push them a full line away wherever the field is not inside a form. */
+  margin-bottom: 0;
+}
+
 .picker + .chips {
   margin-top: 0.35rem;
 }
@@ -516,6 +631,13 @@ h2.section {
   font-size: 0.72rem;
   color: var(--ledger-muted);
   opacity: 0.85;
+}
+
+/* A currency naming the figure a label is about sits beside the label, not
+   under it: "Expected income RUB". */
+.field label small.label-currency {
+  display: inline;
+  margin-left: 0.4rem;
 }
 
 .field--check label {
@@ -562,17 +684,33 @@ h2.section {
   resize: vertical;
 }
 
+/* Every control in an inline form is the same height — Pico leaves inputs
+   taller than selects — so a row's fields and its buttons meet edge to edge. */
+.inline-form input,
+.inline-form select {
+  height: 2.5rem;
+  margin: 0;
+}
+
+/* Every button in an inline form is a small form control, whatever its
+   colour: the base resets Pico's full-width block button for all of them,
+   and only the colour differs below. */
 .inline-form button:not(.chip-x):not(.link) {
   margin: 0;
   width: auto;
+  height: 2.5rem;
   font-size: 0.86rem;
   font-weight: 500;
+  padding: 0 0.8rem;
+}
+
+.inline-form button:not(.chip-x):not(.link):not(.secondary) {
   background: var(--ledger-accent);
   border: 1px solid var(--ledger-accent);
   color: #fff;
 }
 
-.inline-form button:not(.chip-x):not(.link):hover {
+.inline-form button:not(.chip-x):not(.link):not(.secondary):hover {
   background: color-mix(in srgb, var(--ledger-accent) 85%, black);
   border-color: color-mix(in srgb, var(--ledger-accent) 85%, black);
 }
@@ -598,9 +736,18 @@ h2.section {
 
 .condition-row {
   display: grid;
-  grid-template-columns: minmax(7.5rem, 1fr) minmax(9rem, 1fr) minmax(12rem, 2fr) auto;
+  /* The last track is the row's ×; reserved in every row — an auto track
+     would shrink to nothing in rows without one and shift the fields. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 1.2rem;
   gap: 0.45rem;
   align-items: start;
+}
+
+.condition-foot {
+  display: flex;
+  align-items: baseline;
+  gap: 0.9rem;
+  margin-top: 0.45rem;
 }
 
 .condition-row select,
@@ -621,17 +768,13 @@ h2.section {
 }
 
 .condition-row .chip-x {
-  margin-top: 0.3rem;
-}
-
-.condition-add {
-  justify-self: start;
-  margin-top: 0.45rem;
+  /* Centered on the control beside it, not hung from the row's top. */
+  margin-top: 0.7rem;
 }
 
 .condition-sentence {
   display: block;
-  margin-top: 0.45rem;
+  flex: 1;
   font-family: var(--font-mono);
   font-size: 0.8rem;
   color: var(--ledger-muted);
@@ -639,8 +782,7 @@ h2.section {
 }
 
 .condition-raw {
-  justify-self: start;
-  margin-top: 0.35rem;
+  white-space: nowrap;
 }
 
 .condition-raw-text {

@@ -4,25 +4,34 @@ Budget management system: imports bank statement exports into a local SQLite
 database, categorises them and reports on them. Every import is one universal
 CSV format; scripts in `scripts/` convert a bank export in another shape.
 
-## Usage
+## Quick start
+
+Download `bms-cli` and `bms-web` from the
+[releases](https://github.com/xjung/bms/releases) and run:
 
 ```sh
-cargo build --release
-
-./target/release/bms import statement.csv     # repeatable: stored rows are skipped
-./target/release/bms list --from 2026-07-01 --to 2026-07-31 --kind expense
-./target/release/bms summary --group-by category --analytics-only
-./target/release/bms budget 2026-10          # this month by default
-
-./target/release/bms categories rename "Supermarket" Groceries   # a bank label, or a category
-./target/release/bms rules set "POS MARKET 000123" Groceries
-./target/release/bms rules set --condition 'description like "TAXI\*.*" and amount > 100' Taxi
-./target/release/bms backup                  # a copy before anything clever
+bms-web
 ```
 
-The database defaults to `./bms.db`, created on first use; override with
-`--db PATH` or `BMS_DB`. The same database in a browser —
-`cargo run -p bms-web -- --db bms.db` — serves <http://127.0.0.1:8642>.
+Open <http://127.0.0.1:8642> in the browser.
+
+## CLI usage
+
+```sh
+bms import statement.csv     # repeatable: stored rows are skipped
+bms list --from 2026-07-01 --to 2026-07-31 --kind expense
+bms summary --group-by category --analytics-only
+bms budget 2026-10          # this month by default
+
+bms categories rename "Supermarket" Groceries   # a bank label, or a category
+bms rules set 'description = "POS MARKET 000123"' Groceries
+bms rules set 'description like "TAXI\*.*" and amount > 100' Taxi
+bms backup                  # a copy before anything clever
+```
+
+Both `bms` and `bms-web` keep the database in the system's data directory —
+`~/.local/share/bms/bms.sqlite` on Linux, `%LOCALAPPDATA%\bms\bms.sqlite` on
+Windows — created on first use; override with `--db PATH` or `BMS_DB`.
 
 ## How it works
 
@@ -33,9 +42,10 @@ keyed by a BLAKE3 fingerprint over what the bank states — source, account,
 card, timestamp, both amounts, description — with everything a person may
 relabel excluded, so re-importing an overlapping export is safe and
 re-categorising never duplicates a row. A category is the owner's label,
-not the bank's: a rule maps one description — or a condition, a sentence
-about a transaction — to a category; a rename maps a bank's label to one;
-rows no rule covers stay uncategorised until a rule is written.
+not the bank's: a rule is a condition sentence about a transaction — one
+merchant included as `description = "POS MARKET 000123"` — mapped to a
+category; a rename maps a bank's label to one; rows no rule covers stay
+uncategorised until a rule is written.
 
 ## The web interface
 
@@ -55,23 +65,3 @@ columns onto them, or fills a field with one constant. Amounts are signed,
 in the account's currency; dates read `YYYY-MM-DD`, `DD.MM.YYYY` or
 `DD/MM/YYYY`. `amount` and `occurred_at` must be matched to columns and
 a source is required; rows not yet settled by the bank are skipped.
-
-## Windows
-
-```sh
-sudo pacman -S clang lld llvm         # once
-cargo install cargo-xwin
-rustup target add x86_64-pc-windows-msvc
-./scripts/build-windows.sh
-```
-
-One self-contained `bms-desktop.exe` — the same page and server in one
-process; data lives in `%LOCALAPPDATA%\bms`.
-
-## Development
-
-```sh
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all --check
-```

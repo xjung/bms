@@ -1,12 +1,12 @@
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use bms_adapters::CurrencyApi;
-use bms_app::{ApproximateTotal, LoadRates};
+use bms_app::{ApproximateTotal, ExchangeRateRepository, LoadRates};
 use bms_domain::{Currency, rate};
 use serde::{Deserialize, Serialize};
 use time::{PrimitiveDateTime, Time};
 
-use super::common::{parse_bound, parse_lines};
+use super::common::{END_OF_DAY, parse_bound, parse_lines};
 use crate::error::AppError;
 use crate::state::AppState;
 
@@ -77,4 +77,59 @@ pub async fn load_rates(
         stored: load.stored,
         skipped: load.skipped,
     }))
+}
+
+/// Which stored rates to list.
+#[derive(Debug, Deserialize)]
+pub struct StoredRatesParams {
+    from: Option<String>,
+    to: Option<String>,
+    currencies: Option<String>,
+}
+
+/// One stored rate, as the page lists them.
+#[derive(Debug, Serialize)]
+pub struct StoredRateView {
+    on: String,
+    quote: String,
+    units: f64,
+}
+
+/// The rates already in the database, over a period, into the chosen
+/// currencies.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if no main currency has been chosen or the store
+/// cannot be read.
+pub async fn stored_rates(
+    State(state): State<AppState>,
+    Query(params): Query<StoredRatesParams>,
+) -> Result<Json<Vec<StoredRateView>>, AppError> {
+    let today = state.now().date();
+    let from =
+        parse_bound(params.from.as_deref(), Time::MIDNIGHT)?.map_or(today, PrimitiveDateTime::date);
+    let to = parse_bound(params.to.as_deref(), END_OF_DAY)?.map_or(today, PrimitiveDateTime::date);
+    let quotes = parse_lines(params.currencies.as_deref(), |text| {
+        Currency::new(text).map_err(|error| error.to_string())
+    })?;
+    let rows = state
+        .query(move |store| {
+            let Some(base) = ApproximateTotal::chosen(store)? else {
+                return Err(AppError::Request(
+                    "choose a main currency first; rates are read against it".to_owned(),
+                ));
+            };
+            Ok(store.rates_between(base, &quotes, from, to)?)
+        })
+        .await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|(day, held)| StoredRateView {
+                on: rate::format_day(day),
+                quote: held.quote().to_string(),
+                units: held.units(),
+            })
+            .collect(),
+    ))
 }

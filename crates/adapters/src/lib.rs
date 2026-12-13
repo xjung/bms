@@ -21,5 +21,5 @@ pub mod text;
 
 pub use fs::FileStatementReader;
 pub use import::{ColumnPreview, FilePreview, UniversalCsvParser, preview};
-pub use persistence::SqliteStore;
+pub use persistence::{SqliteStore, default_database};
 pub use rates::CurrencyApi;

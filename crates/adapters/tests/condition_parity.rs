@@ -7,7 +7,7 @@
 use bms_adapters::SqliteStore;
 use bms_app::TransactionQuery;
 use bms_app::{CategoryRuleRepository, TransactionRepository};
-use bms_domain::{CategoryRule, Currency, Facts, Matching, Money, RuleMap, Source, Transaction};
+use bms_domain::{CategoryRule, Currency, Facts, Money, RuleMap, Source, Transaction};
 use time::Duration;
 use time::PrimitiveDateTime;
 use time::macros::datetime;
@@ -113,7 +113,7 @@ fn rules() -> Vec<CategoryRule> {
         .iter()
         .enumerate()
         .map(|(at, sentence)| {
-            CategoryRule::matching(sentence, &format!("Правило {at}"), Matching::Condition)
+            CategoryRule::new(sentence, &format!("Правило {at}"))
                 .expect("every corpus sentence reads")
         })
         .collect()
@@ -161,7 +161,7 @@ fn a_rule_change_re_decides_the_history_exactly_where_an_import_would_put_it() {
     let map = RuleMap::new(rules());
 
     bms_app::ManageRules::new(&store, &store, &store)
-        .set(CORPUS[5], "Правило 5", Matching::Condition)
+        .set(CORPUS[5], "Правило 5")
         .expect("re-saving a stored rule re-decides the history");
 
     let stored = store.list(&TransactionQuery::default()).expect("readable");

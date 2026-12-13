@@ -5,8 +5,8 @@ use bms_app::{
     SummaryQuery, TransactionQuery, TransactionRepository,
 };
 use bms_domain::{
-    Budget, Category, CategoryAlias, CategoryGroup, CategoryRule, Currency, Grouping, Matching,
-    Mcc, Money, Month, RateTable, Source, Transaction, TransactionKind,
+    Budget, Category, CategoryAlias, CategoryGroup, CategoryRule, Currency, Grouping, Mcc, Money,
+    Month, RateTable, Source, Transaction, TransactionKind,
 };
 use time::PrimitiveDateTime;
 use time::macros::{date, datetime};
@@ -44,7 +44,15 @@ fn alias(label: &str, name: &str) -> CategoryAlias {
 }
 
 fn rule(description: &str, category: &str) -> CategoryRule {
-    CategoryRule::new(description, category).expect("fixture rule is valid")
+    literal(description, category).expect("fixture rule is valid")
+}
+
+/// The sentence a rule for one description is written as.
+fn literal(description: &str, category: &str) -> Result<CategoryRule, bms_domain::CategoryError> {
+    CategoryRule::new(
+        &format!(r#"description = "{}""#, description.replace('"', "\\\"")),
+        category,
+    )
 }
 
 fn described(
@@ -282,19 +290,11 @@ fn a_preview_promises_exactly_what_recategorising_does() {
         transaction(datetime!(2026-09-13 10:00:00), -700_000, "VND", "Доставка"),
     ];
     repository.save_all(&rows).expect("storable");
-    let stricter = CategoryRule::matching(
-        "description like \".*row.*\" and amount > 20000",
-        "Такси",
-        Matching::Condition,
-    )
-    .expect("a stricter sentence");
+    let stricter = CategoryRule::new("description like \".*row.*\" and amount > 20000", "Такси")
+        .expect("a stricter sentence");
     repository.save(&stricter).expect("storable");
-    let rule = CategoryRule::matching(
-        "description like \".*row.*\"",
-        "Доставка",
-        Matching::Condition,
-    )
-    .expect("a looser sentence");
+    let rule =
+        CategoryRule::new("description like \".*row.*\"", "Доставка").expect("a looser sentence");
     let outranking = vec![stricter];
 
     let preview = repository
@@ -326,9 +326,9 @@ fn a_preview_promises_exactly_what_recategorising_does() {
 }
 
 #[test]
-fn a_preview_of_a_literal_rule_counts_the_rows_it_names() {
+fn a_preview_of_a_rule_naming_one_description_counts_the_rows_it_names() {
     let repository = populated();
-    let rule = CategoryRule::new("row -60000 Супермаркеты", "Продукты").expect("a rule");
+    let rule = rule("row -60000 Супермаркеты", "Продукты");
 
     let preview = repository.matching(&rule, &[], 10).expect("previewable");
 
@@ -357,8 +357,7 @@ fn a_preview_leaves_a_pinned_row_where_it_is() {
     repository
         .pin_category(pinned.fingerprint(), "Продукты")
         .expect("pinnable");
-    let rule = CategoryRule::matching("category = \"Продукты\"", "Еда", Matching::Condition)
-        .expect("a sentence");
+    let rule = CategoryRule::new("category = \"Продукты\"", "Еда").expect("a sentence");
 
     let preview = repository.matching(&rule, &[], 10).expect("previewable");
 
@@ -371,8 +370,7 @@ fn a_preview_leaves_a_pinned_row_where_it_is() {
 #[test]
 fn a_previews_limit_does_not_change_what_it_counts() {
     let repository = populated();
-    let rule = CategoryRule::matching("description like \".*\"", "Разное", Matching::Condition)
-        .expect("a sentence");
+    let rule = CategoryRule::new("description like \".*\"", "Разное").expect("a sentence");
 
     let preview = repository.matching(&rule, &[], 2).expect("previewable");
 
@@ -711,8 +709,8 @@ fn stores_reads_and_forgets_category_rules() {
     );
 
     repository
-        .save(&rule("marketpay*fresh", "Путешествия"))
-        .expect("a rule is replaceable");
+        .save(&rule("MARKETPAY*FRESH", "Путешествия"))
+        .expect("a rule for the same sentence is replaceable");
     let stored = repository.all().expect("rules are readable");
     assert_eq!(stored.len(), 2);
     let replaced = stored
@@ -720,20 +718,15 @@ fn stores_reads_and_forgets_category_rules() {
         .find(|candidate| candidate.key() == visas.key())
         .expect("the rule is still there");
     assert_eq!(replaced.category(), "Путешествия");
-    assert_eq!(
-        replaced.description(),
-        "marketpay*fresh",
-        "the latest spelling is kept"
-    );
 
     assert!(
         repository
-            .remove("MARKETPAY*FRESH", Matching::Literal)
+            .remove(r#"description = "MARKETPAY*FRESH""#)
             .expect("a rule is removable")
     );
     assert!(
         !repository
-            .remove("MARKETPAY*FRESH", Matching::Literal)
+            .remove(r#"description = "MARKETPAY*FRESH""#)
             .expect("removing twice is not an error")
     );
     assert_eq!(repository.all().expect("rules are readable"), vec![cafe]);
@@ -954,37 +947,26 @@ fn rules_follow_the_category_they_assign() {
 }
 
 #[test]
-fn stores_and_matches_rules_written_as_conditions() {
+fn a_rule_written_again_for_the_same_sentence_replaces_the_first() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
     let written = r#"description like "Uber\*""#;
-    let taxi = CategoryRule::condition(written, "Такси").expect("a condition that reads");
-    let literal = rule(written, "Подарки");
 
-    repository.save(&taxi).expect("a condition is storable");
     repository
-        .save(&literal)
-        .expect("a description spelled like a condition is a rule of its own");
-
-    let stored = repository.all().expect("rules are readable");
-    assert_eq!(stored, vec![literal, taxi.clone()], "descriptions first");
+        .save(&CategoryRule::new(written, "Такси").expect("a sentence that reads"))
+        .expect("storable");
     repository
-        .save(&CategoryRule::condition(written, "Аренда").expect("reads"))
-        .expect("a condition is replaceable");
-    assert_eq!(repository.all().expect("readable").len(), 2);
+        .save(&CategoryRule::new(written, "Аренда").expect("a sentence that reads"))
+        .expect("the same sentence replaces the rule");
 
-    assert!(
-        repository
-            .remove(written, Matching::Condition)
-            .expect("a condition is removable")
-    );
+    assert_eq!(repository.all().expect("readable").len(), 1);
+
+    assert!(repository.remove(written).expect("removable"));
     assert!(
         !repository
-            .remove(written, Matching::Condition)
+            .remove(written)
             .expect("removing twice is not an error")
     );
-    let left = repository.all().expect("readable");
-    assert_eq!(left.len(), 1, "the description is untouched");
-    assert!(!left[0].is_condition());
+    assert!(repository.all().expect("readable").is_empty());
 }
 
 #[test]
@@ -1006,7 +988,7 @@ fn recategorizing_by_condition_matches_inside_the_database() {
 
     let updated = repository
         .recategorize(
-            &CategoryRule::condition(r#"description like "Uber\*.*""#, "Такси").expect("reads"),
+            &CategoryRule::new(r#"description like "Uber\*.*""#, "Такси").expect("reads"),
             &[],
         )
         .expect("updatable");
@@ -1057,7 +1039,7 @@ fn a_condition_sees_every_field_of_a_stored_row() {
 
     let updated = repository
         .recategorize(
-            &CategoryRule::condition(
+            &CategoryRule::new(
                 r#"description like "Uber\*.*" and amount in (5000, 10000, 20000)"#,
                 "Чаевые",
             )
@@ -1069,7 +1051,7 @@ fn a_condition_sees_every_field_of_a_stored_row() {
 
     let updated = repository
         .recategorize(
-            &CategoryRule::condition("amount > 200000 and currency = VND", "Такси").expect("reads"),
+            &CategoryRule::new("amount > 200000 and currency = VND", "Такси").expect("reads"),
             &[],
         )
         .expect("updatable");
@@ -1077,8 +1059,7 @@ fn a_condition_sees_every_field_of_a_stored_row() {
 
     let updated = repository
         .recategorize(
-            &CategoryRule::condition("direction = income and bank = sample", "Доход")
-                .expect("reads"),
+            &CategoryRule::new("direction = income and bank = sample", "Доход").expect("reads"),
             &[],
         )
         .expect("updatable");
@@ -1098,7 +1079,7 @@ fn a_condition_sees_every_field_of_a_stored_row() {
 
     let untouched = repository
         .recategorize(
-            &CategoryRule::condition("mcc = 5411", "Продукты").expect("reads"),
+            &CategoryRule::new("mcc = 5411", "Продукты").expect("reads"),
             &[],
         )
         .expect("updatable");
@@ -1120,26 +1101,10 @@ fn uber_payment(occurred_at: PrimitiveDateTime, description: &str, minor: i64) -
 fn a_rule_a_stricter_one_outranks_leaves_that_rule_its_transactions() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
     let transactions = [
-        uber_payment(
-            datetime!(2026-09-11 9:30:00),
-            "Uber* TRIP-4821",
-            25_000_000,
-        ),
-        uber_payment(
-            datetime!(2026-09-11 9:31:00),
-            "Uber* TRIP-1096",
-            500_000,
-        ),
-        uber_payment(
-            datetime!(2026-09-12 9:31:00),
-            "Uber* HELP-7734",
-            12_000_000,
-        ),
-        uber_payment(
-            datetime!(2026-09-13 0:05:48),
-            "Uber* EATS-2210",
-            12_000_000,
-        ),
+        uber_payment(datetime!(2026-09-11 9:30:00), "Uber* TRIP-4821", 25_000_000),
+        uber_payment(datetime!(2026-09-11 9:31:00), "Uber* TRIP-1096", 500_000),
+        uber_payment(datetime!(2026-09-12 9:31:00), "Uber* HELP-7734", 12_000_000),
+        uber_payment(datetime!(2026-09-13 0:05:48), "Uber* EATS-2210", 12_000_000),
     ];
     repository
         .save_all(&transactions)
@@ -1149,7 +1114,7 @@ fn a_rule_a_stricter_one_outranks_leaves_that_rule_its_transactions() {
     repository.save(&named).expect("a description is storable");
     repository.recategorize(&named, &[]).expect("updatable");
 
-    let fare = CategoryRule::condition(
+    let fare = CategoryRule::new(
         r#"description like "Uber\*.*" and amount > 200000"#,
         "Доставка еды",
     )
@@ -1161,8 +1126,7 @@ fn a_rule_a_stricter_one_outranks_leaves_that_rule_its_transactions() {
         "the only payment above the bound"
     );
 
-    let fallback =
-        CategoryRule::condition(r#"description like "Uber\*.*""#, "Такси").expect("reads");
+    let fallback = CategoryRule::new(r#"description like "Uber\*.*""#, "Такси").expect("reads");
     repository.save(&fallback).expect("a condition is storable");
     let updated = repository
         .recategorize(&fallback, &[named.clone(), fare.clone()])
@@ -1198,10 +1162,14 @@ fn a_rule_a_stricter_one_outranks_leaves_that_rule_its_transactions() {
 }
 
 #[test]
-fn filters_by_currency_and_leaves_out_named_descriptions() {
+fn filters_by_currency() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
     let transactions = [
-        described(datetime!(2026-07-19 10:15:00), "Магазин 21", Some("Продукты")),
+        described(
+            datetime!(2026-07-19 10:15:00),
+            "Магазин 21",
+            Some("Продукты"),
+        ),
         described(
             datetime!(2026-07-20 11:20:00),
             "Между своими счетами",
@@ -1223,30 +1191,6 @@ fn filters_by_currency_and_leaves_out_named_descriptions() {
         3,
         "the rouble row is left out"
     );
-
-    let spending = TransactionQuery {
-        exclude_descriptions: vec![
-            "между своими счетами".to_owned(),
-            "перевод".to_owned(),
-            "  ".to_owned(),
-        ],
-        ..TransactionQuery::default()
-    };
-    let kept = repository.list(&spending).expect("listing works");
-    let descriptions: Vec<&str> = kept.iter().map(Transaction::description).collect();
-    assert_eq!(
-        descriptions,
-        ["row -60000 Продукты", "Магазин 21"],
-        "newest first, with case and spelling folded on both sides"
-    );
-
-    let summary = repository
-        .summarize(&SummaryQuery {
-            filter: spending,
-            group_by: SummaryDimension::Category,
-        })
-        .expect("summary works");
-    assert_eq!(summary.len(), 2);
 }
 
 #[test]
@@ -1352,7 +1296,11 @@ fn set_category_writes_one_row_and_leaves_a_pinned_row_alone() {
 #[test]
 fn a_row_written_by_hand_is_found_replaced_and_removed() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
-    let imported = described(datetime!(2026-07-19 10:15:00), "Магазин 21", Some("Продукты"));
+    let imported = described(
+        datetime!(2026-07-19 10:15:00),
+        "Магазин 21",
+        Some("Продукты"),
+    );
     let by_hand = Transaction::builder(
         Source::new("наличные").expect("a filled name"),
         datetime!(2026-10-03 0:00:00),
@@ -1439,7 +1387,11 @@ fn a_row_written_by_hand_is_found_replaced_and_removed() {
 fn a_category_can_be_left_out_of_a_listing() {
     let repository = SqliteStore::in_memory().expect("in-memory database opens");
     let transactions = [
-        described(datetime!(2026-07-19 10:15:00), "Магазин 21", Some("Продукты")),
+        described(
+            datetime!(2026-07-19 10:15:00),
+            "Магазин 21",
+            Some("Продукты"),
+        ),
         described(datetime!(2026-07-20 11:20:00), "Ольга П.", Some("Переводы")),
         described(datetime!(2026-07-21 11:20:00), "MARKETPAY", None),
     ];

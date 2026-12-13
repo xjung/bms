@@ -20,7 +20,7 @@ const ISO_DATE: &[time::format_description::BorrowedFormatItem<'static>] =
 const DATE_FORMS: [&[time::format_description::BorrowedFormatItem<'static>]; 3] =
     [SLASHED_DATE, DOTTED_DATE, ISO_DATE];
 
-const END_OF_DAY: Time = match Time::from_hms(23, 59, 59) {
+pub(super) const END_OF_DAY: Time = match Time::from_hms(23, 59, 59) {
     Ok(time) => time,
     Err(_) => unreachable!(),
 };
@@ -38,7 +38,6 @@ pub struct FilterParams {
     #[serde(default)]
     analytics_only: bool,
     exclude_categories: Option<String>,
-    exclude: Option<String>,
     limit: Option<usize>,
 }
 
@@ -60,7 +59,6 @@ impl FilterParams {
             })?,
             analytics_only: self.analytics_only,
             exclude_categories: lines(self.exclude_categories.as_deref()),
-            exclude_descriptions: lines(self.exclude.as_deref()),
             limit: limit.map(|fallback| self.limit.unwrap_or(fallback)),
         })
     }
@@ -87,9 +85,6 @@ impl FilterParams {
         }
         if self.analytics_only {
             parts.push("analytics_only".to_owned());
-        }
-        if let Some(exclude) = &self.exclude {
-            parts.push(format!("exclude={exclude}"));
         }
         if let Some(limit) = self.limit {
             parts.push(format!("limit={limit}"));

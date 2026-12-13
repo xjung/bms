@@ -301,6 +301,16 @@ function readValue(row, control) {
   } else {
     row.value = control.value.trim();
   }
+  /* A filled row earns the next one: conditions are added by typing, not by
+     a button. Only the new row is appended — re-rendering would take the
+     input being typed in away with the caret. */
+  if (row === rows[rows.length - 1] && complete(row)) {
+    control.closest(".condition-row").append(removeButton(row));
+    rows.push(freshRow());
+    $("condition-rows").append(rowNode(rows[rows.length - 1]));
+    showSentence();
+    return;
+  }
   showSentence();
 }
 
@@ -325,6 +335,17 @@ function valueControl(row) {
   input.value = row.value;
   input.addEventListener("input", () => readValue(row, input));
   return input;
+}
+
+function removeButton(row) {
+  const remove = element("button", "chip-x", "×");
+  remove.type = "button";
+  remove.title = t("rules.removeCondition", "remove this condition");
+  remove.addEventListener("click", () => {
+    rows.splice(rows.indexOf(row), 1);
+    render();
+  });
+  return remove;
 }
 
 function rowNode(row) {
@@ -369,31 +390,32 @@ function rowNode(row) {
     render();
   });
 
-  const remove = element("button", "chip-x", "×");
-  remove.type = "button";
-  remove.title = t("rules.removeCondition", "remove this condition");
-  remove.addEventListener("click", () => {
-    rows.splice(rows.indexOf(row), 1);
-    render();
-  });
-
-  line.append(fieldSelect, opSelect, valueControl(row), remove);
+  line.append(fieldSelect, opSelect, valueControl(row));
+  const trailing = rows.indexOf(row) === rows.length - 1 && !complete(row);
+  if (!trailing) {
+    line.append(removeButton(row));
+  }
   return line;
 }
 
 function serialize() {
-  return rows.map(testOf).join(" and ");
+  return rows
+    .filter(complete)
+    .map(testOf)
+    .join(" and ");
 }
 
 function showSentence() {
-  const ready = !rawMode && rows.length > 0 && rows.every(complete);
+  const ready = !rawMode && rows.some(complete);
   $("condition-sentence").textContent = ready ? serialize() : "";
 }
 
 function render() {
+  if (rows.length === 0 || complete(rows[rows.length - 1])) {
+    rows.push(freshRow());
+  }
   $("condition-rows").replaceChildren(...rows.map(rowNode));
   $("condition-rows").hidden = rawMode;
-  $("condition-add").hidden = rawMode;
   $("condition-text").hidden = !rawMode;
   $("condition-raw").textContent = rawMode
     ? t("rules.buildRows", "build by conditions")
@@ -406,7 +428,10 @@ function toggleRaw() {
     rawMode = true;
     $("condition-text").value = serialize();
   } else {
-    const rowsAgain = parse($("condition-text").value);
+    /* Blank text is no conditions, which the builder can always show; only
+       words the builder cannot read keep the sentence raw. */
+    const text = $("condition-text").value;
+    const rowsAgain = text.trim() ? parse(text) : [];
     if (!rowsAgain) {
       say(t("rules.cannotParse", "this sentence cannot be shown as conditions; edit it as a sentence"), true);
       return;
@@ -419,26 +444,9 @@ function toggleRaw() {
 
 const conditions = {
   init() {
-    $("condition-add").addEventListener("click", () => {
-      rows.push(freshRow());
-      render();
-      $("condition-rows").lastChild?.querySelector("input, textarea")?.focus();
-    });
     $("condition-raw").addEventListener("click", toggleRaw);
     $("condition-text").spellcheck = false;
     render();
-  },
-
-  /* The plain description input gives way to the builder, and must also give
-     up its `required`: a hidden empty input would block the form. */
-  toggle(on) {
-    $("rule-conditions").hidden = !on;
-    $("rule-literal").hidden = on;
-    $("rule-description").disabled = on;
-    if (on && rows.length === 0) {
-      rows = [freshRow()];
-      render();
-    }
   },
 
   sentence() {
@@ -446,7 +454,13 @@ const conditions = {
   },
 
   valid() {
-    return rawMode ? this.sentence() !== "" : rows.length > 0 && rows.every(complete);
+    if (rawMode) {
+      return this.sentence() !== "";
+    }
+    return (
+      rows.some(complete) &&
+      rows.every((row, at) => complete(row) || at === rows.length - 1)
+    );
   },
 
   /* A rule is keyed by its exact sentence, so editing remembers the text it
@@ -457,6 +471,7 @@ const conditions = {
     if (rowsAgain) {
       rawMode = false;
       rows = rowsAgain;
+      render();
     } else {
       rawMode = true;
       $("condition-text").value = sentence;
@@ -470,7 +485,7 @@ const conditions = {
   },
 
   reset() {
-    rows = [freshRow()];
+    rows = [];
     rawMode = false;
     editing = null;
     $("condition-text").value = "";
@@ -478,4 +493,10 @@ const conditions = {
   },
 };
 
-export { conditions };
+/* The sentence a rule for one description is written as — what the ledger
+   sends when a row's category is changed by hand. */
+function literalSentence(description) {
+  return `description = ${quote(description)}`;
+}
+
+export { conditions, literalSentence };

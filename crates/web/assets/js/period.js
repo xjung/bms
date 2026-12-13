@@ -202,7 +202,7 @@ function initPeriod() {
         1,
       );
       drawCalendar();
-      showFloating(pop, $(field.box).getBoundingClientRect());
+      showFloating(pop, $(field.box).getBoundingClientRect(), undefined, $(field.box));
     });
   }
 }

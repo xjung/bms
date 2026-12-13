@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use bms_domain::{
     Budget, Category, CategoryAlias, CategoryGroup, CategoryRule, Currency, ExchangeRate, Facts,
-    Fingerprint, Matching, Money, Month, RateTable, Source, Transaction, label_key,
+    Fingerprint, Money, Month, RateTable, Source, Transaction, label_key,
 };
 use time::macros::datetime;
 use time::{Date, PrimitiveDateTime};
@@ -452,21 +452,16 @@ impl CategoryRuleRepository for FakeRuleRepository {
 
     fn save(&self, rule: &CategoryRule) -> Result<(), RepositoryError> {
         let mut rules = lock(&self.rules);
-        rules.retain(|kept| kept.key() != rule.key() || kept.matches_by() != rule.matches_by());
+        rules.retain(|kept| kept.key() != rule.key());
         rules.push(rule.clone());
         Ok(())
     }
 
-    fn remove(&self, description: &str, matching: Matching) -> Result<bool, RepositoryError> {
-        let removed = CategoryRule::matching(description, "removed", matching);
-        let Ok(removed) = removed else {
-            return Ok(false);
-        };
+    fn remove(&self, description: &str) -> Result<bool, RepositoryError> {
+        let key = description.trim().to_owned();
         let mut rules = lock(&self.rules);
         let before = rules.len();
-        rules.retain(|kept| {
-            kept.key() != removed.key() || kept.matches_by() != removed.matches_by()
-        });
+        rules.retain(|kept| kept.key() != key);
         Ok(rules.len() != before)
     }
 
@@ -548,6 +543,30 @@ impl ExchangeRateRepository for FakeRates {
             }
         }
         Ok(nearest)
+    }
+
+    fn rates_between(
+        &self,
+        base: Currency,
+        quotes: &[Currency],
+        from: Date,
+        to: Date,
+    ) -> Result<Vec<(Date, ExchangeRate)>, RepositoryError> {
+        let held = lock(&self.held);
+        let mut rows: Vec<(Date, ExchangeRate)> = Vec::new();
+        for &(day, stored_base, stored_quote, units) in held.iter() {
+            if stored_base != base || day < from || day > to {
+                continue;
+            }
+            let Some(&quote) = quotes.iter().find(|quote| **quote == stored_quote) else {
+                continue;
+            };
+            let rate = ExchangeRate::new(base, quote, units)
+                .map_err(|error| RepositoryError::Corrupt(error.to_string()))?;
+            rows.push((day, rate));
+        }
+        rows.sort_by_key(|(day, rate)| (*day, rate.quote()));
+        Ok(rows)
     }
 }
 

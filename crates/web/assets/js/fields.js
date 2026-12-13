@@ -13,7 +13,6 @@ function filterQuery() {
   for (const field of Object.values(picked)) {
     field.take();
   }
-  fields.excludedDescriptions.take();
 
   const params = new URLSearchParams();
   for (const [name, value] of new FormData($("filters")).entries()) {
@@ -38,9 +37,6 @@ function filterQuery() {
   if (picked["exclude-category"].values.length) {
     params.set("exclude_categories", lines(picked["exclude-category"].values));
   }
-  if (fields.excludedDescriptions.values.length) {
-    params.set("exclude", lines(fields.excludedDescriptions.values));
-  }
   return params;
 }
 
@@ -59,7 +55,6 @@ function filterState() {
     picked: Object.fromEntries(
       Object.entries(picked).map(([name, field]) => [name, field.values]),
     ),
-    descriptions: fields.excludedDescriptions.values,
   };
 }
 
@@ -85,7 +80,6 @@ function loadFilters() {
   for (const [name, field] of Object.entries(picked)) {
     field.set(list(saved.picked && saved.picked[name]));
   }
-  fields.excludedDescriptions.set(list(saved.descriptions));
   const kind = document.querySelector(`#filters input[name="kind"][value="${saved.kind || ""}"]`);
   if (kind) {
     kind.checked = true;
@@ -416,7 +410,9 @@ function choiceField(id, list) {
 
   field.close = close;
 
-  box.addEventListener("focus", () => show(true));
+  /* The list opens by touching the field or the down-arrow — focus alone
+     must not open it: a popover that hands focus to the field would cover
+     the form with the whole list the moment it appears. */
   box.addEventListener("pointerdown", () => {
     if (drop.hidden) {
       setTimeout(() => show(true), 0);
@@ -484,7 +480,6 @@ function initFilters() {
     picked[name] = pickerField(name);
   }
   picked["exclude-category"] = pickerField("exclude-category", "none", "nothing");
-  fields.excludedDescriptions = chipField("exclude-description", "excluded-descriptions");
   initPeriod();
   for (const choice of document.querySelectorAll('#filters input[name="kind"]')) {
     choice.addEventListener("change", applyFilters);

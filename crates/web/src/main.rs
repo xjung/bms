@@ -19,10 +19,14 @@ const DEFAULT_LOG: &str = "info";
 #[derive(Debug, Parser)]
 #[command(name = "bms-web", version, about, long_about = None)]
 struct Cli {
+    /// Path of the SQLite database; it is created if missing, and kept in
+    /// the system's data directory unless this says otherwise —
+    /// `~/.local/share/bms/bms.sqlite` on Linux, `%LOCALAPPDATA%\bms\bms.sqlite`
+    /// on Windows.
     #[arg(
         long,
         env = "BMS_DB",
-        default_value = "bms.sqlite",
+        default_value_os_t = bms_adapters::default_database(),
         value_name = "PATH"
     )]
     db: PathBuf,
@@ -34,6 +38,10 @@ struct Cli {
 fn main() -> Result<()> {
     init_tracing();
     let cli = Cli::parse();
+    if let Some(folder) = cli.db.parent() {
+        std::fs::create_dir_all(folder)
+            .with_context(|| format!("creating {}", folder.display()))?;
+    }
     let offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
     let store = SqliteStore::open(&cli.db)
         .with_context(|| format!("opening database `{}`", cli.db.display()))?;

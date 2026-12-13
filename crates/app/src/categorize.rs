@@ -5,8 +5,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use bms_domain::{
-    Category, CategoryRule, Facts, Fingerprint, Matching, RuleMap, Transaction, Vocabulary,
-    label_key,
+    Category, CategoryRule, Facts, Fingerprint, RuleMap, Transaction, Vocabulary, label_key,
 };
 use thiserror::Error;
 
@@ -193,13 +192,6 @@ pub struct RulePreview {
     pub matched: usize,
     /// How many of those saving it would actually move.
     pub moving: usize,
-    /// Whether this was tried as a description, found nothing, and would
-    /// have read as a condition.
-    ///
-    /// Almost certainly somebody who wrote a sentence and left the box
-    /// unticked: the honest answer is still "nothing matches", but saying
-    /// only that answers a question they did not ask.
-    pub meant_a_condition: bool,
 }
 
 impl<'a> ManageRules<'a> {
@@ -230,18 +222,17 @@ impl<'a> ManageRules<'a> {
     ///
     /// The category is resolved through the vocabulary, so a name that has
     /// been renamed lands on the rename, and a new name is approved.
-    /// `matching` decides whether `description` names one merchant or is a
-    /// pattern covering many.
+    /// `description` is a sentence in the condition language — one merchant
+    /// is `description = "…"`.
     ///
     /// # Errors
     ///
-    /// Returns [`CategorizationError`] if either side is blank, if a pattern
-    /// does not compile, or if storage fails.
+    /// Returns [`CategorizationError`] if either side is blank, if the
+    /// sentence does not read, or if storage fails.
     pub fn set(
         &self,
         description: &str,
         category: &str,
-        matching: Matching,
     ) -> Result<RuleChange, CategorizationError> {
         let mut vocabulary =
             Vocabulary::new(self.vocabulary.categories()?, self.vocabulary.aliases()?);
@@ -254,7 +245,7 @@ impl<'a> ManageRules<'a> {
             }
         };
 
-        let rule = CategoryRule::matching(description, approved.name(), matching)?;
+        let rule = CategoryRule::new(description, approved.name())?;
         self.rules.save(&rule)?;
         let updated = self.redecide()?;
         Ok(RuleChange { rule, updated })
@@ -269,29 +260,24 @@ impl<'a> ManageRules<'a> {
     ///
     /// # Errors
     ///
-    /// Returns [`CategorizationError`] if either side is blank, the condition
+    /// Returns [`CategorizationError`] if either side is blank, the sentence
     /// does not read, or the store cannot be read.
     pub fn preview(
         &self,
         description: &str,
         category: &str,
-        matching: Matching,
         limit: usize,
     ) -> Result<RulePreview, CategorizationError> {
         let vocabulary = Vocabulary::new(self.vocabulary.categories()?, self.vocabulary.aliases()?);
         let approved = vocabulary.resolve(category).unwrap_or(category).to_owned();
-        let rule = CategoryRule::matching(description, &approved, matching)?;
+        let rule = CategoryRule::new(description, &approved)?;
         let outranking = RuleMap::new(self.rules.all()?).outranking(&rule);
         let matches = self.transactions.matching(&rule, &outranking, limit)?;
-        let meant_a_condition = matching == Matching::Literal
-            && matches.matched == 0
-            && bms_domain::Condition::parse(description).is_ok();
         Ok(RulePreview {
             rule,
             rows: matches.rows,
             matched: matches.matched,
             moving: matches.moving,
-            meant_a_condition,
         })
     }
 
@@ -306,12 +292,8 @@ impl<'a> ManageRules<'a> {
     ///
     /// Returns [`CategorizationError`] if the rules cannot be read or written,
     /// or the history cannot be rewritten.
-    pub fn remove(
-        &self,
-        description: &str,
-        matching: Matching,
-    ) -> Result<bool, CategorizationError> {
-        if !self.rules.remove(description, matching)? {
+    pub fn remove(&self, description: &str) -> Result<bool, CategorizationError> {
+        if !self.rules.remove(description)? {
             return Ok(false);
         }
         self.redecide()?;
@@ -481,7 +463,7 @@ impl<'a> PinCategory<'a> {
 
 #[cfg(test)]
 mod tests {
-    use bms_domain::{CategoryAlias, CategoryRule, Currency, Matching, Money, Source};
+    use bms_domain::{CategoryAlias, CategoryRule, Currency, Money, Source};
     use time::PrimitiveDateTime;
     use time::macros::datetime;
 
@@ -491,8 +473,13 @@ mod tests {
         transaction,
     };
 
+    /// The sentence a rule for one description is written as.
+    fn literal(description: &str) -> String {
+        format!(r#"description = "{}""#, description.replace('"', "\\\""))
+    }
+
     fn rule(description: &str, category: &str) -> CategoryRule {
-        CategoryRule::new(description, category).expect("fixture rule is valid")
+        CategoryRule::new(&literal(description), category).expect("fixture rule is valid")
     }
 
     fn category(name: &str) -> Category {
@@ -633,12 +620,16 @@ mod tests {
         let store = FakeTransactionRepository::with_stored(vec![
             transaction("MARKETPAY*FRESH", None),
             dated_transaction(datetime!(2026-07-20 11:20:00), "marketpay*fresh", None),
-            dated_transaction(datetime!(2026-08-11 18:45:00), "Магазин 21", Some("Продукты")),
+            dated_transaction(
+                datetime!(2026-08-11 18:45:00),
+                "Магазин 21",
+                Some("Продукты"),
+            ),
         ]);
         let manage = ManageRules::new(&rules, &vocabulary, &store);
 
         let change = manage
-            .set("MARKETPAY*FRESH", "Подписки", Matching::Literal)
+            .set(&literal("MARKETPAY*FRESH"), "Подписки")
             .expect("both sides are filled");
 
         assert_eq!(change.rule.category(), "Подписки");
@@ -653,13 +644,19 @@ mod tests {
         );
 
         assert!(
+            !manage
+                .remove(&literal("marketpay*fresh"))
+                .expect("readable"),
+            "a different spelling of the value is a different sentence"
+        );
+        assert!(
             manage
-                .remove("marketpay*fresh", Matching::Literal)
+                .remove(&literal("MARKETPAY*FRESH"))
                 .expect("readable")
         );
         assert!(
             !manage
-                .remove("MARKETPAY*FRESH", Matching::Literal)
+                .remove(&literal("MARKETPAY*FRESH"))
                 .expect("readable")
         );
         assert_eq!(store.stored()[0].category(), Some("Подписки"));
@@ -669,11 +666,7 @@ mod tests {
     fn a_condition_rule_categorises_every_description_it_covers() {
         let store = FakeTransactionRepository::with_stored(vec![
             transaction("Uber* TRIP-4821", None),
-            dated_transaction(
-                datetime!(2026-08-12 10:00:00),
-                "UBER* TRIP-1096",
-                None,
-            ),
+            dated_transaction(datetime!(2026-08-12 10:00:00), "UBER* TRIP-1096", None),
             dated_transaction(datetime!(2026-08-13 10:00:00), "Магазин 21", None),
         ]);
         let rules = FakeRuleRepository::default();
@@ -681,14 +674,9 @@ mod tests {
         let manage = ManageRules::new(&rules, &vocabulary, &store);
 
         let change = manage
-            .set(
-                r#"description like "Uber\*.*""#,
-                "Такси",
-                Matching::Condition,
-            )
-            .expect("a condition that reads");
+            .set(r#"description like "Uber\*.*""#, "Такси")
+            .expect("a sentence that reads");
 
-        assert!(change.rule.is_condition());
         assert_eq!(change.updated, 2, "both rides, whatever their case");
         assert_eq!(store.stored()[2].category(), None, "and nothing else");
         assert_eq!(
@@ -729,23 +717,17 @@ mod tests {
             .set(
                 r#"description like "Uber\*.*" and amount > 200000"#,
                 "Доставка еды",
-                Matching::Condition,
             )
-            .expect("a condition that reads");
+            .expect("a sentence that reads");
         manage
             .set(
                 r#"description like "Uber\*.*" and amount in (5000)"#,
                 "Чаевые",
-                Matching::Condition,
             )
-            .expect("a condition that reads");
+            .expect("a sentence that reads");
         let fallback = manage
-            .set(
-                r#"description like "Uber\*.*""#,
-                "Такси",
-                Matching::Condition,
-            )
-            .expect("a condition that reads");
+            .set(r#"description like "Uber\*.*""#, "Такси")
+            .expect("a sentence that reads");
 
         assert_eq!(
             fallback.updated, 1,
@@ -765,15 +747,14 @@ mod tests {
         let manage = ManageRules::new(&rules, &vocabulary, &store);
 
         manage
-            .set("Uber* TRIP-4821", "Подарки", Matching::Literal)
-            .expect("a description");
+            .set(&literal("Uber* TRIP-4821"), "Подарки")
+            .expect("a sentence that reads");
         let condition = manage
             .set(
                 r#"description like "Uber\*.*" and amount > 200000"#,
                 "Доставка еды",
-                Matching::Condition,
             )
-            .expect("a condition that reads");
+            .expect("a sentence that reads");
 
         assert_eq!(
             condition.updated, 0,
@@ -788,34 +769,6 @@ mod tests {
     }
 
     #[test]
-    fn a_condition_and_a_description_spelled_alike_are_two_rules() {
-        let written = r#"description like "Uber\*""#;
-        let store = FakeTransactionRepository::new();
-        let rules = FakeRuleRepository::default();
-        let vocabulary = FakeVocabulary::default();
-        let manage = ManageRules::new(&rules, &vocabulary, &store);
-        manage
-            .set(written, "Такси", Matching::Condition)
-            .expect("a condition that reads");
-        manage
-            .set(written, "Подарки", Matching::Literal)
-            .expect("a description may be spelled like a condition");
-
-        assert_eq!(manage.list().expect("readable").len(), 2);
-        assert!(
-            manage
-                .remove(written, Matching::Condition)
-                .expect("readable")
-        );
-        let kept = manage.list().expect("readable");
-        let [left] = kept.as_slice() else {
-            panic!("the description should still be there")
-        };
-        assert!(!left.is_condition());
-        assert_eq!(left.category(), "Подарки");
-    }
-
-    #[test]
     fn a_forgotten_rule_hands_its_rows_to_the_rule_that_remains() {
         let store =
             FakeTransactionRepository::with_stored(vec![spent("Uber* TRI", 2_500_000, None)]);
@@ -824,13 +777,12 @@ mod tests {
         let manage = ManageRules::new(&rules, &vocabulary, &store);
 
         manage
-            .set("Uber* TRI", "Подарки", Matching::Literal)
-            .expect("a description");
+            .set(&literal("Uber* TRI"), "Подарки")
+            .expect("a sentence that reads");
         let condition = manage
             .set(
                 r#"description like "Uber\*.*" and amount > 20000"#,
                 "Доставка",
-                Matching::Condition,
             )
             .expect("a sentence that reads");
         assert_eq!(
@@ -839,43 +791,34 @@ mod tests {
         );
         assert_eq!(store.stored()[0].category(), Some("Подарки"));
 
-        assert!(
-            manage
-                .remove("Uber* TRI", Matching::Literal)
-                .expect("readable")
-        );
+        assert!(manage.remove(&literal("Uber* TRI")).expect("readable"));
 
         assert_eq!(store.stored()[0].category(), Some("Доставка"));
     }
 
     #[test]
     fn a_row_no_remaining_rule_covers_keeps_its_category() {
-        let store =
-            FakeTransactionRepository::with_stored(vec![spent("Uber* TRI", 500_000, None)]);
+        let store = FakeTransactionRepository::with_stored(vec![spent("Uber* TRI", 500_000, None)]);
         let rules = FakeRuleRepository::default();
         let vocabulary = FakeVocabulary::default();
         let manage = ManageRules::new(&rules, &vocabulary, &store);
 
         manage
-            .set("Uber* TRI", "Подарки", Matching::Literal)
-            .expect("a description");
-        assert!(
-            manage
-                .remove("Uber* TRI", Matching::Literal)
-                .expect("readable")
-        );
+            .set(&literal("Uber* TRI"), "Подарки")
+            .expect("a sentence that reads");
+        assert!(manage.remove(&literal("Uber* TRI")).expect("readable"));
 
         assert_eq!(store.stored()[0].category(), Some("Подарки"));
     }
 
     #[test]
-    fn a_condition_that_does_not_read_is_refused() {
+    fn a_sentence_that_does_not_read_is_refused() {
         let store = FakeTransactionRepository::new();
         let rules = FakeRuleRepository::default();
         let vocabulary = FakeVocabulary::default();
 
         let error = ManageRules::new(&rules, &vocabulary, &store)
-            .set("amount > lots", "Такси", Matching::Condition)
+            .set("amount > lots", "Такси")
             .expect_err("`lots` is not a figure");
 
         assert!(matches!(error, CategorizationError::Invalid(_)));
@@ -904,7 +847,7 @@ mod tests {
         );
 
         let change = ManageRules::new(&rules, &vocabulary, &store)
-            .set("Ольга П.", "Долг", Matching::Literal)
+            .set(&literal("Ольга П."), "Долг")
             .expect("both sides are filled");
 
         assert_eq!(
@@ -966,8 +909,7 @@ mod tests {
     #[test]
     fn a_condition_decides_a_released_row_as_an_import_would_decide_it() {
         let store = FakeTransactionRepository::with_stored(vec![transaction("Ольга П.", None)]);
-        let condition = CategoryRule::matching("amount > 15", "Крупное", Matching::Condition)
-            .expect("the condition reads");
+        let condition = CategoryRule::new("amount > 15", "Крупное").expect("the sentence reads");
         let rules = FakeRuleRepository::with_rules(vec![condition]);
         let vocabulary = FakeVocabulary::default();
         let pin = PinCategory::new(&store, &rules, &vocabulary);
@@ -1004,11 +946,11 @@ mod tests {
         let manage = ManageRules::new(&rules, &vocabulary, &store);
 
         assert!(matches!(
-            manage.set("Магазин 21", "  ", Matching::Literal),
+            manage.set("Магазин 21", "  "),
             Err(CategorizationError::Invalid(_))
         ));
         assert!(matches!(
-            manage.set(" ", "Кафе", Matching::Literal),
+            manage.set(" ", "Кафе"),
             Err(CategorizationError::Invalid(_))
         ));
     }
@@ -1018,12 +960,8 @@ mod tests {
         let rules = FakeRuleRepository::default();
         rules
             .save(
-                &CategoryRule::matching(
-                    "description like \".*Uber.*\" and amount > 20000",
-                    "Такси",
-                    Matching::Condition,
-                )
-                .expect("a stricter sentence"),
+                &CategoryRule::new("description like \".*Uber.*\" and amount > 20000", "Такси")
+                    .expect("a stricter sentence"),
             )
             .expect("storable");
         let vocabulary = FakeVocabulary::default();
@@ -1034,12 +972,7 @@ mod tests {
         ]);
 
         let preview = ManageRules::new(&rules, &vocabulary, &store)
-            .preview(
-                "description like \".*Uber.*\"",
-                "Доставка",
-                Matching::Condition,
-                10,
-            )
+            .preview("description like \".*Uber.*\"", "Доставка", 10)
             .expect("the sentence reads");
 
         assert_eq!(preview.matched, 3, "the sentence is true of all three");
@@ -1067,12 +1000,8 @@ mod tests {
             let rules = FakeRuleRepository::default();
             rules
                 .save(
-                    &CategoryRule::matching(
-                        "description like \".*Uber.*\" and amount > 20000",
-                        "Такси",
-                        Matching::Condition,
-                    )
-                    .expect("a stricter sentence"),
+                    &CategoryRule::new("description like \".*Uber.*\" and amount > 20000", "Такси")
+                        .expect("a stricter sentence"),
                 )
                 .expect("storable");
             let store = FakeTransactionRepository::with_stored(vec![
@@ -1085,12 +1014,7 @@ mod tests {
 
         let (rules, vocabulary, store) = build();
         let preview = ManageRules::new(&rules, &vocabulary, &store)
-            .preview(
-                "description like \".*Uber.*\"",
-                "Доставка",
-                Matching::Condition,
-                10,
-            )
+            .preview("description like \".*Uber.*\"", "Доставка", 10)
             .expect("the sentence reads");
         let promised: Vec<String> = preview
             .rows
@@ -1102,11 +1026,7 @@ mod tests {
         let (rules, vocabulary, store) = build();
         let manage = ManageRules::new(&rules, &vocabulary, &store);
         let done = manage
-            .set(
-                "description like \".*Uber.*\"",
-                "Доставка",
-                Matching::Condition,
-            )
+            .set("description like \".*Uber.*\"", "Доставка")
             .expect("the sentence reads");
 
         assert!(done.updated >= promised.len(), "the promise is kept");
@@ -1131,8 +1051,8 @@ mod tests {
         let store = FakeTransactionRepository::with_stored(vec![spent("Uber* TRI", 1_000, None)]);
 
         ManageRules::new(&rules, &vocabulary, &store)
-            .preview("Uber* TRI", "Совершенно новая", Matching::Literal, 10)
-            .expect("a literal rule is always readable");
+            .preview(&literal("Uber* TRI"), "Совершенно новая", 10)
+            .expect("a sentence that reads");
 
         assert!(
             vocabulary.categories().expect("readable").is_empty(),
@@ -1155,57 +1075,10 @@ mod tests {
         let refused = ManageRules::new(&rules, &vocabulary, &store).preview(
             "description like",
             "Доставка",
-            Matching::Condition,
             10,
         );
 
         assert!(matches!(refused, Err(CategorizationError::Invalid(_))));
-    }
-
-    #[test]
-    fn a_sentence_tried_as_a_description_says_it_reads_as_a_condition() {
-        let rules = FakeRuleRepository::default();
-        let vocabulary = FakeVocabulary::default();
-        let store =
-            FakeTransactionRepository::with_stored(vec![spent("Uber* TRI", 500_000, None)]);
-        let manage = ManageRules::new(&rules, &vocabulary, &store);
-
-        let as_text = manage
-            .preview(
-                "description like \".*Uber.*\"",
-                "Доставка",
-                Matching::Literal,
-                10,
-            )
-            .expect("a literal is always readable");
-
-        assert_eq!(as_text.matched, 0, "no row is described by that sentence");
-        assert!(as_text.meant_a_condition);
-
-        let as_condition = manage
-            .preview(
-                "description like \".*Uber.*\"",
-                "Доставка",
-                Matching::Condition,
-                10,
-            )
-            .expect("the sentence reads");
-        assert_eq!(as_condition.matched, 1);
-        assert!(!as_condition.meant_a_condition);
-    }
-
-    #[test]
-    fn a_plain_description_that_matches_nothing_is_not_mistaken_for_a_sentence() {
-        let rules = FakeRuleRepository::default();
-        let vocabulary = FakeVocabulary::default();
-        let store = FakeTransactionRepository::new();
-
-        let preview = ManageRules::new(&rules, &vocabulary, &store)
-            .preview("Магазин 21", "Продукты", Matching::Literal, 10)
-            .expect("a literal is always readable");
-
-        assert_eq!(preview.matched, 0);
-        assert!(!preview.meant_a_condition);
     }
 
     fn spent(description: &str, minor: i64, category: Option<&str>) -> Transaction {

@@ -41,17 +41,8 @@
         </button>
       </nav>
       <div class="tools">
-        <button type="button" id="backup" class="tool" data-i18n="tool.backup">
-          Backup DB
-        </button>
-        <button type="button" id="load-rates" class="tool" data-i18n="tool.rates">
-          Load rates
-        </button>
-        <button type="button" id="open-import" class="tool" data-i18n="tool.import">
-          Import
-        </button>
-        <button type="button" id="download" class="tool" data-i18n="tool.export">
-          Export in CSV
+        <button type="button" id="open-data" class="tool" aria-haspopup="true" data-i18n="tool.data">
+          Data
         </button>
         <button type="button" id="open-settings" class="tool" data-i18n="tool.settings">
           Settings
@@ -67,6 +58,21 @@
         </button>
       </div>
     </header>
+
+    <div id="data-pop" class="data-pop" popover="auto" aria-label="Data">
+      <button type="button" id="open-import" class="data-item" data-i18n="tool.import">
+        Import
+      </button>
+      <button type="button" id="download" class="data-item" data-i18n="tool.export">
+        Export in CSV
+      </button>
+      <button type="button" id="load-rates" class="data-item" data-i18n="tool.rates">
+        Load rates
+      </button>
+      <button type="button" id="backup" class="data-item" data-i18n="tool.backup">
+        Backup DB
+      </button>
+    </div>
 
     <dialog id="rates-dialog" class="dialog" aria-labelledby="rates-title">
       <form id="rates-form">
@@ -102,6 +108,21 @@
           <ul class="chips" id="chips-rates-currency" aria-label="Chosen currencies"></ul>
         </div>
         <div id="rates-report" class="report" hidden></div>
+        <details class="rates-held" id="rates-held">
+          <summary data-i18n="rates.held">Stored rates</summary>
+          <div class="scroller">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col" data-i18n="rates.day">Day</th>
+                  <th scope="col" data-i18n="rates.currency">Currency</th>
+                  <th scope="col" data-i18n="rates.rate">Rate</th>
+                </tr>
+              </thead>
+              <tbody id="rates-held-body"></tbody>
+            </table>
+          </div>
+        </details>
         <div class="dialog-actions">
           <button type="button" id="rates-close" class="secondary outline" data-i18n="close">
             Close
@@ -156,26 +177,28 @@
           </div>
           <ul class="chips" id="chips-import-sources" aria-label="Import sources"></ul>
         </div>
-        <div class="field">
-          <label for="pick-income-groups">
-            <span data-i18n="settings.incomeGroups">Income groups</span>
-            <small data-i18n="settings.incomeGroupsHint">
-              groups money arrives through, counted as income in the profit
-              chart and left out of its spending
-            </small>
-          </label>
-          <div class="picker">
-            <input
-              type="text"
-              id="pick-income-groups"
-              autocomplete="off"
-              aria-controls="options-income-groups"
-              role="combobox"
-              aria-expanded="false"
-            />
-            <ul class="options" id="options-income-groups" role="listbox" hidden></ul>
+        <div class="settings-group" aria-labelledby="settings-budget">
+          <h3 id="settings-budget" data-i18n="settings.budget">Budget</h3>
+          <div class="field">
+            <label for="pick-income-groups">
+              <span data-i18n="settings.incomeGroups">Income groups</span>
+              <small data-i18n="settings.incomeGroupsHint">
+                groups counted as income for the budget
+              </small>
+            </label>
+            <div class="picker">
+              <input
+                type="text"
+                id="pick-income-groups"
+                autocomplete="off"
+                aria-controls="options-income-groups"
+                role="combobox"
+                aria-expanded="false"
+              />
+              <ul class="options" id="options-income-groups" role="listbox" hidden></ul>
+            </div>
+            <ul class="chips" id="chips-income-groups" aria-label="Income groups"></ul>
           </div>
-          <ul class="chips" id="chips-income-groups" aria-label="Income groups"></ul>
         </div>
         <div class="dialog-actions">
           <button type="button" id="settings-close" class="secondary outline" data-i18n="close">
@@ -237,16 +260,14 @@
     <dialog id="entry-dialog" class="dialog" aria-labelledby="entry-title">
       <form id="entry-form">
         <h2 id="entry-title" data-i18n="entry.title">Add a transaction</h2>
-        <p class="note" id="entry-note" data-i18n="entry.note">
-          The amount is always positive; the direction decides the sign.
-        </p>
+        <p class="note" id="entry-note" hidden></p>
         <div class="entry-grid">
           <div class="field">
             <label for="entry-date" data-i18n="entry.date">Date</label>
             <input type="date" id="entry-date" required />
           </div>
           <div class="field">
-            <label for="entry-source" data-i18n="entry.bank">Bank</label>
+            <label for="entry-source" data-i18n="entry.bank">Source</label>
             <div class="picker">
               <input
                 type="text"
@@ -395,7 +416,7 @@
           <ul class="chips" id="chips-currency" aria-label="Chosen currencies"></ul>
         </div>
         <div class="field">
-          <label for="pick-source" data-i18n="filter.bank">Bank</label>
+          <label for="pick-source" data-i18n="filter.bank">Source</label>
           <div class="picker">
             <input
               type="text"
@@ -408,7 +429,7 @@
             />
             <ul class="options" id="options-source" role="listbox" hidden></ul>
           </div>
-          <ul class="chips" id="chips-source" aria-label="Chosen banks"></ul>
+          <ul class="chips" id="chips-source" aria-label="Chosen sources"></ul>
         </div>
         <fieldset class="field segment-field">
           <legend data-i18n="filter.direction">Direction</legend>
@@ -448,19 +469,6 @@
             </div>
             <ul class="chips" id="chips-exclude-category" aria-label="Excluded categories"></ul>
           </div>
-          <div class="field">
-            <label for="exclude-description">
-              <span data-i18n="filter.excludeDescriptions">Descriptions containing</span>
-            </label>
-            <input
-              type="text"
-              id="exclude-description"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="между своими счетами"
-            />
-            <ul class="chips" id="excluded-descriptions" aria-label="Excluded descriptions"></ul>
-          </div>
         </fieldset>
 
         <button type="button" id="clear-filters" class="filters-reset" data-i18n="reset">
@@ -486,7 +494,7 @@
                 <th scope="col" data-i18n="column.date">Date</th>
                 <th scope="col" data-i18n="column.category">Category</th>
                 <th scope="col" data-i18n="column.description">Description</th>
-                <th scope="col" data-i18n="column.bank">Bank</th>
+                <th scope="col" data-i18n="column.bank">Source</th>
                 <th scope="col" class="right" data-i18n="column.amount">Amount</th>
                 <th scope="col" class="right" data-i18n="column.original">Original</th>
                 <th scope="col" class="right" data-i18n="column.edit">Edit</th>
@@ -558,7 +566,7 @@
               aria-pressed="false"
               data-i18n="report.byBank"
             >
-              by bank
+              by source
             </button>
           </div>
           <div id="report-totals" class="totals"></div>
@@ -624,11 +632,6 @@
             Choose a main currency in Settings first: a budget is planned in one.
           </div>
           <div id="profit-body">
-            <p class="note" id="profit-note" data-i18n="profit.note">
-              What came in less what went out, over the chosen period. Income is
-              whatever the groups named in Settings brought in; everything else
-              counts as spending.
-            </p>
             <div id="profit-nothing" class="empty-note" hidden data-i18n="profit.noGroups">
               Name the groups money arrives through in Settings, and this
               chart can tell income from spending.
@@ -665,11 +668,6 @@
             </button>
           </div>
         </div>
-        <p class="note" id="budget-note" data-i18n="budget.note">
-          Plan what a group of categories should cost this month. What you type
-          is kept in the currency you typed it in, and what came back is taken
-          off what went out.
-        </p>
 
         <div id="budget-nothing" class="empty-note" hidden data-i18n="budget.noCurrency">
           Choose a main currency in Settings first: a budget is planned in one.
@@ -683,9 +681,6 @@
           <div class="field budget-exclude">
             <label for="pick-budget-exclude">
               <span data-i18n="budget.exclude">Leave out</span>
-              <small data-i18n="budget.excludeHint">
-                categories the plan ignores, here and in the chart
-              </small>
             </label>
             <div class="picker">
               <input
@@ -705,7 +700,7 @@
             <div class="field">
               <label for="budget-income">
                 <span data-i18n="budget.income">Expected income</span>
-                <small id="income-currency" class="muted"></small>
+                <small id="income-currency" class="muted label-currency"></small>
               </label>
               <input type="text" id="budget-income" placeholder="120 000" />
             </div>
@@ -734,20 +729,13 @@
             <div class="field">
               <label for="budget-amount">
                 <span data-i18n="budget.amount">Planned</span>
-                <small id="budget-currency" class="muted"></small>
+                <small id="budget-currency" class="muted label-currency"></small>
               </label>
               <input type="text" id="budget-amount" required placeholder="25 000" />
             </div>
             <div class="field field--actions">
               <button type="submit" id="budget-save" data-i18n="budget.save">Plan it</button>
-            </div>
-            <div class="field field--actions">
-              <button
-                type="button"
-                id="budget-copy"
-                class="secondary outline"
-                data-i18n="budget.copy"
-              >
+              <button type="button" id="budget-copy" class="link" data-i18n="budget.copy">
                 Copy last month
               </button>
             </div>
@@ -806,9 +794,6 @@
 
         <div id="panel-vocabulary" class="panel">
           <p class="count count--panel" id="categories-count"></p>
-          <p class="note" data-i18n="categories.note">
-            Renaming a category onto one you already have merges the two.
-          </p>
           <form id="rename-form" class="inline-form">
             <div class="field">
               <label for="rename-from" data-i18n="categories.from">Category or label</label>
@@ -876,17 +861,23 @@
             A rule decides the category for one description, now and in future.
           </p>
           <form id="rule-form" class="inline-form">
-            <div class="field field--wide" id="rule-literal">
-              <label for="rule-description" data-i18n="rules.description">
-                Description
-              </label>
-              <input
-                type="text"
-                id="rule-description"
-                required
+            <div class="field field--wide" id="rule-conditions">
+              <label data-i18n="rules.conditions">Conditions</label>
+              <div class="condition-rows" id="condition-rows"></div>
+              <textarea
+                class="condition-raw-text"
+                id="condition-text"
+                rows="2"
                 spellcheck="false"
-                placeholder="Uber* TRIP-4821"
-              />
+                hidden
+                placeholder="description like &quot;Uber\*.*&quot; and amount > 200000"
+              ></textarea>
+              <div class="condition-foot">
+                <output class="condition-sentence" id="condition-sentence" for="condition-rows"></output>
+                <button type="button" class="link condition-raw" id="condition-raw" data-i18n="rules.editRaw">
+                  edit as a sentence
+                </button>
+              </div>
             </div>
             <div class="field">
               <label for="rule-category" data-i18n="column.category">Category</label>
@@ -904,42 +895,6 @@
                 <ul class="options" id="options-rule-category" role="listbox" hidden></ul>
               </div>
             </div>
-            <div class="field field--check">
-              <label for="rule-condition">
-                <input type="checkbox" id="rule-condition" />
-                <span data-i18n="rules.condition">This is a condition</span>
-                <small data-i18n="rules.conditionHint">
-                  a sentence about a transaction; see About
-                </small>
-              </label>
-            </div>
-            <div class="field field--wide" id="rule-conditions" hidden>
-              <label data-i18n="rules.conditions">Conditions — every one must hold</label>
-              <div class="condition-rows" id="condition-rows"></div>
-              <button
-                type="button"
-                class="secondary condition-add"
-                id="condition-add"
-                data-i18n="rules.addCondition"
-              >
-                add a condition
-              </button>
-              <output class="condition-sentence" id="condition-sentence" for="condition-rows"></output>
-              <button type="button" class="link condition-raw" id="condition-raw" data-i18n="rules.editRaw">
-                edit as a sentence
-              </button>
-              <textarea
-                class="condition-raw-text"
-                id="condition-text"
-                rows="2"
-                spellcheck="false"
-                hidden
-                placeholder="description like &quot;Uber\*.*&quot; and amount > 200000"
-              ></textarea>
-            </div>
-            <div class="field field--actions">
-              <button type="submit" data-i18n="rules.save">Save rule</button>
-            </div>
             <div class="field field--actions">
               <button
                 type="button"
@@ -947,8 +902,9 @@
                 class="secondary outline"
                 data-i18n="rules.test"
               >
-                Test
+                Preview
               </button>
+              <button type="submit" data-i18n="rules.save">Save rule</button>
             </div>
           </form>
 
@@ -990,7 +946,6 @@
                 <tr>
                   <th scope="col" data-i18n="column.description">Description</th>
                   <th scope="col" data-i18n="column.category">Category</th>
-                  <th scope="col" data-i18n="column.matches">Matches</th>
                   <th scope="col" class="right" data-i18n="forget">Forget</th>
                 </tr>
               </thead>
@@ -1004,19 +959,10 @@
             <h2 class="section" data-i18n="nav.groups">Groups</h2>
             <p class="count" id="groups-count"></p>
           </div>
-          <p class="note" data-i18n="groups.note">
-            A group is a few categories planned together, and the Budget page
-            is made of groups. A category belongs to one group at a time, so
-            the box below offers only the ones still in none: to move a
-            category, take it off its group with the &times; and pick it again.
-          </p>
           <form id="group-form" class="inline-form">
             <div class="field field--wide">
               <label for="pick-group-categories">
                 <span data-i18n="groups.categories">Categories</span>
-                <small data-i18n="groups.categoriesHint">
-                  as many as belong together; only those in no group yet
-                </small>
               </label>
               <div class="picker">
                 <input
@@ -1095,11 +1041,11 @@
           <details>
             <summary data-i18n="faq.condition">Conditions</summary>
             <p data-i18n="faq.conditionA">
-              A <strong>condition</strong> is a rule for many operations at
-              once: a sentence, which the rule applies to every operation
-              the sentence is true of. A ride-hailing app spells every ride
-              differently and charges a fare and a tip through the same
-              name, so
+              Every rule is a <strong>condition</strong>: a sentence the rule
+              applies to every operation it is true of. One merchant is a
+              sentence too — <code>description = "POS MARKET 000123"</code> —
+              and a ride-hailing app that spells every ride differently and
+              charges a fare and a tip through the same name needs wider ones:
               <code>description like "Uber\*.*" and amount &gt; 200000</code>
               is the fares, and
               <code>description like "Uber\*.*" and amount in (5000, 10000,
@@ -1138,8 +1084,9 @@
               side. So for a payment of 210000, a rule saying
               <code>amount in (50000, 210000)</code> beats one saying
               <code>amount &gt; 200000</code> — the one that knows the figure is
-              the one that meant it. A rule written for one description beats
-              every condition, however strict.
+              the one that meant it. And <code>description = "…"</code> names
+              one value, the strictest kind of comparison — so a rule naming
+              one merchant still outranks any shape or bound.
             </p>
             <p data-i18n="faq.strictC">
               The order you wrote the rules in makes no difference. A fallback
@@ -1278,7 +1225,7 @@
       </div>
     </div>
 
-    <form id="category-editor" class="editor-pop" popover="auto" aria-label="Category">
+    <form id="category-editor" class="editor-pop" popover="auto" tabindex="-1" aria-label="Category">
       <p class="editor-row"><span id="editor-description"></span></p>
       <div class="picker">
         <input

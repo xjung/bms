@@ -439,30 +439,16 @@ pub fn print_removal(name: &str, removal: &Removal) {
 }
 
 /// Print the category map.
-///
-/// The matching column only appears once a condition has been written, so a
-/// map of plain descriptions stays as narrow as it was.
 pub fn print_rules(rules: &[CategoryRule]) {
     if rules.is_empty() {
         println!("the category map is empty");
         return;
     }
-    let with_conditions = rules.iter().any(CategoryRule::is_condition);
-    let mut headers = vec!["DESCRIPTION", "CATEGORY"];
-    let mut alignment = vec![Align::Left, Align::Left];
-    if with_conditions {
-        headers.push("MATCHES");
-        alignment.push(Align::Left);
-    }
+    let headers = ["DESCRIPTION", "CATEGORY"];
+    let alignment = [Align::Left, Align::Left];
     let rows: Vec<Vec<String>> = rules
         .iter()
-        .map(|rule| {
-            let mut cells = vec![rule.description().to_owned(), rule.category().to_owned()];
-            if with_conditions {
-                cells.push(rule.matches_by().as_str().to_owned());
-            }
-            cells
-        })
+        .map(|rule| vec![rule.description().to_owned(), rule.category().to_owned()])
         .collect();
     print!("{}", table(&headers, &rows, &alignment));
     println!("{} rule(s)", rules.len());
@@ -470,13 +456,8 @@ pub fn print_rules(rules: &[CategoryRule]) {
 
 /// Report a rule that was just set.
 pub fn print_rule_change(change: &RuleChange) {
-    let what = if change.rule.is_condition() {
-        "condition"
-    } else {
-        "mapped"
-    };
     println!(
-        "{what} \"{}\" -> {} ({} stored transaction(s) updated)",
+        "rule \"{}\" -> {} ({} stored transaction(s) updated)",
         change.rule.description(),
         change.rule.category(),
         change.updated

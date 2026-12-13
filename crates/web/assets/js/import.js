@@ -187,11 +187,20 @@ function matchRows(columns) {
       });
       constantCell.append(chosen);
     } else if (field.constant) {
+      /* A mapped column supplies the field, so the constant is emptied and
+         locked until the field is "(not mapped)" again. */
       const input = document.createElement("input");
       input.type = "text";
       input.id = `match-const-${field.name}`;
       input.placeholder = t("import.constantHint", "same in every row");
-      input.value = savedConstants[field.name] || "";
+      input.value = select.value ? "" : savedConstants[field.name] || "";
+      input.disabled = Boolean(select.value);
+      select.addEventListener("change", () => {
+        input.disabled = Boolean(select.value);
+        if (input.disabled) {
+          input.value = "";
+        }
+      });
       constantCell.append(input);
     }
 

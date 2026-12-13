@@ -258,10 +258,7 @@ mod tests {
         let rate = ExchangeRate::new(eur, vnd, 29_389.64).expect("a positive rate");
 
         let fare = Money::from_minor_units(-25_000_000, vnd);
-        assert_eq!(
-            rate.convert(fare),
-            Some(Money::from_minor_units(-851, eur))
-        );
+        assert_eq!(rate.convert(fare), Some(Money::from_minor_units(-851, eur)));
         assert_eq!(
             rate.convert(Money::from_minor_units(100, eur)),
             Some(Money::from_minor_units(2_938_964, vnd))

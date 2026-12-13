@@ -11,7 +11,7 @@ use std::str::FromStr;
 
 use bms_domain::{
     Budget, Category, CategoryAlias, CategoryGroup, CategoryRule, Currency, ExchangeRate,
-    Fingerprint, Matching, Money, Month, RateTable, Source, Transaction, TransactionKind,
+    Fingerprint, Money, Month, RateTable, Source, Transaction, TransactionKind,
 };
 use thiserror::Error;
 use time::{Date, PrimitiveDateTime};
@@ -377,14 +377,6 @@ pub struct TransactionQuery {
     /// Uncategorised rows are kept: they carry no category, so no exclusion
     /// can name them.
     pub exclude_categories: Vec<String>,
-    /// Drop rows whose description contains any of these, matched through
-    /// [`bms_domain::label_key`].
-    ///
-    /// A report of what was spent is not a report of money moved: this is how
-    /// transfers between the owner's own accounts, and anything else that is
-    /// bookkeeping rather than spending, are kept out of it. Blank entries are
-    /// ignored, so an empty box in a form does not exclude everything.
-    pub exclude_descriptions: Vec<String>,
     /// Drop rows the bank excludes from analytics, such as transfers between
     /// the owner's own accounts.
     pub analytics_only: bool,
@@ -523,10 +515,10 @@ pub trait TransactionRepository: Send + Sync {
 
     /// Apply `rule` to transactions already stored, returning how many changed.
     ///
-    /// Matching follows the rule: one description through
-    /// [`bms_domain::label_key`], or every transaction its condition is true
-    /// of. Rows that already carry the rule's category are left alone and not
-    /// counted, and so are rows pinned by [`Self::pin_category`].
+    /// Matching is every transaction the rule's sentence is true of, with
+    /// values compared through [`bms_domain::label_key`]. Rows that already
+    /// carry the rule's category are left alone and not counted, and so are
+    /// rows pinned by [`Self::pin_category`].
     ///
     /// # Arguments
     ///
@@ -777,13 +769,10 @@ pub trait CategoryRuleRepository: Send + Sync {
 
     /// Remove the rule for `description`, reporting whether one existed.
     ///
-    /// A pattern and a description spelled the same way are two rules, so the
-    /// kind of matching is part of what identifies the one to remove.
-    ///
     /// # Errors
     ///
     /// Returns [`RepositoryError`] on backend failure.
-    fn remove(&self, description: &str, matching: Matching) -> Result<bool, RepositoryError>;
+    fn remove(&self, description: &str) -> Result<bool, RepositoryError>;
 
     /// Repoint every rule assigning `alias.label()` at `alias.category()`,
     /// returning how many changed.
@@ -840,6 +829,20 @@ pub trait ExchangeRateRepository: Send + Sync {
         quote: Currency,
         on: Date,
     ) -> Result<Option<(ExchangeRate, Date)>, RepositoryError>;
+
+    /// Every stored rate from `base` into any of `quotes`, over `from` to `to`
+    /// inclusive, ordered by day and then quote.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError`] on backend failure or a corrupt row.
+    fn rates_between(
+        &self,
+        base: Currency,
+        quotes: &[Currency],
+        from: Date,
+        to: Date,
+    ) -> Result<Vec<(Date, ExchangeRate)>, RepositoryError>;
 }
 
 /// Persistence port for which categories are grouped together.

@@ -36,7 +36,7 @@ mod transaction;
 
 pub use budget::{Budget, BudgetError, CategoryGroup, Grouping, Month};
 pub use category::{
-    Category, CategoryAlias, CategoryError, CategoryRule, Matching, RuleMap, Vocabulary, label_key,
+    Category, CategoryAlias, CategoryError, CategoryRule, RuleMap, Vocabulary, label_key,
 };
 pub use condition::{Condition, ConditionError, Facts, Field};
 pub use money::{Currency, Money, MoneyError, SCALE};

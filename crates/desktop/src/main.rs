@@ -164,6 +164,6 @@ fn main() {
 fn main() {
     eprintln!(
         "bms-desktop is the Windows front door for bms; on this machine, run the \
-         server directly:\n    bms-web --db bms.sqlite"
+         server directly:\n    bms-web"
     );
 }

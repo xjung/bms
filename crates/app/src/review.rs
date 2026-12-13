@@ -475,7 +475,8 @@ mod tests {
             vec![alias("В долг", "В долг"), alias("Долг", "В долг")],
         );
         let rules = FakeRuleRepository::with_rules(vec![
-            CategoryRule::new("Ольга П.", "В долг").expect("fixture rule is valid"),
+            CategoryRule::new(r#"description = "Ольга П.""#, "В долг")
+                .expect("fixture rule is valid"),
         ]);
         (store, vocabulary, rules)
     }

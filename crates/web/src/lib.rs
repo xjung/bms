@@ -167,7 +167,7 @@ pub fn router(state: AppState) -> Router {
         ))
         .merge(
             Router::new()
-                .route("/api/rates", post(api::load_rates))
+                .route("/api/rates", post(api::load_rates).get(api::stored_rates))
                 .layer(TimeoutLayer::with_status_code(
                     StatusCode::REQUEST_TIMEOUT,
                     RATES_TIMEOUT,
@@ -355,18 +355,6 @@ mod tests {
         assert_eq!(rows[0]["amount"]["text"], "-20.00");
         assert_eq!(rows[0]["kind"], "expense");
         assert_eq!(rows[0]["category"], serde_json::Value::Null);
-    }
-
-    #[tokio::test]
-    async fn a_description_the_filter_excludes_is_left_out() {
-        let (_, kept) = call(served(), get("/api/transactions?exclude=marketpay")).await;
-        assert_eq!(kept, "[]", "matching is folded, so `marketpay` finds `MARKETPAY*`");
-
-        let (_, blank) = call(served(), get("/api/transactions?exclude=%20")).await;
-        assert!(
-            blank.contains("MARKETPAY"),
-            "an empty box must not exclude everything"
-        );
     }
 
     #[tokio::test]
@@ -656,9 +644,6 @@ mod tests {
             "{}",
             rows[1]
         );
-
-        let (_, filtered) = call(router, get("/api/transactions.csv?exclude=marketpay")).await;
-        assert_eq!(filtered.lines().count(), 1, "the header and nothing else");
     }
 
     #[tokio::test]
@@ -770,25 +755,31 @@ mod tests {
             post(
                 "/api/rules",
                 r#"{"description":"description like \"MARKETPAY.*\" and amount > 15",
-                    "category":"Подписки","condition":true}"#,
+                    "category":"Подписки"}"#,
             ),
         )
         .await;
 
         assert_eq!(status, StatusCode::OK, "{body}");
         let change: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
-        assert_eq!(change["rule"]["matching"], "condition");
+        assert_eq!(
+            change["rule"]["description"],
+            "description like \"MARKETPAY.*\" and amount > 15"
+        );
         assert_eq!(change["updated"], 1, "the one row is 20.00 EUR");
 
         let (_, rows) = call(router.clone(), get("/api/transactions")).await;
-        assert!(rows.contains("Подписки"), "the stored row took the category");
+        assert!(
+            rows.contains("Подписки"),
+            "the stored row took the category"
+        );
 
         let (_, body) = call(
             router,
             post(
                 "/api/rules",
                 r#"{"description":"description like \"MARKETPAY.*\" and amount > 1000",
-                    "category":"Крупное","condition":true}"#,
+                    "category":"Крупное"}"#,
             ),
         )
         .await;
@@ -820,7 +811,7 @@ mod tests {
             router.clone(),
             post(
                 "/api/rules",
-                r#"{"description":"MARKETPAY*FRESH","category":"Подписки"}"#,
+                r#"{"description":"description = \"MARKETPAY*FRESH\"","category":"Подписки"}"#,
             ),
         )
         .await;
@@ -1016,7 +1007,7 @@ mod tests {
             router.clone(),
             post(
                 "/api/rules",
-                r#"{"description":"MARKETPAY*FRESH","category":"Подписки"}"#,
+                r#"{"description":"description = \"MARKETPAY*FRESH\"","category":"Подписки"}"#,
             ),
         )
         .await;
@@ -1037,7 +1028,7 @@ mod tests {
             served(),
             post(
                 "/api/rules",
-                r#"{"description":"colour = red","category":"Подписки","condition":true}"#,
+                r#"{"description":"colour = red","category":"Подписки"}"#,
             ),
         )
         .await;
@@ -1054,7 +1045,7 @@ mod tests {
             router.clone(),
             post(
                 "/api/rules",
-                r#"{"description":"MARKETPAY*FRESH","category":"Подписки"}"#,
+                r#"{"description":"description = \"MARKETPAY*FRESH\"","category":"Подписки"}"#,
             ),
         )
         .await;

@@ -24,7 +24,7 @@ pub use self::groups::{groups, rename_group, set_group};
 pub use self::import::{import, preview};
 pub use self::meta::{meta, set_settings};
 pub use self::profit::budget_profit;
-pub use self::rates::load_rates;
+pub use self::rates::{load_rates, stored_rates};
 pub use self::rules::{preview_rule, remove_rule, rules, set_rule};
 pub use self::summary::summary;
 pub use self::transactions::{

@@ -16,7 +16,7 @@ use bms_app::{
 };
 use bms_domain::{
     Budget, Category, CategoryAlias, CategoryGroup, CategoryRule, Condition, Currency,
-    ExchangeRate, Facts, Fingerprint, Matching, Mcc, Money, Month, RateTable, Source, Transaction,
+    ExchangeRate, Facts, Fingerprint, Mcc, Money, Month, RateTable, Source, Transaction,
     TransactionKind, datetime, label_key, rate,
 };
 use rusqlite::functions::FunctionFlags;
@@ -24,7 +24,7 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use time::Date;
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const PRAGMAS: &str = "\
 PRAGMA journal_mode = WAL;
@@ -59,12 +59,10 @@ CREATE INDEX idx_transactions_occurred_at ON transactions (occurred_at);
 CREATE INDEX idx_transactions_source ON transactions (source);
 CREATE INDEX idx_transactions_category ON transactions (category);
 CREATE TABLE category_rules (
-    description_key TEXT    NOT NULL,
+    description_key TEXT    NOT NULL PRIMARY KEY,
     description     TEXT    NOT NULL,
     category        TEXT    NOT NULL,
-    is_pattern      INTEGER NOT NULL,
-    updated_at      TEXT    NOT NULL,
-    PRIMARY KEY (is_pattern, description_key)
+    updated_at      TEXT    NOT NULL
 ) STRICT;
 CREATE TABLE categories (
     name_key   TEXT NOT NULL PRIMARY KEY,
@@ -263,11 +261,6 @@ WHERE (base = ?1 AND quote = ?2) OR (base = ?2 AND quote = ?1)
 ORDER BY abs(julianday(on_day) - julianday(?3)), julianday(on_day) - julianday(?4)
 LIMIT 1";
 
-const RECATEGORIZE: &str = "\
-UPDATE transactions SET category = ?1
-WHERE rust_label_key(description) = ?2 AND (category IS NULL OR category <> ?1)
-  AND pinned = 0";
-
 const CONDITION_ROW: &str = "\
         description,
         abs(COALESCE(original_amount_minor, amount_minor)),
@@ -279,18 +272,12 @@ const CONDITION_ROW: &str = "\
         mcc,
         amount_minor >= 0";
 
-const A_NAMED_DESCRIPTION: &str = "\
-  AND NOT EXISTS (SELECT 1 FROM category_rules
-                  WHERE is_pattern = 0
-                    AND description_key = rust_label_key(transactions.description))";
-
 fn recategorize_condition(stricter: usize) -> String {
     let mut sql = format!(
         "UPDATE transactions SET category = ?1
 WHERE rust_condition(?2,
 {CONDITION_ROW}
-      )
-{A_NAMED_DESCRIPTION}"
+      )"
     );
     for parameter in 0..stricter {
         let index = parameter + 3;
@@ -303,7 +290,7 @@ WHERE rust_condition(?2,
 }
 
 fn would_move(stricter: usize) -> String {
-    let mut sql = format!("1 = 1\n{A_NAMED_DESCRIPTION}");
+    let mut sql = String::from("1 = 1");
     for parameter in 0..stricter {
         let index = parameter + 3;
         sql.push_str(&format!(
@@ -332,23 +319,6 @@ fn preview_condition(stricter: usize, counting: bool) -> String {
     )
 }
 
-fn preview_literal(counting: bool) -> String {
-    let matches = "rust_label_key(description) = ?2";
-    let moves = "(category IS NULL OR category <> ?1) AND pinned = 0";
-    if counting {
-        return format!(
-            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN {moves} THEN 1 ELSE 0 END), 0)
-             FROM transactions WHERE {matches}"
-        );
-    }
-    format!(
-        "SELECT {}, CASE WHEN {moves} THEN 1 ELSE 0 END
-         FROM transactions WHERE {matches}
-         ORDER BY occurred_at DESC, description LIMIT ?3",
-        transaction_columns!()
-    )
-}
-
 const PIN_CATEGORY: &str = "\
 UPDATE transactions SET category = ?1, pinned = 1 WHERE fingerprint = ?2";
 
@@ -361,17 +331,16 @@ UPDATE transactions SET category = ?1 WHERE fingerprint = ?2 AND pinned = 0";
 const DELETE_TRANSACTION: &str = "DELETE FROM transactions WHERE fingerprint = ?1";
 
 const SELECT_RULES: &str = "\
-SELECT description, category, is_pattern FROM category_rules
-ORDER BY is_pattern, description";
+SELECT description, category FROM category_rules
+ORDER BY description";
 
 const UPSERT_RULE: &str = "\
-INSERT INTO category_rules (description_key, description, category, is_pattern, updated_at)
-VALUES (?1, ?2, ?3, ?4, datetime('now'))
-ON CONFLICT (is_pattern, description_key)
+INSERT INTO category_rules (description_key, description, category, updated_at)
+VALUES (?1, ?2, ?3, datetime('now'))
+ON CONFLICT (description_key)
 DO UPDATE SET description = ?2, category = ?3, updated_at = datetime('now')";
 
-const DELETE_RULE: &str = "\
-DELETE FROM category_rules WHERE description_key = ?1 AND is_pattern = ?2";
+const DELETE_RULE: &str = "DELETE FROM category_rules WHERE description_key = ?1";
 
 const RELABEL_RULES: &str = "\
 UPDATE category_rules SET category = ?1, updated_at = datetime('now')
@@ -614,21 +583,10 @@ impl TransactionRepository for SqliteStore {
         outranking: &[CategoryRule],
     ) -> Result<usize, RepositoryError> {
         let connection = self.lock();
-        if !rule.is_condition() {
-            return connection
-                .prepare_cached(RECATEGORIZE)
-                .map_err(backend)?
-                .execute(params![rule.category(), rule.key()])
-                .map_err(backend);
-        }
-        let stricter = outranking
-            .iter()
-            .filter(|above| above.is_condition())
-            .map(CategoryRule::description);
         let mut arguments = Vec::with_capacity(outranking.len() + 2);
         arguments.push(rule.category());
         arguments.push(rule.description());
-        arguments.extend(stricter);
+        arguments.extend(outranking.iter().map(CategoryRule::description));
         connection
             .prepare_cached(&recategorize_condition(arguments.len() - 2))
             .map_err(backend)?
@@ -644,30 +602,13 @@ impl TransactionRepository for SqliteStore {
     ) -> Result<RuleMatches, RepositoryError> {
         let connection = self.lock();
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let stricter: Vec<&str> = if rule.is_condition() {
-            outranking
-                .iter()
-                .filter(|above| above.is_condition())
-                .map(CategoryRule::description)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let key = rule.key();
-        let subject: &str = if rule.is_condition() {
-            rule.description()
-        } else {
-            &key
-        };
+        let stricter: Vec<&str> = outranking.iter().map(CategoryRule::description).collect();
         let category = rule.category();
+        let subject = rule.description();
         let mut arguments: Vec<&dyn rusqlite::ToSql> = vec![&category, &subject];
         arguments.extend(stricter.iter().map(|text| text as &dyn rusqlite::ToSql));
 
-        let counting = if rule.is_condition() {
-            preview_condition(stricter.len(), true)
-        } else {
-            preview_literal(true)
-        };
+        let counting = preview_condition(stricter.len(), true);
         let (matched, moving): (i64, i64) = connection
             .prepare_cached(&counting)
             .map_err(backend)?
@@ -676,11 +617,7 @@ impl TransactionRepository for SqliteStore {
             })
             .map_err(backend)?;
 
-        let listing = if rule.is_condition() {
-            preview_condition(stricter.len(), false)
-        } else {
-            preview_literal(false)
-        };
+        let listing = preview_condition(stricter.len(), false);
         arguments.push(&limit);
         let mut statement = connection.prepare_cached(&listing).map_err(backend)?;
         let rows = statement
@@ -1144,6 +1081,54 @@ impl ExchangeRateRepository for SqliteStore {
         let rate = ExchangeRate::new(held_base, held_quote, units).map_err(corrupt)?;
         Ok(Some((rate, day)))
     }
+
+    fn rates_between(
+        &self,
+        base: Currency,
+        quotes: &[Currency],
+        from: Date,
+        to: Date,
+    ) -> Result<Vec<(Date, ExchangeRate)>, RepositoryError> {
+        let connection = self.lock();
+        let names: Vec<String> = quotes
+            .iter()
+            .map(Currency::as_str)
+            .map(str::to_owned)
+            .collect();
+        let holes = vec!["?"; names.len()].join(", ");
+        let sql = format!(
+            "SELECT on_day, quote, units FROM exchange_rates
+             WHERE base = ? AND quote IN ({holes})
+               AND on_day BETWEEN ? AND ?
+             ORDER BY on_day, quote"
+        );
+        let mut arguments: Vec<Value> = vec![Value::Text(base.as_str().to_owned())];
+        arguments.extend(names.into_iter().map(Value::Text));
+        arguments.push(Value::Text(rate::format_day(from)));
+        arguments.push(Value::Text(rate::format_day(to)));
+        let rows = {
+            let mut statement = connection.prepare(&sql).map_err(backend)?;
+            statement
+                .query_map(params_from_iter(arguments.iter()), |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, f64>(2)?,
+                    ))
+                })
+                .map_err(backend)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(backend)?
+        };
+        rows.into_iter()
+            .map(|(day, quote, units)| {
+                let day = rate::parse_day(&day).map_err(corrupt)?;
+                let quote = Currency::new(&quote).map_err(corrupt)?;
+                let held = ExchangeRate::new(base, quote, units).map_err(corrupt)?;
+                Ok((day, held))
+            })
+            .collect()
+    }
 }
 
 impl CategoryVocabularyRepository for SqliteStore {
@@ -1270,19 +1255,14 @@ impl CategoryRuleRepository for SqliteStore {
         let mut statement = connection.prepare(SELECT_RULES).map_err(backend)?;
         let rows = statement
             .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, bool>(2)?,
-                ))
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })
             .map_err(backend)?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(backend)?
             .iter()
-            .map(|(description, category, is_pattern)| {
-                CategoryRule::matching(description, category, matching(*is_pattern))
-                    .map_err(corrupt)
+            .map(|(description, category)| {
+                CategoryRule::new(description, category).map_err(corrupt)
             })
             .collect()
     }
@@ -1292,28 +1272,17 @@ impl CategoryRuleRepository for SqliteStore {
         connection
             .prepare_cached(UPSERT_RULE)
             .map_err(backend)?
-            .execute(params![
-                rule.key(),
-                rule.description(),
-                rule.category(),
-                rule.is_condition()
-            ])
+            .execute(params![rule.key(), rule.description(), rule.category()])
             .map_err(backend)?;
         Ok(())
     }
 
-    fn remove(&self, description: &str, matching: Matching) -> Result<bool, RepositoryError> {
-        let condition = matches!(matching, Matching::Condition);
-        let key = if condition {
-            description.trim().to_owned()
-        } else {
-            label_key(description)
-        };
+    fn remove(&self, description: &str) -> Result<bool, RepositoryError> {
         let connection = self.lock();
         let removed = connection
             .prepare_cached(DELETE_RULE)
             .map_err(backend)?
-            .execute(params![key, condition])
+            .execute(params![description.trim()])
             .map_err(backend)?;
         Ok(removed > 0)
     }
@@ -1380,15 +1349,6 @@ fn filter_clause(query: &TransactionQuery) -> (String, Vec<Value>) {
         .filter(|key| !key.is_empty())
     {
         clauses.push(format!("(category IS NULL OR {LABEL_KEY}(category) <> ?)"));
-        values.push(Value::Text(excluded));
-    }
-    for excluded in query
-        .exclude_descriptions
-        .iter()
-        .map(|text| label_key(text))
-        .filter(|key| !key.is_empty())
-    {
-        clauses.push(format!("{LABEL_KEY}(description) NOT LIKE '%' || ? || '%'"));
         values.push(Value::Text(excluded));
     }
     if !query.categories.is_empty() {
@@ -1556,31 +1516,78 @@ fn register_condition(connection: &Connection) -> Result<(), RepositoryError> {
         .map_err(backend)
 }
 
-const fn matching(is_condition: bool) -> Matching {
-    if is_condition {
-        Matching::Condition
-    } else {
-        Matching::Literal
-    }
-}
+/// Steps from each past version to the next, walked in order by [`migrate`].
+/// Version 1 kept literal descriptions beside condition sentences; version 2
+/// keeps sentences only, a former literal becoming `description = "…"`.
+const MIGRATIONS: &[(i64, &str)] = &[(
+    1,
+    r#"CREATE TABLE category_rules_migrated (
+    description_key TEXT    NOT NULL PRIMARY KEY,
+    description     TEXT    NOT NULL,
+    category        TEXT    NOT NULL,
+    updated_at      TEXT    NOT NULL
+) STRICT;
+INSERT OR IGNORE INTO category_rules_migrated
+SELECT description, description, category, updated_at
+FROM category_rules WHERE is_pattern = 1;
+INSERT OR REPLACE INTO category_rules_migrated
+SELECT 'description = "' || replace(description, '"', '\"') || '"',
+       'description = "' || replace(description, '"', '\"') || '"',
+       category, updated_at
+FROM category_rules WHERE is_pattern = 0;
+DROP TABLE category_rules;
+ALTER TABLE category_rules_migrated RENAME TO category_rules;"#,
+)];
 
 fn migrate(connection: &Connection) -> Result<(), RepositoryError> {
     let found: i64 = connection
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(backend)?;
-    match found {
-        0 => connection
+    if found > SCHEMA_VERSION {
+        return Err(RepositoryError::Backend(format!(
+            "database schema version {found} is newer than this build supports: \
+             it knows only schema version {SCHEMA_VERSION}; move the old database \
+             file aside and start a new database"
+        )));
+    }
+    if found == 0 {
+        return connection
             .execute_batch(&format!(
                 "BEGIN; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))
-            .map_err(backend),
-        SCHEMA_VERSION => Ok(()),
-        newer => Err(RepositoryError::Backend(format!(
-            "database schema version {newer} is newer than this build supports: \
-             it knows only schema version {SCHEMA_VERSION} and has no migrations; \
-             move the old database file aside and start a new database"
-        ))),
+            .map_err(backend);
     }
+    for (from, step) in MIGRATIONS {
+        if found > *from {
+            continue;
+        }
+        /* A description ending in a backslash cannot be quoted into a
+        sentence the reader closes; name it rather than half-convert. */
+        if *from == 1 {
+            let unquotable = connection
+                .query_row(
+                    r#"SELECT description FROM category_rules
+                       WHERE is_pattern = 0 AND substr(description, -1, 1) = '\' LIMIT 1"#,
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(backend)?;
+            if let Some(description) = unquotable {
+                return Err(RepositoryError::Backend(format!(
+                    "the rule for `{description}`, which ends in a backslash, cannot be \
+                     written as a condition sentence; rename it in version 1 first"
+                )));
+            }
+        }
+        connection
+            .execute_batch(&format!(
+                "BEGIN; {step} PRAGMA user_version = {}; COMMIT;",
+                from + 1
+            ))
+            .map_err(backend)?;
+    }
+    Ok(())
 }
 
 fn backend(error: impl std::fmt::Display) -> RepositoryError {
@@ -1655,7 +1662,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_database_is_created_at_version_one_with_every_table_and_index() {
+    fn a_fresh_database_is_created_at_the_current_version_with_every_table_and_index() {
         let store = SqliteStore::in_memory().expect("in-memory database opens");
 
         assert_eq!(version(&store), SCHEMA_VERSION);
@@ -1758,19 +1765,111 @@ mod tests {
     }
 
     #[test]
-    fn a_database_claiming_version_two_is_refused() {
+    fn a_database_claiming_an_unknown_version_is_refused() {
         let connection = Connection::open_in_memory().expect("in-memory database opens");
         connection
-            .execute_batch("PRAGMA user_version = 2;")
+            .execute_batch("PRAGMA user_version = 99;")
             .expect("the pragma is writable");
 
         let error = migrate(&connection).expect_err("an unknown schema cannot be opened");
 
         let message = error.to_string();
-        assert!(message.contains("schema version 2"), "{message}");
+        assert!(message.contains("schema version 99"), "{message}");
         assert!(
             message.contains("move the old database file aside"),
             "{message}"
+        );
+    }
+
+    #[test]
+    fn a_version_one_database_has_its_literal_rules_rewritten_as_sentences() {
+        use bms_app::CategoryRuleRepository;
+
+        let connection = Connection::open_in_memory().expect("in-memory database opens");
+        connection
+            .execute_batch(
+                "PRAGMA user_version = 1;
+                 CREATE TABLE category_rules (
+                     description_key TEXT    NOT NULL,
+                     description     TEXT    NOT NULL,
+                     category        TEXT    NOT NULL,
+                     is_pattern      INTEGER NOT NULL,
+                     updated_at      TEXT    NOT NULL,
+                     PRIMARY KEY (is_pattern, description_key)
+                 ) STRICT;
+                 INSERT INTO category_rules VALUES
+                     ('пятёрочка', 'Пятёрочка', 'Супермаркеты', 0, '2026-01-01'),
+                     ('cafe \"Пушкин\"', 'cafe \"Пушкин\"', 'Кафе', 0, '2026-01-01'),
+                     ('description like \".*кофе.*\"', 'description like \".*кофе.*\"',
+                      'Кофе', 1, '2026-01-01');",
+            )
+            .expect("the version 1 fixture is writable");
+
+        migrate(&connection).expect("the step reads");
+
+        assert_eq!(
+            connection
+                .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .expect("the pragma is readable"),
+            SCHEMA_VERSION
+        );
+        let store = SqliteStore {
+            connection: ReentrantMutex::new(connection),
+        };
+        let rules = store.all().expect("the rules are readable");
+        let sentences: Vec<&str> = rules.iter().map(CategoryRule::description).collect();
+        assert!(sentences.contains(&r#"description = "Пятёрочка""#));
+        assert!(sentences.contains(&r#"description = "cafe \"Пушкин\"""#));
+        assert!(sentences.contains(&"description like \".*кофе.*\""));
+        assert_eq!(sentences.len(), 3);
+
+        let spelling: Vec<String> = store
+            .lock()
+            .prepare("SELECT description_key FROM category_rules ORDER BY description_key")
+            .expect("the table is readable")
+            .query_map([], |row| row.get(0))
+            .expect("the keys are listed")
+            .collect::<Result<_, _>>()
+            .expect("the keys are listed");
+        assert_eq!(
+            spelling,
+            [
+                r#"description = "cafe \"Пушкин\"""#.to_owned(),
+                r#"description = "Пятёрочка""#.to_owned(),
+                "description like \".*кофе.*\"".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_version_one_rule_ending_in_a_backslash_is_refused_by_name() {
+        let connection = Connection::open_in_memory().expect("in-memory database opens");
+        connection
+            .execute_batch(
+                "PRAGMA user_version = 1;
+                 CREATE TABLE category_rules (
+                     description_key TEXT    NOT NULL,
+                     description     TEXT    NOT NULL,
+                     category        TEXT    NOT NULL,
+                     is_pattern      INTEGER NOT NULL,
+                     updated_at      TEXT    NOT NULL,
+                     PRIMARY KEY (is_pattern, description_key)
+                 ) STRICT;
+                 INSERT INTO category_rules VALUES
+                     ('old disk', 'Old disk \\', 'Разное', 0, '2026-01-01');",
+            )
+            .expect("the version 1 fixture is writable");
+
+        let error = migrate(&connection).expect_err("the sentence cannot be closed");
+
+        let message = error.to_string();
+        assert!(message.contains("Old disk \\"), "{message}");
+        assert_eq!(
+            connection
+                .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .expect("the pragma is readable"),
+            1,
+            "nothing was half-converted"
         );
     }
 }

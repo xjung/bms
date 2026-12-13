@@ -3,6 +3,7 @@ import { t } from "./i18n.js";
 import { api, guard, say, send } from "./server.js";
 import { state } from "./state.js";
 import { choiceField, filterQuery } from "./fields.js";
+import { literalSentence } from "./conditions.js";
 import { LOADERS, refreshMeta } from "./main.js";
 
 /* ---------- the category of a row ---------- */
@@ -57,8 +58,9 @@ function openEditor(row, anchor) {
     editing.row = null;
   });
 
-  input.focus();
-  input.select();
+  /* The popover hands focus to its first control — the form takes it back,
+     so the field waits to be touched before its list opens. */
+  form.focus();
 }
 
 function closeEditor() {
@@ -89,7 +91,7 @@ function saveCategory(pin) {
       );
     } else {
       const change = await send("/api/rules", {
-        description: row.description,
+        description: literalSentence(row.description),
         category,
       });
       say(
@@ -200,6 +202,7 @@ function openEntry(row) {
   $("entry-title").textContent = row
     ? t("entry.changeTitle", "Correct a transaction")
     : entry.adding.title;
+  $("entry-note").hidden = !row;
   $("entry-note").textContent = row
     ? t(
         "entry.changeNote",
@@ -208,7 +211,7 @@ function openEntry(row) {
           " statement cannot be changed this way: it is what the bank recorded, and importing" +
           " that statement again would bring the old row back.",
       )
-    : entry.adding.note;
+    : "";
   $("entry-save").textContent = row ? t("entry.saveChange", "Save") : entry.adding.save;
   $("entry-delete").hidden = !row;
 
@@ -260,7 +263,6 @@ function initEntry() {
   const dialog = $("entry-dialog");
   entry.adding = {
     title: $("entry-title").textContent,
-    note: $("entry-note").textContent,
     save: $("entry-save").textContent,
   };
   $("open-entry").addEventListener("click", () => openEntry(null));

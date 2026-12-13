@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::State;
 use bms_app::ManageRules;
-use bms_domain::{CategoryRule, Matching};
+use bms_domain::CategoryRule;
 use serde::{Deserialize, Serialize};
 
 use super::transactions::TransactionView;
@@ -13,7 +13,6 @@ use crate::state::AppState;
 pub struct RuleView {
     description: String,
     category: String,
-    matching: String,
 }
 
 impl From<&CategoryRule> for RuleView {
@@ -21,7 +20,6 @@ impl From<&CategoryRule> for RuleView {
         Self {
             description: rule.description().to_owned(),
             category: rule.category().to_owned(),
-            matching: rule.matches_by().as_str().to_owned(),
         }
     }
 }
@@ -43,8 +41,6 @@ pub async fn rules(State(state): State<AppState>) -> Result<Json<Vec<RuleView>>,
 pub struct SetRuleBody {
     description: String,
     category: String,
-    #[serde(default)]
-    condition: bool,
 }
 
 /// What writing a rule did.
@@ -54,23 +50,20 @@ pub struct RuleChangeView {
     updated: usize,
 }
 
-/// Map a description, or a condition, to a category.
+/// Map a condition sentence to a category.
 ///
 /// # Errors
 ///
-/// Returns [`AppError`] if either side is blank, a condition does not read, or
-/// the rule cannot be stored.
+/// Returns [`AppError`] if either side is blank, the sentence does not read,
+/// or the rule cannot be stored.
 pub async fn set_rule(
     State(state): State<AppState>,
     Json(body): Json<SetRuleBody>,
 ) -> Result<Json<RuleChangeView>, AppError> {
     let view = state
         .transact(move |store| {
-            let change = ManageRules::new(store, store, store).set(
-                &body.description,
-                &body.category,
-                matching(body.condition),
-            )?;
+            let change =
+                ManageRules::new(store, store, store).set(&body.description, &body.category)?;
             Ok(RuleChangeView {
                 rule: RuleView::from(&change.rule),
                 updated: change.updated,
@@ -97,7 +90,6 @@ pub struct RulePreviewView {
     matched: usize,
     moving: usize,
     truncated: bool,
-    meant_a_condition: bool,
 }
 
 /// Try a rule against the stored history without writing anything.
@@ -108,7 +100,7 @@ pub struct RulePreviewView {
 ///
 /// # Errors
 ///
-/// Returns [`AppError`] if either side is blank, a condition does not read,
+/// Returns [`AppError`] if either side is blank, the sentence does not read,
 /// or the database cannot be read.
 pub async fn preview_rule(
     State(state): State<AppState>,
@@ -119,7 +111,6 @@ pub async fn preview_rule(
             let preview = ManageRules::new(store, store, store).preview(
                 &body.description,
                 &body.category,
-                matching(body.condition),
                 PREVIEW_ROWS,
             )?;
             Ok(RulePreviewView {
@@ -135,7 +126,6 @@ pub async fn preview_rule(
                 truncated: preview.rows.len() < preview.matched,
                 matched: preview.matched,
                 moving: preview.moving,
-                meant_a_condition: preview.meant_a_condition,
             })
         })
         .await?;
@@ -146,8 +136,6 @@ pub async fn preview_rule(
 #[derive(Debug, Deserialize)]
 pub struct RemoveRuleBody {
     description: String,
-    #[serde(default)]
-    condition: bool,
 }
 
 /// Whether a rule was there to forget.
@@ -166,18 +154,7 @@ pub async fn remove_rule(
     Json(body): Json<RemoveRuleBody>,
 ) -> Result<Json<RemovedView>, AppError> {
     let removed = state
-        .transact(move |store| {
-            Ok(ManageRules::new(store, store, store)
-                .remove(&body.description, matching(body.condition))?)
-        })
+        .transact(move |store| Ok(ManageRules::new(store, store, store).remove(&body.description)?))
         .await?;
     Ok(Json(RemovedView { removed }))
-}
-
-const fn matching(condition: bool) -> Matching {
-    if condition {
-        Matching::Condition
-    } else {
-        Matching::Literal
-    }
 }

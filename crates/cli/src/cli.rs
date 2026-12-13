@@ -26,12 +26,15 @@ const END_OF_DAY: Time = match Time::from_hms(23, 59, 59) {
 #[derive(Debug, Parser)]
 #[command(name = "bms", version, about, long_about = None)]
 pub struct Cli {
-    /// Path of the SQLite database; it is created if missing.
+    /// Path of the SQLite database; it is created if missing, and kept in
+    /// the system's data directory unless this says otherwise —
+    /// `~/.local/share/bms/bms.sqlite` on Linux, `%LOCALAPPDATA%\bms\bms.sqlite`
+    /// on Windows.
     #[arg(
         long,
         global = true,
         env = "BMS_DB",
-        default_value = "bms.db",
+        default_value_os_t = bms_adapters::default_database(),
         value_name = "PATH"
     )]
     pub db: PathBuf,
@@ -137,30 +140,25 @@ pub enum CategoriesCommand {
     },
 }
 
-/// Operations on the description to category rules.
+/// Operations on the condition-sentence rules.
 #[derive(Debug, Subcommand)]
 pub enum RulesCommand {
-    /// Show every mapped description and condition.
+    /// Show every rule, as the sentence it was written as.
     List,
-    /// Map a description, or a condition, to a category, updating transactions
-    /// already stored.
+    /// Map a condition sentence to a category, updating transactions already
+    /// stored. One merchant is `'description = "Uber* TRIP-4821"'`; a wider
+    /// sentence is `'description like "Uber\*.*" and amount > 200000'`.
     Set {
-        /// Description to match, ignoring case and spacing.
+        /// The condition sentence.
         description: String,
         /// Category to assign.
         category: String,
-        /// Read it as a condition instead — a sentence about a transaction:
-        /// `'description like "Uber\*.*" and amount > 200000'`.
-        #[arg(short, long)]
-        condition: bool,
     },
-    /// Forget a description or a condition, leaving transactions as they are.
+    /// Forget the rule written as this sentence, leaving transactions as
+    /// they are.
     Remove {
-        /// Description to forget, ignoring case and spacing.
+        /// The condition sentence to forget.
         description: String,
-        /// Forget the condition spelled this way, rather than the description.
-        #[arg(short, long)]
-        condition: bool,
     },
 }
 
@@ -237,10 +235,6 @@ pub struct FilterArgs {
     pub kind: Option<KindArg>,
 
     /// Leave out transactions whose description contains this; repeatable,
-    /// and a row matching any of them is left out.
-    #[arg(long = "exclude", value_name = "TEXT")]
-    pub excluded: Vec<String>,
-
     /// Leave out transactions in this category; repeatable.
     #[arg(long = "exclude-category", value_name = "NAME")]
     pub excluded_categories: Vec<String>,
@@ -264,7 +258,6 @@ impl FilterArgs {
             currencies: self.currency.clone(),
             kind: self.kind.map(TransactionKind::from),
             exclude_categories: self.excluded_categories.clone(),
-            exclude_descriptions: self.excluded.clone(),
             analytics_only: self.analytics_only,
             limit,
         }
@@ -421,10 +414,6 @@ mod tests {
             "rub",
             "--kind",
             "expense",
-            "--exclude",
-            "Между своими счетами",
-            "--exclude",
-            "Перевод",
             "--exclude-category",
             "Переводы",
             "--analytics-only",
@@ -454,14 +443,14 @@ mod tests {
             ["RUB"]
         );
         assert_eq!(query.kind, Some(TransactionKind::Expense));
-        assert_eq!(
-            query.exclude_descriptions,
-            ["Между своими счетами", "Перевод"]
-        );
         assert_eq!(query.exclude_categories, ["Переводы"]);
         assert!(query.analytics_only);
         assert_eq!(query.limit, Some(5));
-        assert_eq!(cli.db, PathBuf::from("bms.db"));
+        assert_eq!(
+            cli.db,
+            bms_adapters::default_database(),
+            "the system's data directory holds the database unless a path is named"
+        );
     }
 
     #[test]
@@ -499,37 +488,25 @@ mod tests {
         let cli = Cli::try_parse_from(["bms", "rules", "list"]).expect("valid");
         assert!(matches!(cli.command, Command::Rules(RulesCommand::List)));
 
-        let cli = Cli::try_parse_from(["bms", "rules", "set", "MARKETPAY", "Подписки"]).expect("valid");
+        let written = r#"description like "Uber\*.*" and amount > 200000"#;
+        let cli = Cli::try_parse_from(["bms", "rules", "set", written, "Такси"]).expect("valid");
         let Command::Rules(RulesCommand::Set {
             description,
             category,
-            condition,
         }) = cli.command
         else {
             panic!("expected the set command")
         };
-        assert_eq!((description.as_str(), category.as_str()), ("MARKETPAY", "Подписки"));
-        assert!(!condition, "a description is taken literally unless asked");
+        assert_eq!(
+            (description.as_str(), category.as_str()),
+            (written, "Такси")
+        );
 
-        let written = r#"description like "Uber\*.*" and amount > 200000"#;
-        let cli = Cli::try_parse_from(["bms", "rules", "set", "--condition", written, "Такси"])
-            .expect("valid");
-        let Command::Rules(RulesCommand::Set {
-            description,
-            condition,
-            ..
-        }) = cli.command
-        else {
-            panic!("expected the set command")
-        };
-        assert!(condition);
-        assert_eq!(description, written, "kept exactly as it was typed");
-
-        let cli = Cli::try_parse_from(["bms", "rules", "remove", "-c", written]).expect("valid");
-        let Command::Rules(RulesCommand::Remove { condition, .. }) = cli.command else {
+        let cli = Cli::try_parse_from(["bms", "rules", "remove", written]).expect("valid");
+        let Command::Rules(RulesCommand::Remove { description, .. }) = cli.command else {
             panic!("expected the remove command")
         };
-        assert!(condition);
+        assert_eq!(description, written, "kept exactly as it was typed");
 
         assert!(Cli::try_parse_from(["bms", "rules", "set", "MARKETPAY"]).is_err());
         assert!(Cli::try_parse_from(["bms", "rules"]).is_err());

@@ -90,10 +90,7 @@ fn the_wallet_sample_maps_onto_the_universal_format() {
     let salary = &statement.transactions[2];
     assert_eq!(salary.amount().to_string(), "35000.00 RUB");
     assert_eq!(salary.kind(), TransactionKind::Income);
-    assert_eq!(
-        salary.description(),
-        "Пополнение. Зарплата. ООО \"ПРИМЕР\""
-    );
+    assert_eq!(salary.description(), "Пополнение. Зарплата. ООО \"ПРИМЕР\"");
 
     let groceries = &statement.transactions[4];
     assert_eq!(groceries.amount().to_string(), "-600.00 RUB");

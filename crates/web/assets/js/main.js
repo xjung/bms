@@ -1,5 +1,5 @@
 /* ---------- bms — the page ---------- */
-import { $, element, hideFloating } from "./dom.js";
+import { $, element, fill, hideFloating, showFloating } from "./dom.js";
 import { t, translate } from "./i18n.js";
 import { initTheme } from "./theme.js";
 import { api, guard, say, send } from "./server.js";
@@ -28,6 +28,41 @@ function initRates() {
   const dialog = $("rates-dialog");
   fields.ratesCurrencies = pickerField("rates-currency", "rates.pick", "pick at least two", () => {});
 
+  /* What the database already holds, for the period and currencies the dialog
+     names — read on open, and again once a load has written new rows. */
+  const heldRates = () => {
+    fields.ratesCurrencies.take();
+    const params = new URLSearchParams();
+    if ($("rates-from").value) {
+      params.set("from", $("rates-from").value);
+    }
+    if ($("rates-to").value) {
+      params.set("to", $("rates-to").value);
+    }
+    if (fields.ratesCurrencies.values.length) {
+      params.set("currencies", fields.ratesCurrencies.values.join("\n"));
+    }
+    api(`/api/rates?${params}`)
+      .then((rows) => {
+        fill(
+          $("rates-held-body"),
+          rows,
+          3,
+          t("rates.none", "nothing stored for this period"),
+          (row) => {
+            const tr = element("tr");
+            tr.append(
+              element("td", "stamp", row.on),
+              element("td", null, row.quote),
+              element("td", "num", String(row.units)),
+            );
+            return tr;
+          },
+        );
+      })
+      .catch(() => {});
+  };
+
   $("load-rates").addEventListener("click", () => {
     if (!state.mainCurrency) {
       say(t("said.noCurrency", "choose a main currency in Settings"));
@@ -43,6 +78,7 @@ function initRates() {
     const to = $("to").value || today;
     setPeriod(PERIOD_FIELDS.rates, $("from").value || to, to);
     $("rates-report").hidden = true;
+    heldRates();
     dialog.showModal();
   });
 
@@ -97,6 +133,7 @@ function initRates() {
           );
         }
         report.hidden = false;
+        heldRates();
         if (state.view === "report") {
           await loadReport();
         }
@@ -154,6 +191,23 @@ function initSettings() {
       }
     });
   });
+}
+
+/* ---------- the header's Data menu ---------- */
+
+function initDataMenu() {
+  const menu = $("data-pop");
+  const box = $("open-data");
+  box.addEventListener("click", () => {
+    if (menu.classList.contains("is-open")) {
+      hideFloating(menu);
+      return;
+    }
+    showFloating(menu, box.getBoundingClientRect(), undefined, box);
+  });
+  for (const item of menu.querySelectorAll(".data-item")) {
+    item.addEventListener("click", () => hideFloating(menu));
+  }
 }
 
 /* ---------- views ---------- */
@@ -250,7 +304,6 @@ function initForms() {
     for (const field of Object.values(picked)) {
       field.clear();
     }
-    fields.excludedDescriptions.clear();
     forgetFilters();
     guard(LOADERS[state.view]);
   });
@@ -280,31 +333,22 @@ function initForms() {
     );
   }
 
-  $("rule-condition").addEventListener("change", () => {
-    conditions.toggle($("rule-condition").checked);
-  });
-
   $("rule-form").addEventListener("submit", (event) => {
     event.preventDefault();
     guard(async () => {
-      const condition = $("rule-condition").checked;
-      if (condition && !conditions.valid()) {
+      if (!conditions.valid()) {
         say(t("rules.incomplete", "finish or remove the unfinished condition"), true);
         return;
       }
-      const description = condition ? conditions.sentence() : $("rule-description").value;
+      const description = conditions.sentence();
       const category = $("rule-category").value;
-      /* A condition is keyed by its exact sentence, so an edit that changed
+      /* A rule is keyed by its exact sentence, so an edit that changed
          the sentence has to take the old one away before the new one lands. */
-      const replacing = condition ? conditions.editing() : null;
+      const replacing = conditions.editing();
       if (replacing && replacing !== description) {
-        await send("/api/rules/remove", { description: replacing, condition: true });
+        await send("/api/rules/remove", { description: replacing });
       }
-      const change = await send("/api/rules", {
-        description,
-        category,
-        condition,
-      });
+      const change = await send("/api/rules", { description, category });
       say(
         t(
           "said.rule",
@@ -317,7 +361,6 @@ function initForms() {
           },
         ),
       );
-      $("rule-description").value = "";
       $("rule-category").value = "";
       conditions.reset();
       await Promise.all([loadRules(), refreshMeta()]);
@@ -383,6 +426,7 @@ initFilters();
 loadFilters();
 initForms();
 conditions.init();
+initDataMenu();
 initEntry();
 initEditor();
 initImportExport(refreshMeta, () => LOADERS[state.view]());

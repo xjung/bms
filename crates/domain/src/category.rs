@@ -167,112 +167,48 @@ impl CategoryAlias {
     }
 }
 
-/// How a rule decides whether it covers a transaction.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Matching {
-    /// One description, compared through [`label_key`].
-    #[default]
-    Literal,
-    /// A sentence about a transaction, in the language [`Condition`] reads.
-    Condition,
-}
-
-impl Matching {
-    /// The word used for this kind of matching on the command line and in
-    /// storage.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Literal => "literal",
-            Self::Condition => "condition",
-        }
-    }
-}
-
 /// A learned association between a transaction and a category.
 ///
-/// A rule is either one description or a condition covering many transactions.
-/// The two are kept apart rather than merged into one clever string: a
-/// merchant called `C++ Cafe (Hanoi)` is a description, not a broken sentence
-/// about money.
+/// A rule is one sentence about a transaction, in the language [`Condition`]
+/// reads: one merchant is `description = "C++ Cafe (Hanoi)"` and many are a
+/// wider sentence — the same language either way, decided between by
+/// strictness alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CategoryRule {
     description: String,
     category: String,
-    matching: Matching,
 }
 
 impl CategoryRule {
-    /// Build a rule for one description, trimming both sides.
+    /// Build a rule covering every transaction the sentence is true of.
     ///
     /// # Arguments
     ///
-    /// * `description` - transaction description the rule matches, kept in the
-    ///   spelling it was first seen in
+    /// * `sentence` - the condition as written, trimmed
     /// * `category` - category to assign
     ///
     /// # Errors
     ///
-    /// Returns [`CategoryError`] if either side is blank.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use bms_domain::CategoryRule;
-    /// let rule = CategoryRule::new("MARKETPAY*FRESH", "Путешествия")?;
-    /// assert_eq!(rule.key(), "marketpay*fresh");
-    /// # Ok::<(), bms_domain::CategoryError>(())
-    /// ```
-    pub fn new(description: &str, category: &str) -> Result<Self, CategoryError> {
-        Ok(Self {
-            description: require(description, CategoryError::EmptyDescription)?,
-            category: require(category, CategoryError::EmptyCategory)?,
-            matching: Matching::Literal,
-        })
-    }
-
-    /// Build a rule covering every transaction a condition is true of.
-    ///
-    /// # Errors
-    ///
     /// Returns [`CategoryError`] if either side is blank, and
-    /// [`CategoryError::InvalidCondition`] if the condition does not read.
+    /// [`CategoryError::InvalidCondition`] if the sentence does not read.
     ///
     /// # Examples
     ///
     /// ```
     /// use bms_domain::CategoryRule;
-    /// let rule = CategoryRule::condition(r#"description like "Uber\*""#, "Такси")?;
-    /// assert!(rule.is_condition());
+    /// let rule = CategoryRule::new(r#"description like "Uber\*""#, "Такси")?;
+    /// assert_eq!(rule.key(), r#"description like "Uber\*""#);
     /// # Ok::<(), bms_domain::CategoryError>(())
     /// ```
-    pub fn condition(condition: &str, category: &str) -> Result<Self, CategoryError> {
+    pub fn new(sentence: &str, category: &str) -> Result<Self, CategoryError> {
         let rule = Self {
-            description: require(condition, CategoryError::EmptyDescription)?,
+            description: require(sentence, CategoryError::EmptyDescription)?,
             category: require(category, CategoryError::EmptyCategory)?,
-            matching: Matching::Condition,
         };
         rule.compile().map(|_| rule)
     }
 
-    /// Build a rule of either kind.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CategoryError`] if either side is blank or a condition does
-    /// not read.
-    pub fn matching(
-        description: &str,
-        category: &str,
-        matching: Matching,
-    ) -> Result<Self, CategoryError> {
-        match matching {
-            Matching::Literal => Self::new(description, category),
-            Matching::Condition => Self::condition(description, category),
-        }
-    }
-
-    /// The description as first seen, or the condition as written.
+    /// The sentence as written.
     #[must_use]
     pub fn description(&self) -> &str {
         &self.description
@@ -284,40 +220,20 @@ impl CategoryRule {
         &self.category
     }
 
-    /// How this rule matches.
-    #[must_use]
-    pub const fn matches_by(&self) -> Matching {
-        self.matching
-    }
-
-    /// Whether this rule is a condition.
-    #[must_use]
-    pub const fn is_condition(&self) -> bool {
-        matches!(self.matching, Matching::Condition)
-    }
-
-    /// What identifies the rule: the folded description, or the condition as
-    /// written.
+    /// What identifies the rule: the sentence as written, trimmed.
     ///
-    /// A condition is not folded, because the case and spacing inside its
-    /// quoted values are part of what it means.
+    /// It is not folded, because the case and spacing inside its quoted
+    /// values are part of what it means.
     #[must_use]
     pub fn key(&self) -> String {
-        match self.matching {
-            Matching::Literal => label_key(&self.description),
-            Matching::Condition => self.description.clone(),
-        }
+        self.description.clone()
     }
 
     /// Whether this rule covers `facts`.
     #[must_use]
     pub fn covers(&self, facts: &Facts<'_>) -> bool {
-        match self.matching {
-            Matching::Literal => label_key(facts.description) == self.key(),
-            Matching::Condition => self
-                .compile()
-                .is_ok_and(|condition| condition.matches(facts)),
-        }
+        self.compile()
+            .is_ok_and(|condition| condition.matches(facts))
     }
 
     fn compile(&self) -> Result<Condition, CategoryError> {
@@ -487,16 +403,13 @@ fn precedence<'a>(condition: &Condition, rule: &'a CategoryRule) -> (u32, usize,
 
 /// The learned map from a transaction to its category.
 ///
-/// A description is looked up before anything is evaluated: one rule naming it
-/// exactly outranks every condition, because it is the more specific decision
-/// and because the lookup costs nothing. Conditions are then tried strictest
-/// first, by [`Condition::strength`], so the sentence that narrows things most
-/// wins and a short sentence is the fallback under the long ones. Equal
-/// strength falls back to the longer text, and then to the text itself, so the
-/// order never depends on which rule happened to be stored first.
+/// Rules are tried strictest first, by [`Condition::strength`], so the
+/// sentence that narrows things most wins and a short sentence is the
+/// fallback under the long ones. Equal strength falls back to the longer
+/// text, and then to the text itself, so the order never depends on which
+/// rule happened to be stored first.
 #[derive(Debug, Clone, Default)]
 pub struct RuleMap {
-    literals: HashMap<String, CategoryRule>,
     conditions: Vec<(Condition, CategoryRule)>,
 }
 
@@ -518,21 +431,14 @@ impl RuleMap {
     /// The category for a transaction, if a rule covers it.
     #[must_use]
     pub fn category_for(&self, facts: &Facts<'_>) -> Option<&str> {
-        if let Some(rule) = self.literals.get(&label_key(facts.description)) {
-            return Some(rule.category());
-        }
         self.conditions
             .iter()
             .find(|(condition, _)| condition.matches(facts))
             .map(|(_, rule)| rule.category())
     }
 
-    /// Add a rule, replacing any rule matching the same way on the same key.
+    /// Add a rule, replacing any rule written for the same sentence.
     pub fn insert(&mut self, rule: CategoryRule) {
-        if !rule.is_condition() {
-            self.literals.insert(rule.key(), rule);
-            return;
-        }
         let Ok(condition) = rule.compile() else {
             return;
         };
@@ -551,33 +457,30 @@ impl RuleMap {
     /// when the transaction is in hand; applying a rule to a history already
     /// stored has to ask the question the other way round, which is what this
     /// is for.
-    ///
-    /// Nothing outranks a rule naming one description: another such rule would
-    /// have the same key and have replaced it.
     #[must_use]
     pub fn outranking(&self, rule: &CategoryRule) -> Vec<CategoryRule> {
         let Ok(condition) = rule.compile() else {
             return Vec::new();
         };
         let theirs = precedence(&condition, rule);
-        let stricter = self
-            .conditions
+        self.conditions
             .iter()
             .take_while(|(condition, kept)| precedence(condition, kept) > theirs)
-            .map(|(_, kept)| kept);
-        self.literals.values().chain(stricter).cloned().collect()
+            .map(|(_, kept)| kept)
+            .cloned()
+            .collect()
     }
 
     /// Number of rules held.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.literals.len() + self.conditions.len()
+        self.conditions.len()
     }
 
     /// Whether the map holds no rules.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.literals.is_empty() && self.conditions.is_empty()
+        self.conditions.is_empty()
     }
 }
 
@@ -739,40 +642,33 @@ mod tests {
     }
 
     #[test]
-    fn a_condition_rule_covers_every_transaction_its_sentence_is_true_of() {
-        let taxi =
-            CategoryRule::condition(r#"description like "Uber\*.*""#, "Такси").expect("reads");
+    fn a_rule_covers_every_transaction_its_sentence_is_true_of() {
+        let taxi = CategoryRule::new(r#"description like "Uber\*.*""#, "Такси").expect("reads");
 
-        assert!(taxi.is_condition());
         assert!(taxi.covers(&said("Uber* TRIP-4821")));
-        assert!(
-            taxi.covers(&said("UBER* TRIP-1096")),
-            "case is ignored"
-        );
+        assert!(taxi.covers(&said("UBER* TRIP-1096")), "case is ignored");
         assert!(!taxi.covers(&said("Grub Street")));
         assert_eq!(taxi.key(), r#"description like "Uber\*.*""#);
-        assert_eq!(taxi.matches_by(), Matching::Condition);
-        assert_eq!(Matching::Condition.as_str(), "condition");
     }
 
     #[test]
-    fn a_condition_that_does_not_read_is_rejected() {
-        let error = CategoryRule::condition("colour = red", "Такси").expect_err("no such field");
+    fn a_sentence_that_does_not_read_is_rejected() {
+        let error = CategoryRule::new("colour = red", "Такси").expect_err("no such field");
 
         assert!(matches!(error, CategoryError::InvalidCondition { .. }));
         assert!(error.to_string().contains("colour"));
         assert_eq!(
-            CategoryRule::condition(" ", "Такси"),
+            CategoryRule::new(" ", "Такси"),
             Err(CategoryError::EmptyDescription)
         );
     }
 
     #[test]
-    fn a_named_description_outranks_a_condition_and_the_longest_condition_wins() {
+    fn a_sentence_naming_one_description_outranks_the_shapes_and_the_longer_shape_wins() {
         let rules = RuleMap::new([
-            CategoryRule::condition(r#"description like "Uber\*.*""#, "Такси").expect("reads"),
-            CategoryRule::condition(r#"description like "Uber\*TRIP-4821.*""#, "Аренда").expect("reads"),
-            rule("Uber* EATS-2210", "Подарки"),
+            CategoryRule::new(r#"description like "Uber\*.*""#, "Такси").expect("reads"),
+            CategoryRule::new(r#"description like "Uber\*TRIP-4821.*""#, "Аренда").expect("reads"),
+            rule(r#"description = "Uber* EATS-2210""#, "Подарки"),
         ]);
 
         assert_eq!(rules.len(), 3);
@@ -780,26 +676,20 @@ mod tests {
             rules.category_for(&said("uber*  eats-2210")),
             Some("Подарки")
         );
-        assert_eq!(
-            rules.category_for(&said("Uber*TRIP-4821")),
-            Some("Аренда")
-        );
-        assert_eq!(
-            rules.category_for(&said("Uber* TRIP-1096")),
-            Some("Такси")
-        );
+        assert_eq!(rules.category_for(&said("Uber*TRIP-4821")), Some("Аренда"));
+        assert_eq!(rules.category_for(&said("Uber* TRIP-1096")), Some("Такси"));
         assert_eq!(rules.category_for(&said("MARKETPAY*FRESH")), None);
     }
 
     fn uber() -> [CategoryRule; 3] {
         [
-            CategoryRule::condition(r#"description like "Uber\*.*""#, "Такси").expect("reads"),
-            CategoryRule::condition(
+            CategoryRule::new(r#"description like "Uber\*.*""#, "Такси").expect("reads"),
+            CategoryRule::new(
                 r#"description like "Uber\*.*" and amount > 200000"#,
                 "Доставка еды",
             )
             .expect("reads"),
-            CategoryRule::condition(
+            CategoryRule::new(
                 r#"description like "Uber\*.*" and amount in (5000, 10000, 20000)"#,
                 "Чаевые",
             )
@@ -844,50 +734,44 @@ mod tests {
     }
 
     #[test]
-    fn the_rules_above_one_are_the_stricter_ones_and_every_named_description() {
+    fn the_rules_above_one_are_the_stricter_ones_alone() {
         let [fallback, bounded, named] = uber();
         let mut rules = RuleMap::new([fallback.clone(), bounded.clone(), named.clone()]);
-        rules.insert(rule("Uber* EATS-2210", "Подарки"));
+        let exact = rule(r#"description = "Uber* EATS-2210""#, "Подарки");
+        rules.insert(exact.clone());
 
         let above_fallback = rules.outranking(&fallback);
         assert_eq!(above_fallback.len(), 3);
         assert!(above_fallback.contains(&named));
         assert!(above_fallback.contains(&bounded));
-        assert!(above_fallback.iter().any(|above| !above.is_condition()));
+        assert!(above_fallback.contains(&exact));
 
         let above_bounded = rules.outranking(&bounded);
         assert!(above_bounded.contains(&named));
+        assert!(above_bounded.contains(&exact));
         assert!(!above_bounded.contains(&fallback));
         assert_eq!(above_bounded.len(), 2);
 
-        assert_eq!(rules.outranking(&named).len(), 1);
-        assert!(
-            rules
-                .outranking(&rule("Uber* EATS-2210", "Подарки"))
-                .is_empty()
-        );
+        assert!(rules.outranking(&named).is_empty());
+        assert_eq!(rules.outranking(&exact).len(), 1);
     }
 
     #[test]
-    fn a_condition_replaces_the_rule_written_for_the_same_condition() {
+    fn a_rule_replaces_the_one_written_for_the_same_sentence() {
         let written = r#"description like "Uber\*.*""#;
-        let mut rules = RuleMap::new([CategoryRule::condition(written, "Такси").expect("reads")]);
+        let mut rules = RuleMap::new([CategoryRule::new(written, "Такси").expect("reads")]);
 
-        rules.insert(CategoryRule::condition(written, "Аренда").expect("reads"));
+        rules.insert(CategoryRule::new(written, "Аренда").expect("reads"));
 
         assert_eq!(rules.len(), 1, "replaced, not added");
         assert_eq!(rules.category_for(&said("Uber* TRI")), Some("Аренда"));
-        rules.insert(rule(written, "Подарки"));
-        assert_eq!(rules.len(), 2);
     }
 
     #[test]
     fn a_condition_can_ask_about_more_than_the_description() {
-        let rules =
-            RuleMap::new([
-                CategoryRule::condition("amount > 100 and currency = EUR", "Крупное")
-                    .expect("reads"),
-            ]);
+        let rules = RuleMap::new([
+            CategoryRule::new("amount > 100 and currency = EUR", "Крупное").expect("reads"),
+        ]);
         let small = said("Рынок");
         let large = Facts {
             amount_minor: 50_000,
@@ -899,8 +783,8 @@ mod tests {
     }
 
     #[test]
-    fn rules_resolve_descriptions_through_their_key() {
-        let mut rules = RuleMap::new([rule("MARKETPAY*FRESH", "Путешествия")]);
+    fn a_sentence_matches_descriptions_the_way_every_label_folds() {
+        let mut rules = RuleMap::new([rule(r#"description = "MARKETPAY*FRESH""#, "Путешествия")]);
 
         assert_eq!(
             rules.category_for(&said("marketpay*fresh  ")),
@@ -909,7 +793,7 @@ mod tests {
         assert_eq!(rules.category_for(&said("MARKETPAY")), None);
         assert_eq!(rules.len(), 1);
 
-        rules.insert(rule("marketpay*fresh", "Подписки"));
+        rules.insert(rule(r#"description = "MARKETPAY*FRESH""#, "Подписки"));
         assert_eq!(
             rules.category_for(&said("MARKETPAY*FRESH")),
             Some("Подписки"),

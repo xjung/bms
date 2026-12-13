@@ -8,7 +8,6 @@ const state = {
 const picked = {};
 
 const fields = {
-  excludedDescriptions: null,
   ratesCurrencies: null,
   budgetExcluded: null,
   groupCategories: null,

@@ -5,7 +5,7 @@
 use bms_adapters::SqliteStore;
 use bms_app::testing::{FakeTransactionRepository, dated_transaction, transaction};
 use bms_app::{RepositoryError, TransactionQuery, TransactionRepository};
-use bms_domain::{CategoryRule, Matching};
+use bms_domain::CategoryRule;
 use time::macros::datetime;
 
 fn sqlite() -> SqliteStore {
@@ -17,7 +17,7 @@ fn fake() -> FakeTransactionRepository {
 }
 
 fn condition(sentence: &str, category: &str) -> CategoryRule {
-    CategoryRule::matching(sentence, category, Matching::Condition).expect("the sentence reads")
+    CategoryRule::new(sentence, category).expect("the sentence reads")
 }
 
 fn save_all<S: TransactionRepository>(store: &S, rows: &[bms_domain::Transaction]) {
@@ -26,7 +26,10 @@ fn save_all<S: TransactionRepository>(store: &S, rows: &[bms_domain::Transaction
 }
 
 fn save_all_counts_new_rows_and_duplicates_against<S: TransactionRepository>(store: &S) {
-    let rows = vec![transaction("Ольга П.", None), transaction("Магазин 21", None)];
+    let rows = vec![
+        transaction("Ольга П.", None),
+        transaction("Магазин 21", None),
+    ];
 
     save_all(store, &rows);
     let again = store.save_all(&rows).expect("the batch is storable");
@@ -46,10 +49,7 @@ fn a_rule_moves_every_row_but_a_pinned_one<S: TransactionRepository>(store: &S) 
     );
 
     let updated = store
-        .recategorize(
-            &CategoryRule::new("Ольга П.", "Долг").expect("a valid rule"),
-            &[],
-        )
+        .recategorize(&condition(r#"description = "Ольга П.""#, "Долг"), &[])
         .expect("updatable");
 
     assert_eq!(updated, 1);

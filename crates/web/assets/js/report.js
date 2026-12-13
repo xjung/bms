@@ -39,9 +39,7 @@ function approximateCard(approximate, site) {
     null,
     t("report.totalIn", `Total in ${approximate.currency}`, { currency: approximate.currency }),
   );
-  if (!approximate.exact) {
-    heading.append(element("small", null, ` (${approximate.on})`));
-  }
+  heading.append(element("small", null, ` (${approximate.on})`));
   card.append(heading);
   card.append(
     element(
