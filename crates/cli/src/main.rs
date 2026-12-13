@@ -6,6 +6,7 @@
 //! result.
 
 mod cli;
+mod mcp;
 mod output;
 mod progress;
 
@@ -48,6 +49,12 @@ fn main() -> ExitCode {
 
 fn run() -> Result<bool> {
     let cli = Cli::parse();
+    // The MCP session serves an assistant, not a terminal: it answers
+    // questions about the program and checks statement files, and must not
+    // open the database the way every other command here does.
+    if let Command::Mcp = &cli.command {
+        return mcp::serve();
+    }
     if let Some(folder) = cli.db.parent() {
         std::fs::create_dir_all(folder)
             .with_context(|| format!("creating {}", folder.display()))?;
@@ -67,6 +74,7 @@ fn run() -> Result<bool> {
         Command::Budget(args) => budget(&store, args).map(|()| true),
         Command::Profit(args) => profit(&store, args).map(|()| true),
         Command::Rates(command) => rates(&store, command).map(|()| true),
+        Command::Mcp => unreachable!("the MCP session returns before the store opens"),
     }
 }
 

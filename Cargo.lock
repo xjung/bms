@@ -289,7 +289,7 @@ dependencies = [
 
 [[package]]
 name = "bms-cli"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "bms-adapters",
@@ -297,6 +297,7 @@ dependencies = [
  "bms-domain",
  "clap",
  "indicatif",
+ "serde_json",
  "time",
  "tracing",
  "tracing-subscriber",
@@ -329,7 +330,7 @@ dependencies = [
 
 [[package]]
 name = "bms-web"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "axum",

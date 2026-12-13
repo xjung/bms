@@ -7,10 +7,5 @@
 # Local notes and tools that work with real statements — never for the repo
 CLAUDE.md
 .zcode/
-data_examples/
-test_data/
-scripts/__pycache__/
-/scripts/pdf*
-/scripts/test_pdf*
-/scripts/*_to_universal.py
-/scripts/test_*_to_universal.py
+.mcp.json
+/scripts

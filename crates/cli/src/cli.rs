@@ -68,7 +68,20 @@ pub enum Command {
     /// Read and keep the exchange rates reports convert with.
     #[command(subcommand)]
     Rates(RatesCommand),
+    /// Speak the Model Context Protocol over standard input and output: the
+    /// assistant's reference desk — the universal CSV format, the importer's
+    /// own validator, and how to drive this CLI and `bms-web`.
+    #[command(after_help = MCP_ONE_CALL)]
+    Mcp,
 }
+
+/// The tail of `bms mcp --help`: how to say one call, for an assistant that
+/// has never met this server. No handshake is owed for a one-off.
+const MCP_ONE_CALL: &str = "One call is one line in, one line out:
+
+  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}' | bms mcp
+
+The tools introduce themselves, with the arguments each one takes.";
 
 /// Arguments of `bms backup`.
 #[derive(Debug, Args)]
@@ -365,6 +378,20 @@ mod tests {
     #[test]
     fn arguments_are_well_formed() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn the_mcp_help_shows_how_to_say_one_call() {
+        use clap::CommandFactory as _;
+
+        let mut command = Cli::command();
+        let help = command
+            .find_subcommand_mut("mcp")
+            .expect("the mcp command exists")
+            .render_help()
+            .to_string();
+        assert!(help.contains("tools/list"), "{help}");
+        assert!(help.contains("printf"), "{help}");
     }
 
     #[test]

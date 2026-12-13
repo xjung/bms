@@ -67,3 +67,24 @@ bms backup                   # a copy before anything clever
 Both `bms` and `bms-web` keep the database in the system's data directory —
 `~/.local/share/bms/bms.sqlite` on Linux, `%LOCALAPPDATA%\bms\bms.sqlite` on
 Windows — created on first use; override with `--db PATH` or `BMS_DB`.
+
+## For AI assistants
+
+`bms mcp` serves this documentation over the Model Context Protocol, so an
+LLM can read the universal CSV format, the CLI and the web API straight from
+the binary instead of guessing from prose — and check a converting script
+with the importer's own parser. It is documentation and validation only: no
+database, no network, no writes.
+
+Register it with any MCP client:
+
+```json
+{ "mcpServers": { "bms": { "command": "bms", "args": ["mcp"] } } }
+```
+
+Or call a tool from a terminal:
+
+```sh
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | bms mcp
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"universal_csv_spec","arguments":{}}}' | bms mcp
+```

@@ -15,6 +15,7 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            notes: true
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             desktop: true
@@ -77,6 +78,6 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ steps.version.outputs.prerelease }}
-          generate_release_notes: true
+          generate_release_notes: ${{ matrix.notes == true }}
           files: |
             dist/*
