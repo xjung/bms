@@ -32,8 +32,42 @@ const MAPPING_KEY = "bms-import-mapping";
 
 const fold = (text) => text.trim().toLowerCase().split(/\s+/).filter(Boolean).join(" ");
 
+/* The choices of the source constant: Settings' list under "(not chosen)". */
+function sourceChoices() {
+  const options = [document.createElement("option")];
+  options[0].value = "";
+  options[0].textContent = t("import.notChosen", "(not chosen)");
+  for (const source of sources) {
+    const option = document.createElement("option");
+    option.value = source;
+    option.textContent = source;
+    options.push(option);
+  }
+  return options;
+}
+
+/* What the source constant holds when nothing points elsewhere: the last
+   matching that worked, or the one source there is, if that many. */
+function chosenSource() {
+  const saved = remembered()?.source;
+  if (saved && sources.includes(saved)) {
+    return saved;
+  }
+  return sources.length === 1 ? sources[0] : "";
+}
+
+/* Settings holds the list the whole run depends on, so a list that changed
+   while the dialog is open — sources added in Settings, reached from the
+   notice below — reaches the dialog without reopening it. */
 export function offerImportSources(list) {
   sources = list;
+  $("import-no-sources").hidden = Boolean(list.length);
+  const chosen = $("match-source");
+  if (chosen) {
+    const held = chosen.value;
+    chosen.replaceChildren(...sourceChoices());
+    chosen.value = sources.includes(held) ? held : chosenSource();
+  }
 }
 
 function importReport(report) {
@@ -170,17 +204,8 @@ function matchRows(columns) {
          unused until the column is unmapped again. */
       const chosen = document.createElement("select");
       chosen.id = "match-source";
-      const unchosen = document.createElement("option");
-      unchosen.value = "";
-      unchosen.textContent = t("import.notChosen", "(not chosen)");
-      chosen.append(unchosen);
-      for (const source of sources) {
-        const option = document.createElement("option");
-        option.value = source;
-        option.textContent = source;
-        chosen.append(option);
-      }
-      chosen.value = saved?.source && sources.includes(saved.source) ? saved.source : "";
+      chosen.append(...sourceChoices());
+      chosen.value = chosenSource();
       chosen.disabled = Boolean(select.value);
       select.addEventListener("change", () => {
         chosen.disabled = Boolean(select.value);
@@ -228,7 +253,11 @@ function mapping() {
 
 function mappingIsReady(plan) {
   if (!plan.source && !plan.columns.source) {
-    warn(t("said.noSource", "match the file's source column or choose a source from the list"));
+    warn(
+      sources.length
+        ? t("said.noSource", "match the file's source column or choose a source from the list")
+        : t("said.noSources", "no sources are configured; add them in Settings"),
+    );
     return false;
   }
   for (const field of ["amount", "occurred_at"]) {
@@ -280,6 +309,12 @@ export function initImportExport(refresh, reload) {
     reset();
     dialog.showModal();
   });
+  /* The notice's way out: Settings opens on top of this dialog, so the files
+     already picked stay picked, and `offerImportSources` updates the table
+     once they are saved. */
+  $("import-open-settings").addEventListener("click", () => {
+    $("open-settings").click();
+  });
   $("import-close").addEventListener("click", () => dialog.close());
   $("import-files").addEventListener("change", () => {
     reset();
@@ -319,9 +354,6 @@ export function initImportExport(refresh, reload) {
       }
       $("import-match-body").replaceChildren(...matchRows(columns));
       matching = true;
-      if (!sources.length) {
-        warn(t("said.noSources", "no sources are configured; add them in Settings"));
-      }
     });
   };
 
