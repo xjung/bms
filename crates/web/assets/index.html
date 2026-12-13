@@ -215,6 +215,14 @@
         <p class="note" data-i18n="import.note">
           Importing the same file twice is safe.
         </p>
+        <div id="import-no-sources" class="import-error import-no-sources" hidden>
+          <span data-i18n="said.noSources">
+            no sources are configured; add them in Settings
+          </span>
+          <button type="button" id="import-open-settings" class="link" data-i18n="import.openSettings">
+            Open Settings
+          </button>
+        </div>
         <div class="field">
           <label for="import-files" data-i18n="import.files">Statement files (CSV)</label>
           <input
@@ -228,13 +236,6 @@
         <div id="import-error" class="import-error" hidden></div>
         <div id="import-match" hidden>
           <h3 data-i18n="import.match">Match the file's columns</h3>
-          <p class="note" data-i18n="import.matchHint">
-            Columns that spell a field's name are matched already; amounts may
-            carry their currency in the cell, and rows the bank has not settled
-            are skipped when a status column says so. A matched source column
-            names each row's source itself, and the list beside it is then
-            ignored. The last matching is remembered.
-          </p>
           <table>
             <thead>
               <tr>
@@ -1032,10 +1033,9 @@
               statement carrying it arrives decided.
             </p>
             <p data-i18n="faq.categoriesB">
-              A <strong>group</strong> is a few categories planned together,
-              and the only thing the Budget page plans. A category belongs to
-              one group at a time; renaming a group onto one that already
-              exists merges the two.
+              A <strong>group</strong> is a few categories planned together.
+              A category belongs to one group at a time; renaming a group onto
+              one that already exists merges the two.
             </p>
           </details>
           <details>

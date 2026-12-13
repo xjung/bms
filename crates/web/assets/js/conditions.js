@@ -36,13 +36,17 @@ const TEXT_LABELS = {
   notIn: "not one of",
 };
 
+/* Numbers keep the sentence's own wording — the symbols are universal, the
+   list operators translate. */
+const NUMBER_LABELS = { in: "in", notIn: "not in" };
+
 function kindOf(field) {
   return FIELDS.find((entry) => entry.name === field)?.kind || "text";
 }
 
 function operatorLabel(kind, id) {
   if (kind === "number") {
-    return COMPARES[id] || (id === "in" ? "in" : "not in");
+    return COMPARES[id] || t(`rules.op.${id}`, NUMBER_LABELS[id]);
   }
   return t(`rules.op.${id}`, TEXT_LABELS[id]);
 }
