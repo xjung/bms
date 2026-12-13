@@ -1,0 +1,82 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            desktop: true
+          - os: macos-14
+            target: aarch64-apple-darwin
+          - os: macos-14
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          target: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: |
+          set -eu
+          pkgs=(bms-cli bms-web)
+          if [[ "${{ matrix.desktop }}" == "true" ]]; then
+            pkgs+=(bms-desktop)
+          fi
+          cargo build --release --locked --target "${{ matrix.target }}" "${pkgs[@]}"
+
+      - name: Package
+        run: |
+          set -eu
+          target="${{ matrix.target }}"
+          dir="bms-${GITHUB_REF_NAME#v}-$target"
+          [[ "$RUNNER_OS" == "Windows" ]] && ext=".exe" || ext=""
+          bins=(bms bms-web)
+          if [[ "${{ matrix.desktop }}" == "true" ]]; then
+            bins+=(bms-desktop)
+          fi
+          mkdir -p "$dir" dist
+          for bin in "${bins[@]}"; do
+            cp "target/$target/release/$bin$ext" "$dir/"
+          done
+          cp README.md "$dir/"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            7z a "dist/$dir.zip" "$dir"
+            (cd dist && sha256sum "$dir.zip" > "checksums-$target.txt")
+          else
+            tar czf "dist/$dir.tar.gz" "$dir"
+            (cd dist && sha256sum "$dir.tar.gz" > "checksums-$target.txt")
+          fi
+
+      - name: Detect prerelease
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+- ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ steps.version.outputs.prerelease }}
+          generate_release_notes: true
+          files: |
+            dist/*
